@@ -126,6 +126,56 @@ export function notifyRevision(task, submission, note) {
   });
 }
 
+/** Yöneticiler + kurgu ekibi (ham video geldi, öğretmen kurguya karar verdi) */
+export async function notifyReviewers(task, { key, title, body }) {
+  try {
+    const settings = await loadSettings(task.institution_id);
+    const ids = await summaryRecipients(task.institution_id, settings);
+    for (const rid of ids) {
+      await notifyOnce({
+        eventKey: key,
+        recipientId: rid,
+        taskId: task.id,
+        kind: 'reviewer',
+        title,
+        body,
+        link: taskLink(task.id),
+        institutionId: task.institution_id,
+        priority: 'high'
+      });
+    }
+  } catch (e) {
+    console.warn('[ad-videos-notify] reviewers:', e instanceof Error ? e.message : e);
+  }
+}
+
+export function notifyTeacherEdit(task, submission) {
+  return notifyOnce({
+    eventKey: `edit:${submission.id}`,
+    recipientId: task.teacher_id,
+    taskId: task.id,
+    kind: 'edit_review',
+    title: 'Kurgulanmış videonuz onayınızda',
+    body: `${task.title}\nİzleyip "Onaylıyorum" deyin ya da değişiklik isteyin.`,
+    link: taskLink(task.id),
+    institutionId: task.institution_id,
+    priority: 'high'
+  });
+}
+
+export function notifyComment(task, comment, authorName) {
+  return notifyOnce({
+    eventKey: `comment:${comment.id}`,
+    recipientId: task.teacher_id,
+    taskId: task.id,
+    kind: 'comment',
+    title: 'Videonuza yorum yapıldı',
+    body: `${authorName}: ${String(comment.body).slice(0, 300)}\n${task.title}`,
+    link: `/reklam-videolari?sekme=yayinda&video=${encodeURIComponent(task.id)}`,
+    institutionId: task.institution_id
+  });
+}
+
 function dueMessage(kind, task) {
   if (kind === 'due_24h') {
     return {

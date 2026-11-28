@@ -33,28 +33,99 @@ export function __setDriveFetch(fn) {
   tokenCache = null;
 }
 
-export function readServiceAccount(env = process.env) {
-  const raw = String(env.GOOGLE_DRIVE_SERVICE_ACCOUNT_JSON || '').trim();
-  if (!raw) return null;
+/** Kabul edilen değişken adları (ilki asıl ad; diğerleri sık yapılan ad hatalarına tolerans) */
+export const SERVICE_ACCOUNT_ENV_NAMES = [
+  'GOOGLE_DRIVE_SERVICE_ACCOUNT_JSON',
+  'GOOGLE_DRIVE_SERVICE_ACCOUNT',
+  'GOOGLE_SERVICE_ACCOUNT_JSON',
+  'GOOGLE_APPLICATION_CREDENTIALS_JSON'
+];
+
+/**
+ * Hizmet hesabı anahtarını okur ve neden okunamadığını söyler.
+ * Dönüş: { state: 'ok'|'missing'|'path'|'invalid_json'|'wrong_type'|'missing_fields', envName, account?, message }
+ */
+export function diagnoseServiceAccount(env = process.env) {
+  const envName = SERVICE_ACCOUNT_ENV_NAMES.find((n) => String(env[n] || '').trim());
+  if (!envName) {
+    return {
+      state: 'missing',
+      envName: null,
+      message:
+        'GOOGLE_DRIVE_SERVICE_ACCOUNT_JSON bu deploy\'da yok. Vercel\'de smart-kocluk-ceyhu projesine, Production ortamına ekleyip yeniden deploy edin.'
+    };
+  }
+  let raw = String(env[envName]).trim();
+  // Çevreleyen tırnaklar (".env" dosyasından kopyalama)
+  if ((raw.startsWith("'") && raw.endsWith("'")) || (raw.startsWith('"') && raw.endsWith('"') && !raw.startsWith('"{'))) {
+    raw = raw.slice(1, -1).trim();
+  }
+  if (/^(\.{0,2}\/|[A-Za-z]:\\|~\/).*\.json$/i.test(raw) || /^[\w.-]+\.json$/i.test(raw)) {
+    return {
+      state: 'path',
+      envName,
+      message: 'Değişkene dosya adı/yolu yazılmış. Dosyanın kendisini değil, JSON dosyasının İÇERİĞİNİ ({ ile başlayan metnin tamamını) yapıştırın.'
+    };
+  }
   let text = raw;
   if (!raw.startsWith('{')) {
     try {
-      text = Buffer.from(raw, 'base64').toString('utf8');
+      text = Buffer.from(raw, 'base64').toString('utf8').trim();
     } catch {
-      return null;
+      text = '';
+    }
+    if (!text.startsWith('{')) {
+      return {
+        state: 'invalid_json',
+        envName,
+        message: 'Değer { ile başlamıyor ve base64 de değil. JSON dosyasının içeriğini olduğu gibi, baştaki { ve sondaki } dahil yapıştırın.'
+      };
     }
   }
+  let j;
   try {
-    const j = JSON.parse(text);
-    if (!j.client_email || !j.private_key) return null;
+    j = JSON.parse(text);
+  } catch {
+    // Satır sonları yapıştırırken kaçışsız gelmiş olabilir: private_key içindeki gerçek satır sonlarını onar
+    try {
+      j = JSON.parse(text.replace(/\r?\n/g, '\\n'));
+    } catch {
+      return {
+        state: 'invalid_json',
+        envName,
+        message: 'JSON okunamadı (eksik/kesik yapıştırılmış olabilir). Dosyayı metin düzenleyicide açıp tamamını kopyalayın; sonundaki } dahil.'
+      };
+    }
+  }
+  if (j?.type && j.type !== 'service_account') {
     return {
+      state: 'wrong_type',
+      envName,
+      message: `Bu bir hizmet hesabı anahtarı değil (type: ${String(j.type).slice(0, 40)}). Google Cloud → IAM → Hizmet hesapları → Anahtarlar → JSON anahtar oluşturun; OAuth istemci (client_secret) dosyası çalışmaz.`
+    };
+  }
+  if (!j?.client_email || !j?.private_key) {
+    return {
+      state: 'missing_fields',
+      envName,
+      message: 'JSON\'da client_email veya private_key yok. Hizmet hesabı anahtar dosyasını (JSON) kullanın.'
+    };
+  }
+  return {
+    state: 'ok',
+    envName,
+    message: `Anahtar okundu: ${j.client_email}`,
+    account: {
       clientEmail: j.client_email,
       privateKey: String(j.private_key).replace(/\\n/g, '\n'),
       subject: String(env.GOOGLE_DRIVE_IMPERSONATE_USER || '').trim() || null
-    };
-  } catch {
-    return null;
-  }
+    }
+  };
+}
+
+export function readServiceAccount(env = process.env) {
+  const d = diagnoseServiceAccount(env);
+  return d.state === 'ok' ? d.account : null;
 }
 
 export function driveCredentialsConfigured(env = process.env) {
@@ -70,8 +141,9 @@ const b64url = (buf) =>
   Buffer.from(buf).toString('base64').replace(/\+/g, '-').replace(/\//g, '_').replace(/=+$/g, '');
 
 export async function getDriveAccessToken(env = process.env) {
-  const sa = readServiceAccount(env);
-  if (!sa) throw new Error('drive_not_configured');
+  const diag = diagnoseServiceAccount(env);
+  if (diag.state !== 'ok') throw new Error(diag.message);
+  const sa = diag.account;
   const now = Math.floor(Date.now() / 1000);
   if (tokenCache && tokenCache.exp - 60 > now && tokenCache.email === sa.clientEmail) return tokenCache.token;
   const claims = { iss: sa.clientEmail, scope: SCOPE, aud: TOKEN_URL, iat: now, exp: now + 3600 };
@@ -86,7 +158,9 @@ export async function getDriveAccessToken(env = process.env) {
   });
   const data = await res.json().catch(() => ({}));
   if (!res.ok || !data.access_token) {
-    throw new Error(`drive_token_failed: ${data.error_description || data.error || res.status}`);
+    throw new Error(
+      `Google oturumu açılamadı (${data.error_description || data.error || res.status}). Anahtar iptal edilmiş veya Drive API kapalı olabilir: Google Cloud → API'ler → Google Drive API'yi etkinleştirin.`
+    );
   }
   tokenCache = { token: data.access_token, exp: now + Number(data.expires_in || 3600), email: sa.clientEmail };
   return tokenCache.token;
@@ -184,8 +258,9 @@ export function driveViewUrl(fileId) {
 
 /** Yönetici "Drive bağlantısını test et": hizmet hesabı klasörü görebiliyor mu? */
 export async function checkDriveAccess({ folderId, sharedDriveId }) {
-  const out = { credentials: driveCredentialsConfigured(), token: false, folder: null, error: null };
-  if (!out.credentials) return { ...out, error: 'GOOGLE_DRIVE_SERVICE_ACCOUNT_JSON tanımlı değil' };
+  const diag = diagnoseServiceAccount();
+  const out = { credentials: diag.state === 'ok', service_account: diag.account?.clientEmail || null, token: false, folder: null, error: null };
+  if (!out.credentials) return { ...out, error: diag.message };
   try {
     await getDriveAccessToken();
     out.token = true;
@@ -195,7 +270,12 @@ export async function checkDriveAccess({ folderId, sharedDriveId }) {
   if (!folderId) return { ...out, error: 'Hedef klasör kimliği girilmemiş' };
   try {
     const f = await getDriveFile(folderId);
-    if (!f) return { ...out, error: 'Klasör bulunamadı veya hizmet hesabının erişimi yok' };
+    if (!f) {
+      return {
+        ...out,
+        error: `Klasör bulunamadı veya erişim yok. Paylaşılan Drive'a ${out.service_account} adresini "İçerik yöneticisi" olarak ekleyin.`
+      };
+    }
     if (f.mimeType !== 'application/vnd.google-apps.folder') return { ...out, error: 'Kimlik bir klasöre ait değil' };
     out.folder = { id: f.id, name: f.name, driveId: f.driveId || null };
     if (sharedDriveId && f.driveId !== sharedDriveId) out.error = 'Klasör belirtilen Paylaşılan Drive içinde değil';
@@ -206,4 +286,67 @@ export async function checkDriveAccess({ folderId, sharedDriveId }) {
     out.error = e instanceof Error ? e.message : String(e);
   }
   return out;
+}
+
+// ------------------------------------------------------------------ öğretmen klasörleri
+
+const FOLDER_MIME = 'application/vnd.google-apps.folder';
+
+/** Üst klasörde bu adla klasör varsa onu, yoksa yenisini döndürür */
+export async function findOrCreateFolder(parentId, name) {
+  const token = await getDriveAccessToken();
+  const safe = safeDriveName(name).replace(/'/g, "\\'");
+  const q = `'${parentId}' in parents and name = '${safe}' and mimeType = '${FOLDER_MIME}' and trashed = false`;
+  const listUrl = `${FILES_URL}?q=${encodeURIComponent(q)}&supportsAllDrives=true&includeItemsFromAllDrives=true&fields=files(id,name)&pageSize=5`;
+  const lr = await fetchImpl(listUrl, { headers: { Authorization: `Bearer ${token}` } });
+  const ld = await lr.json().catch(() => ({}));
+  if (lr.ok && ld.files?.[0]?.id) return ld.files[0].id;
+  const cr = await fetchImpl(`${FILES_URL}?supportsAllDrives=true&fields=id`, {
+    method: 'POST',
+    headers: { Authorization: `Bearer ${token}`, 'Content-Type': 'application/json; charset=UTF-8' },
+    body: JSON.stringify({ name: safeDriveName(name), mimeType: FOLDER_MIME, parents: [parentId] })
+  });
+  const cd = await cr.json().catch(() => ({}));
+  if (!cr.ok || !cd.id) throw new Error(`Drive klasörü açılamadı: ${cd?.error?.message || cr.status}`);
+  return cd.id;
+}
+
+/** Öğretmen adına <kök>/<Ad>/{Ham,Kurgu} klasörlerini hazırlar */
+export async function ensureTeacherFolders(rootId, teacherName) {
+  const folderId = await findOrCreateFolder(rootId, teacherName || 'Öğretmen');
+  const [rawId, editId] = await Promise.all([findOrCreateFolder(folderId, 'Ham'), findOrCreateFolder(folderId, 'Kurgu')]);
+  return { folder_id: folderId, raw_folder_id: rawId, edit_folder_id: editId };
+}
+
+// ------------------------------------------------------------------ panelde oynatma
+
+/** Bir istekte en fazla bu kadar bayt döner (Vercel yanıt sınırı); tarayıcı kalanını yeni Range ile ister */
+export const STREAM_CHUNK_BYTES = 4 * 1024 * 1024;
+
+/** "bytes=START-END" → güvenli aralık; dosya boyutu bilinmiyorsa END tahmini sınırlanır */
+export function clampRange(rangeHeader, size) {
+  const total = Number(size) || 0;
+  const m = String(rangeHeader || '').match(/bytes=(\d*)-(\d*)/);
+  let start = 0;
+  let end = total ? total - 1 : STREAM_CHUNK_BYTES - 1;
+  if (m) {
+    if (m[1] === '' && m[2] !== '' && total) {
+      start = Math.max(0, total - Number(m[2]));
+    } else {
+      start = Number(m[1] || 0);
+      if (m[2] !== '') end = Number(m[2]);
+    }
+  }
+  if (total) end = Math.min(end, total - 1);
+  end = Math.min(end, start + STREAM_CHUNK_BYTES - 1);
+  if (total && start >= total) return null;
+  return { start, end, total };
+}
+
+/** Drive'dan dosyanın bir bölümünü getirir */
+export async function fetchDriveRange(fileId, start, end) {
+  const token = await getDriveAccessToken();
+  return fetchImpl(`${FILES_URL}/${encodeURIComponent(fileId)}?alt=media&supportsAllDrives=true`, {
+    headers: { Authorization: `Bearer ${token}`, Range: `bytes=${start}-${end}` }
+  });
 }

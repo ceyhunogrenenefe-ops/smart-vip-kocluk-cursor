@@ -10,7 +10,11 @@ const GUN = ['Pzt', 'Sal', 'Çar', 'Per', 'Cum', 'Cmt', 'Paz'];
 
 export default function AdVideoSettingsView({ onSaved }: { onSaved: () => void }) {
   const [s, setS] = useState<AdVideoSettings | null>(null);
-  const [drive, setDrive] = useState<{ credentials_configured: boolean; upload_effective: boolean } | null>(null);
+  const [drive, setDrive] = useState<{
+    credentials_configured: boolean;
+    upload_effective: boolean;
+    credentials_status?: { state: string; env_name: string | null; message: string };
+  } | null>(null);
   const [staff, setStaff] = useState<PersonOption[]>([]);
   const [q, setQ] = useState('');
   const [saving, setSaving] = useState(false);
@@ -116,9 +120,19 @@ export default function AdVideoSettingsView({ onSaved }: { onSaved: () => void }
         </h3>
         <div className="rounded-xl bg-slate-50 px-3 py-2 text-xs text-slate-700">
           Doğrudan yükleme: <b>{drive?.upload_effective ? 'etkin' : 'kapalı'}</b>
-          {' · '}Hizmet hesabı anahtarı: <b>{drive?.credentials_configured ? 'tanımlı' : 'tanımlı değil'}</b>
+          {' · '}Hizmet hesabı anahtarı: <b>{drive?.credentials_configured ? 'okundu' : 'okunamadı'}</b>
           {!drive?.upload_effective ? ' · Öğretmenler Drive bağlantısı ekleyerek teslim eder.' : ''}
         </div>
+        {drive?.credentials_status ? (
+          <p
+            className={`rounded-xl px-3 py-2 text-xs ${
+              drive.credentials_status.state === 'ok' ? 'bg-emerald-50 text-emerald-800' : 'bg-rose-50 text-rose-800'
+            }`}
+          >
+            {drive.credentials_status.message}
+            {drive.credentials_status.state === 'ok' ? ' — Paylaşılan Drive’a bu adresi “İçerik yöneticisi” olarak ekleyin.' : ''}
+          </p>
+        ) : null}
         <label className="flex items-center gap-2 text-sm text-slate-800">
           <input type="checkbox" className="h-4 w-4" checked={s.drive_upload_enabled} onChange={(e) => patch({ drive_upload_enabled: e.target.checked })} />
           Öğretmen videoyu görev ekranından doğrudan Drive’a yüklesin

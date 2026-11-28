@@ -6,8 +6,8 @@
 import crypto from 'crypto';
 
 const DEFAULTS = {
-  ad_video_tasks: () => ({ status: 'planned', deleted_at: null }),
-  ad_video_submissions: () => ({ review_status: 'pending', is_revision: false }),
+  ad_video_tasks: () => ({ status: 'planned', deleted_at: null, origin: 'assigned' }),
+  ad_video_submissions: () => ({ review_status: 'pending', is_revision: false, kind: 'raw' }),
   ad_video_settings: () => ({
     editor_user_ids: [],
     drive_upload_enabled: false,
@@ -15,16 +15,18 @@ const DEFAULTS = {
     daily_summary_time: '18:00',
     daily_summary_days: [1, 2, 3, 4, 5]
   }),
-  ad_video_upload_sessions: () => ({ completed_at: null })
+  ad_video_upload_sessions: () => ({ completed_at: null, kind: 'raw' }),
+  ad_video_comments: () => ({ deleted_at: null })
 };
 
 const UNIQUE = {
   ad_video_notification_log: [['event_key', 'recipient_id']],
   ad_video_submissions: [['task_id', 'version']],
-  ad_video_settings: [['institution_id']]
+  ad_video_settings: [['institution_id']],
+  ad_video_teacher_folders: [['institution_id', 'teacher_id', 'root_folder_id']]
 };
 
-const PK = { ad_video_settings: 'institution_id' };
+const PK = { ad_video_settings: 'institution_id', ad_video_teacher_folders: 'teacher_id' };
 
 function cmp(a, b) {
   if (a === b) return 0;
