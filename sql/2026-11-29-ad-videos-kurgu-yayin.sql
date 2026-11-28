@@ -19,7 +19,8 @@ create index if not exists avt_published_idx on public.ad_video_tasks (published
 -- Teslim türü: ham (öğretmen) / kurgu (yönetici veya kurgu ekibi)
 alter table public.ad_video_submissions add column if not exists kind text not null default 'raw';
 alter table public.ad_video_submissions drop constraint if exists ad_video_submissions_kind_check;
-alter table public.ad_video_submissions add constraint ad_video_submissions_kind_check check (kind in ('raw','edit'));
+alter table public.ad_video_submissions drop constraint if exists ad_video_submissions_kind_chk;
+alter table public.ad_video_submissions add constraint ad_video_submissions_kind_chk check (kind in ('raw','edit'));
 alter table public.ad_video_submissions drop constraint if exists ad_video_submissions_review_status_check;
 alter table public.ad_video_submissions add constraint ad_video_submissions_review_status_check
   check (review_status in ('pending','approved','revision_requested','superseded','teacher_approved','teacher_changes'));
@@ -39,15 +40,18 @@ create table if not exists public.ad_video_teacher_folders (
   primary key (institution_id, teacher_id, root_folder_id)
 );
 
--- Yayındaki videolara personel yorumları
+-- Yayındaki videolara personel yorumları. Tablo PR #988 ile canlıda aynı yapıda
+-- açılmış olabilir; yoksa aynı yapıyla açılır, yalnız deleted_at eklenir.
 create table if not exists public.ad_video_comments (
   id uuid primary key default gen_random_uuid(),
+  submission_id uuid not null references public.ad_video_submissions(id) on delete cascade,
   task_id uuid not null references public.ad_video_tasks(id) on delete cascade,
-  user_id text not null,
+  author_id text not null,
+  author_name text not null,
   body text not null,
-  created_at timestamptz not null default now(),
-  deleted_at timestamptz
+  created_at timestamptz not null default now()
 );
+alter table public.ad_video_comments add column if not exists deleted_at timestamptz;
 create index if not exists avc_task_idx on public.ad_video_comments (task_id);
 
 alter table public.ad_video_teacher_folders enable row level security;

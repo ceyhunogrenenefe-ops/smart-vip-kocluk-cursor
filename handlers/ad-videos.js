@@ -808,16 +808,16 @@ export default async function handler(req, res) {
         .order('created_at', { ascending: true })
         .limit(1000);
       if (error) throw error;
-      const names = await usersByIds((data || []).map((c) => c.user_id));
+      const names = await usersByIds((data || []).map((c) => c.author_id));
       return res.status(200).json({
         ok: true,
         comments: (data || []).map((c) => ({
           id: c.id,
           body: c.body,
           created_at: c.created_at,
-          user_id: c.user_id,
-          user_name: names.get(String(c.user_id))?.name || 'Kullanıcı',
-          can_delete: String(c.user_id) === String(actor.sub) || ownAccess.manager
+          user_id: c.author_id,
+          user_name: names.get(String(c.author_id))?.name || c.author_name || 'Kullanıcı',
+          can_delete: String(c.author_id) === String(actor.sub) || ownAccess.manager
         }))
       });
     }
@@ -827,11 +827,18 @@ export default async function handler(req, res) {
       if (task.status !== 'published') throw bad('Yorum yalnız yayındaki videolara yapılır');
       const v = validateComment(body.body);
       if (!v.ok) throw bad(v.error);
-      const { data, error } = await supabaseAdmin.from(COMMENTS).insert({ task_id: task.id, user_id: actor.sub, body: v.body }).select('*').single();
+      if (!task.current_edit_id) throw bad('Yayındaki kurgu bulunamadı');
+      const me = (await usersByIds([actor.sub])).get(String(actor.sub));
+      const authorName = me?.name || me?.email || 'Kullanıcı';
+      // Yorum, yayındaki kurgu sürümüne bağlanır
+      const { data, error } = await supabaseAdmin
+        .from(COMMENTS)
+        .insert({ task_id: task.id, submission_id: task.current_edit_id, author_id: actor.sub, author_name: authorName, body: v.body })
+        .select('*')
+        .single();
       if (error) throw error;
       if (String(task.teacher_id) !== String(actor.sub)) {
-        const names = await usersByIds([actor.sub]);
-        await notifyComment(task, data, names.get(String(actor.sub))?.name || 'Bir kullanıcı').catch(() => undefined);
+        await notifyComment(task, data, authorName).catch(() => undefined);
       }
       return res.status(200).json({ ok: true, comment: data });
     }
@@ -840,7 +847,7 @@ export default async function handler(req, res) {
       const { data: c } = await supabaseAdmin.from(COMMENTS).select('*').eq('id', String(body.comment_id || '')).maybeSingle();
       if (!c || c.deleted_at) throw notFound('Yorum bulunamadı');
       await taskForViewer(c.task_id);
-      if (String(c.user_id) !== String(actor.sub) && !ownAccess.manager) throw forbidden();
+      if (String(c.author_id) !== String(actor.sub) && !ownAccess.manager) throw forbidden();
       await supabaseAdmin.from(COMMENTS).update({ deleted_at: new Date().toISOString() }).eq('id', c.id);
       return res.status(200).json({ ok: true });
     }
