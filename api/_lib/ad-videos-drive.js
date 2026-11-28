@@ -287,3 +287,66 @@ export async function checkDriveAccess({ folderId, sharedDriveId }) {
   }
   return out;
 }
+
+// ------------------------------------------------------------------ öğretmen klasörleri
+
+const FOLDER_MIME = 'application/vnd.google-apps.folder';
+
+/** Üst klasörde bu adla klasör varsa onu, yoksa yenisini döndürür */
+export async function findOrCreateFolder(parentId, name) {
+  const token = await getDriveAccessToken();
+  const safe = safeDriveName(name).replace(/'/g, "\\'");
+  const q = `'${parentId}' in parents and name = '${safe}' and mimeType = '${FOLDER_MIME}' and trashed = false`;
+  const listUrl = `${FILES_URL}?q=${encodeURIComponent(q)}&supportsAllDrives=true&includeItemsFromAllDrives=true&fields=files(id,name)&pageSize=5`;
+  const lr = await fetchImpl(listUrl, { headers: { Authorization: `Bearer ${token}` } });
+  const ld = await lr.json().catch(() => ({}));
+  if (lr.ok && ld.files?.[0]?.id) return ld.files[0].id;
+  const cr = await fetchImpl(`${FILES_URL}?supportsAllDrives=true&fields=id`, {
+    method: 'POST',
+    headers: { Authorization: `Bearer ${token}`, 'Content-Type': 'application/json; charset=UTF-8' },
+    body: JSON.stringify({ name: safeDriveName(name), mimeType: FOLDER_MIME, parents: [parentId] })
+  });
+  const cd = await cr.json().catch(() => ({}));
+  if (!cr.ok || !cd.id) throw new Error(`Drive klasörü açılamadı: ${cd?.error?.message || cr.status}`);
+  return cd.id;
+}
+
+/** Öğretmen adına <kök>/<Ad>/{Ham,Kurgu} klasörlerini hazırlar */
+export async function ensureTeacherFolders(rootId, teacherName) {
+  const folderId = await findOrCreateFolder(rootId, teacherName || 'Öğretmen');
+  const [rawId, editId] = await Promise.all([findOrCreateFolder(folderId, 'Ham'), findOrCreateFolder(folderId, 'Kurgu')]);
+  return { folder_id: folderId, raw_folder_id: rawId, edit_folder_id: editId };
+}
+
+// ------------------------------------------------------------------ panelde oynatma
+
+/** Bir istekte en fazla bu kadar bayt döner (Vercel yanıt sınırı); tarayıcı kalanını yeni Range ile ister */
+export const STREAM_CHUNK_BYTES = 4 * 1024 * 1024;
+
+/** "bytes=START-END" → güvenli aralık; dosya boyutu bilinmiyorsa END tahmini sınırlanır */
+export function clampRange(rangeHeader, size) {
+  const total = Number(size) || 0;
+  const m = String(rangeHeader || '').match(/bytes=(\d*)-(\d*)/);
+  let start = 0;
+  let end = total ? total - 1 : STREAM_CHUNK_BYTES - 1;
+  if (m) {
+    if (m[1] === '' && m[2] !== '' && total) {
+      start = Math.max(0, total - Number(m[2]));
+    } else {
+      start = Number(m[1] || 0);
+      if (m[2] !== '') end = Number(m[2]);
+    }
+  }
+  if (total) end = Math.min(end, total - 1);
+  end = Math.min(end, start + STREAM_CHUNK_BYTES - 1);
+  if (total && start >= total) return null;
+  return { start, end, total };
+}
+
+/** Drive'dan dosyanın bir bölümünü getirir */
+export async function fetchDriveRange(fileId, start, end) {
+  const token = await getDriveAccessToken();
+  return fetchImpl(`${FILES_URL}/${encodeURIComponent(fileId)}?alt=media&supportsAllDrives=true`, {
+    headers: { Authorization: `Bearer ${token}`, Range: `bytes=${start}-${end}` }
+  });
+}

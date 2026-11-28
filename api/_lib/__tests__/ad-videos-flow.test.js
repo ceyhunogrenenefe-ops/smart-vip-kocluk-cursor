@@ -72,7 +72,7 @@ const iso = (ms) => new Date(ms).toISOString();
 const notifsFor = (uid) => fake.client.db.platform_notifications?.filter((n) => n.target_user_id === uid) || [];
 
 // --- Google Drive taklidi
-const drive = { files: new Map(), sessions: new Map(), folder: 'folder-reklam-1', sharedDrive: 'shared-drive-1' };
+const drive = { files: new Map(), sessions: new Map(), folders: new Map(), folder: 'folder-reklam-1', sharedDrive: 'shared-drive-1' };
 function driveFetch(url, opts = {}) {
   const u = String(url);
   const json = (status, j, headers = {}) =>
@@ -91,6 +91,27 @@ function driveFetch(url, opts = {}) {
       return Promise.resolve(new Response(null, { status: 308, headers: s.received ? { range: `bytes=0-${s.received - 1}` } : {} }));
     }
     return json(200, s.file);
+  }
+  if (u.startsWith('https://www.googleapis.com/drive/v3/files?q=')) {
+    const q = decodeURIComponent(u.split('q=')[1].split('&')[0]);
+    const parent = q.match(/'([^']+)' in parents/)[1];
+    const name = q.match(/name = '([^']+)'/)[1];
+    const hit = [...drive.folders.values()].find((f) => f.parent === parent && f.name === name);
+    return json(200, { files: hit ? [{ id: hit.id, name }] : [] });
+  }
+  if (u.startsWith('https://www.googleapis.com/drive/v3/files?') && opts.method === 'POST') {
+    const meta = JSON.parse(opts.body);
+    const id = `fld-${drive.folders.size + 1}`;
+    drive.folders.set(id, { id, name: meta.name, parent: meta.parents[0] });
+    return json(200, { id });
+  }
+  if (u.includes('alt=media')) {
+    const id = decodeURIComponent(u.split('/files/')[1].split('?')[0]);
+    const f = drive.files.get(id);
+    if (!f) return json(404, {});
+    const [a, b] = opts.headers.Range.replace('bytes=', '').split('-').map(Number);
+    const body = new Uint8Array(b - a + 1).fill(7);
+    return Promise.resolve(new Response(body, { status: 206, headers: { 'content-range': `bytes ${a}-${b}/${f.size}`, 'content-type': f.mimeType } }));
   }
   if (u.startsWith('https://www.googleapis.com/drive/v3/files/')) {
     const id = decodeURIComponent(u.split('/files/')[1].split('?')[0]);
@@ -238,7 +259,12 @@ describe('Reklam Videoları — bir yönetici, iki öğretmen', () => {
     expect(st.status).toBe(200);
     expect(st.json.resumed).toBe(false);
     const sess = drive.sessions.get(st.json.session_uri.split('/').pop());
-    expect(sess.meta.parents).toEqual([drive.folder]);
+    // Öğretmen adına <kök>/<Ad>/Ham klasörü kendiliğinden açılır
+    const teacherFolder = [...drive.folders.values()].find((f) => f.parent === drive.folder);
+    expect(teacherFolder.name).toBe('Öğretmen Ali');
+    const rawFolder = [...drive.folders.values()].find((f) => f.parent === teacherFolder.id && f.name === 'Ham');
+    expect([...drive.folders.values()].some((f) => f.parent === teacherFolder.id && f.name === 'Kurgu')).toBe(true);
+    expect(sess.meta.parents).toEqual([rawFolder.id]);
     expect(sess.meta.mimeType).toBe('video/quicktime');
     expect(sess.origin).toBe('https://www.dersonlinevipkocluk.com');
 
@@ -316,8 +342,8 @@ describe('Reklam Videoları — bir yönetici, iki öğretmen', () => {
     const t1 = s.json.rows.find((r) => r.teacher_id === 'u-t1');
     const t2 = s.json.rows.find((r) => r.teacher_id === 'u-t2');
     const plannedThisWeek = core.trWeekRange(today()).endMs > now + 2 * H ? 1 : 0;
-    expect(t1.week).toEqual({ planned: plannedThisWeek, shot: 1, first_submitted: 1, approved: 1 });
-    expect(t2.week).toEqual({ planned: plannedThisWeek, shot: 1, first_submitted: 1, approved: 0 });
+    expect(t1.week).toEqual({ planned: plannedThisWeek, shot: 1, first_submitted: 1, approved: 1, published: 0 });
+    expect(t2.week).toEqual({ planned: plannedThisWeek, shot: 1, first_submitted: 1, approved: 0, published: 0 });
     expect(t1.last_shoot_date).toBe(today());
     expect(t2.awaiting_review.map((x) => x.id)).toEqual([ids.t2]);
     expect(s.json.totals.videos).toBe(2);
@@ -405,4 +431,164 @@ describe('Reklam Videoları — bir yönetici, iki öğretmen', () => {
     expect(l.json.tasks.map((t) => t.id)).not.toContain(ids.far);
     expect(pushes.length).toBeGreaterThan(0);
   });
+});
+
+describe('Öğretmen kendi yükler → kurgu → öğretmen onayı → yayın ve yorum', () => {
+  const s = {};
+  const today = () => core.trDateKey(new Date());
+
+  it('öğretmen görev beklemeden kendi videosunu başlatır; öğrenci başlatamaz', async () => {
+    expect((await call('u-student', 'POST', 'create_self', { body: { title: 'x' } })).status).toBe(403);
+    expect((await call('u-t1', 'POST', 'create_self', { body: { title: '' } })).status).toBe(400);
+    const r = await call('u-t1', 'POST', 'create_self', { body: { title: 'Kendi fikrim: deneme kampı', theme: 'Motivasyon' } });
+    expect(r.status).toBe(200);
+    expect(r.json.task).toMatchObject({ origin: 'self', status: 'planned', teacher_id: 'u-t1' });
+    expect(r.json.task.due_at ?? null).toBeNull();
+    s.id = r.json.task.id;
+    expect((await call('u-t2', 'GET', 'get', { query: { id: s.id } })).status).toBe(404);
+    // Teslim edilmemiş kendi taslağını silebilir, başkasınınkini silemez
+    const tmp = await call('u-t2', 'POST', 'create_self', { body: { title: 'silinecek' } });
+    expect((await call('u-t1', 'POST', 'delete', { body: { id: tmp.json.task.id } })).status).toBe(404);
+    expect((await call('u-t2', 'POST', 'delete', { body: { id: tmp.json.task.id } })).status).toBe(200);
+  });
+
+  it('ham video yüklenince yönetici ve kurgu ekibine bildirim düşer', async () => {
+    const st = await call('u-t1', 'POST', 'upload_start', { body: { id: s.id, file_name: 'ham.mp4', size: 10_000_000, actual_shoot_date: today() } });
+    expect(st.status).toBe(200);
+    browserFinishesUpload(st.json.session_uri);
+    const fin = await call('u-t1', 'POST', 'upload_finalize', { body: { session_id: st.json.session_id } });
+    expect(fin.status).toBe(200);
+    expect(fin.json.submission.kind).toBe('raw');
+    expect(notifsFor('u-admin').some((n) => n.title === 'Yeni reklam videosu yüklendi' && n.link_url.endsWith(s.id))).toBe(true);
+    expect(notifsFor('u-editor').some((n) => n.title === 'Yeni reklam videosu yüklendi')).toBe(true);
+  });
+
+  it('öğretmen kurgu yükleyemez; kurgu ekibi Kurgu klasörüne yükler, öğretmene onay bildirimi gider', async () => {
+    expect((await call('u-t1', 'POST', 'upload_start', { body: { id: s.id, kind: 'edit', file_name: 'k.mp4', size: 100 } })).status).toBe(403);
+    const st = await call('u-editor', 'POST', 'upload_start', { body: { id: s.id, kind: 'edit', file_name: 'kurgu_v1.mp4', size: 6_000_000 } });
+    expect(st.status).toBe(200);
+    const sess = drive.sessions.get(st.json.session_uri.split('/').pop());
+    const editFolder = drive.folders.get(sess.meta.parents[0]);
+    expect(editFolder.name).toBe('Kurgu');
+    expect(sess.meta.name).toMatch(/KURGU\.mp4$/);
+    // Öğretmen 1'in klasörü tekrar açılmaz
+    expect([...drive.folders.values()].filter((f) => f.name === 'Öğretmen Ali')).toHaveLength(1);
+    browserFinishesUpload(st.json.session_uri);
+    // Oturumu yalnız açan kapatır
+    expect((await call('u-admin', 'POST', 'upload_finalize', { body: { session_id: st.json.session_id } })).status).toBe(404);
+    const fin = await call('u-editor', 'POST', 'upload_finalize', { body: { session_id: st.json.session_id } });
+    expect(fin.status).toBe(200);
+    expect(fin.json.task.status).toBe('edit_review');
+    expect(fin.json.submission).toMatchObject({ kind: 'edit', is_revision: false });
+    expect(notifsFor('u-t1').some((n) => n.title === 'Kurgulanmış videonuz onayınızda')).toBe(true);
+    s.edit1 = fin.json.submission.id;
+  });
+
+  it('öğretmen değişiklik ister; yeni kurgu gelir; öğretmen onaylayınca yayına çıkar', async () => {
+    expect((await call('u-editor', 'POST', 'teacher_decide', { body: { id: s.id, action: 'approve' } })).status).toBe(403);
+    expect((await call('u-t1', 'POST', 'teacher_decide', { body: { id: s.id, action: 'changes', note: '' } })).status).toBe(400);
+    const ch = await call('u-t1', 'POST', 'teacher_decide', { body: { id: s.id, action: 'changes', note: 'Altyazı ekleyelim' } });
+    expect(ch.json.task.status).toBe('edit_revision');
+    expect(notifsFor('u-editor').some((n) => n.title === 'Öğretmen kurguda değişiklik istedi' && n.body.includes('Altyazı'))).toBe(true);
+    expect((await call('u-t1', 'POST', 'teacher_decide', { body: { id: s.id, action: 'approve' } })).status).toBe(400); // onay bekleyen yok
+
+    const e2 = await call('u-admin', 'POST', 'submit_link', { body: { id: s.id, kind: 'edit', url: 'https://drive.google.com/file/d/9KurguIkinciSurum/view' } });
+    expect(e2.status).toBe(200);
+    expect(e2.json.submission).toMatchObject({ kind: 'edit', is_revision: true });
+    expect(e2.json.task.status).toBe('edit_review');
+
+    const ok = await call('u-t1', 'POST', 'teacher_decide', { body: { id: s.id, action: 'approve' } });
+    expect(ok.json.task.status).toBe('published');
+    expect(ok.json.task.published_at).toBeTruthy();
+    expect(notifsFor('u-admin').some((n) => n.title === 'Öğretmen kurguyu onayladı · Yayında')).toBe(true);
+    const det = await call('u-t1', 'GET', 'get', { query: { id: s.id } });
+    expect(det.json.submissions.map((x) => [x.kind, x.review_status])).toEqual([
+      ['edit', 'teacher_approved'],
+      ['edit', 'teacher_changes'],
+      ['raw', 'pending']
+    ]);
+  });
+
+  it('yayındaki video tüm personele görünür; öğrenci ve başka kurum göremez', async () => {
+    const t2 = await call('u-t2', 'GET', 'published');
+    expect(t2.status).toBe(200);
+    expect(t2.json.videos.map((v) => v.id)).toContain(s.id);
+    expect(t2.json.videos.find((v) => v.id === s.id)).toMatchObject({ teacher_name: 'Öğretmen Ali', comment_count: 0 });
+    expect((await call('u-student', 'GET', 'published')).status).toBe(403);
+    const x = await call('u-x', 'GET', 'published');
+    expect(x.json.videos.map((v) => v.id)).not.toContain(s.id);
+    // Personel yayındaki görevin ayrıntısına (ham, notlar) giremez
+    expect((await call('u-t2', 'GET', 'get', { query: { id: s.id } })).status).toBe(404);
+  });
+
+  it('panelde oynatma: imzalı adres, 4 MB parçalar; ham sürüm diğer personele kapalı', async () => {
+    const det = await call('u-t1', 'GET', 'get', { query: { id: s.id } });
+    const finalEdit = det.json.task.current_edit_id;
+    const raw = det.json.submissions.find((x) => x.kind === 'raw').id;
+    // Yayındaki kurgu bağlantıyla eklendi: Drive dosya kimliği var, oynatılabilir
+    const u = await call('u-t2', 'GET', 'stream_url', { query: { submission_id: finalEdit } });
+    expect(u.status).toBe(200);
+    expect((await call('u-t2', 'GET', 'stream_url', { query: { submission_id: raw } })).status).toBe(404);
+    expect((await call('u-student', 'GET', 'stream_url', { query: { submission_id: finalEdit } })).status).toBe(404);
+
+    // Akış uç noktası: ilk kurgu (Drive'a yüklenen, 6 MB) ile sına
+    const su = await call('u-t1', 'GET', 'stream_url', { query: { submission_id: s.edit1 } });
+    const t = new URL(su.json.url, 'https://x').searchParams.get('t');
+    const stream = (await import('../../../handlers/ad-videos-stream.js')).default;
+    const run = async (token, range) => {
+      const headers = {};
+      let status = 0;
+      let body = null;
+      const res = {
+        setHeader: (k, v) => (headers[k.toLowerCase()] = v),
+        status(c) {
+          status = c;
+          return this;
+        },
+        json(j) {
+          body = j;
+          return this;
+        },
+        end(b) {
+          if (this.statusCode) status = this.statusCode;
+          body = b;
+          return this;
+        }
+      };
+      await stream({ method: 'GET', query: { t: token }, headers: range ? { range } : {} }, res);
+      return { status, headers, body };
+    };
+    const a = await run(t, 'bytes=0-');
+    expect(a.status).toBe(206);
+    expect(a.headers['content-range']).toBe('bytes 0-4194303/6000000');
+    expect(a.body.length).toBe(4 * 1024 * 1024);
+    const b = await run(t, 'bytes=4194304-');
+    expect(b.headers['content-range']).toBe('bytes 4194304-5999999/6000000');
+    expect((await run(t + 'x', 'bytes=0-')).status).toBe(403);
+    expect((await run(t, 'bytes=7000000-')).status).toBe(416);
+  });
+
+  it('personel yorum yapar, öğretmene bildirim gider; yorumu yalnız sahibi veya yönetici siler', async () => {
+    expect((await call('u-t2', 'POST', 'comment', { body: { id: s.id, body: '   ' } })).status).toBe(400);
+    const c = await call('u-t2', 'POST', 'comment', { body: { id: s.id, body: 'Çok iyi olmuş, girişi sevdim!' } });
+    expect(c.status).toBe(200);
+    expect(notifsFor('u-t1').some((n) => n.title === 'Videonuza yorum yapıldı' && n.body.includes('Öğretmen Banu'))).toBe(true);
+    expect((await call('u-student', 'POST', 'comment', { body: { id: s.id, body: 'x' } })).status).toBe(404);
+    const list = await call('u-editor', 'GET', 'comments', { query: { id: s.id } });
+    expect(list.json.comments.map((x) => [x.user_name, x.body, x.can_delete])).toEqual([['Öğretmen Banu', 'Çok iyi olmuş, girişi sevdim!', false]]);
+    expect((await call('u-editor', 'POST', 'comment_delete', { body: { comment_id: c.json.comment.id } })).status).toBe(403);
+    expect((await call('u-admin', 'POST', 'comment_delete', { body: { comment_id: c.json.comment.id } })).status).toBe(200);
+    expect((await call('u-t1', 'GET', 'comments', { query: { id: s.id } })).json.comments).toHaveLength(0);
+    // Yayında olmayan videoya yorum yapılamaz
+    expect((await call('u-admin', 'POST', 'comment', { body: { id: ids_placeholder(), body: 'x' } })).status).toBe(400);
+  });
+
+  it('haftalık rapor yayın sayısını gösterir', async () => {
+    const st = await call('u-admin', 'GET', 'stats', { query: { week: today() } });
+    expect(st.json.rows.find((r) => r.teacher_id === 'u-t1').week.published).toBe(1);
+  });
+
+  function ids_placeholder() {
+    return fake.client.db.ad_video_tasks.find((t) => t.status !== 'published' && !t.deleted_at).id;
+  }
 });

@@ -62,7 +62,10 @@ export const STATUS_META: Record<string, { label: string; cls: string }> = {
   shot: { label: 'Çekildi', cls: 'bg-sky-100 text-sky-800' },
   submitted: { label: 'Teslim Edildi', cls: 'bg-indigo-100 text-indigo-800' },
   revision_requested: { label: 'Düzeltme İstendi', cls: 'bg-amber-100 text-amber-900' },
-  approved: { label: 'Onaylandı', cls: 'bg-emerald-100 text-emerald-800' },
+  approved: { label: 'Onaylandı · Kurguda', cls: 'bg-teal-100 text-teal-800' },
+  edit_review: { label: 'Öğretmen Onayında', cls: 'bg-violet-100 text-violet-800' },
+  edit_revision: { label: 'Kurgu Düzeltmesi', cls: 'bg-orange-100 text-orange-900' },
+  published: { label: 'Yayında', cls: 'bg-emerald-100 text-emerald-800' },
   overdue: { label: 'Gecikti', cls: 'bg-rose-100 text-rose-800' }
 };
 
@@ -74,7 +77,12 @@ export const EVENT_LABELS: Record<string, string> = {
   resubmitted: 'Düzeltilmiş video yüklendi',
   approved: 'Onaylandı',
   revision_requested: 'Düzeltme istendi',
-  deleted: 'Görev silindi'
+  deleted: 'Görev silindi',
+  self_created: 'Öğretmen videoyu başlattı',
+  edit_submitted: 'Kurgu yüklendi',
+  edit_resubmitted: 'Yeni kurgu yüklendi',
+  edit_changes_requested: 'Öğretmen kurguda değişiklik istedi',
+  published: 'Öğretmen onayladı · Yayında'
 };
 
 /** Drive dosya kimliği → önizleme (izleyicinin Google hesabıyla Drive erişimi gerekir) */

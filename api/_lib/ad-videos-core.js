@@ -11,14 +11,26 @@
 export const TR_OFFSET_MS = 3 * 60 * 60 * 1000;
 const DAY_MS = 24 * 60 * 60 * 1000;
 
-export const STATUSES = ['planned', 'shot', 'submitted', 'revision_requested', 'approved'];
+export const STATUSES = [
+  'planned',
+  'shot',
+  'submitted',
+  'revision_requested',
+  'approved',
+  'edit_review',
+  'edit_revision',
+  'published'
+];
 
 export const STATUS_LABELS = {
   planned: 'Planlandı',
   shot: 'Çekildi',
   submitted: 'Teslim Edildi',
   revision_requested: 'Düzeltme İstendi',
-  approved: 'Onaylandı',
+  approved: 'Onaylandı · Kurguda',
+  edit_review: 'Öğretmen Onayında',
+  edit_revision: 'Kurgu Düzeltmesi',
+  published: 'Yayında',
   overdue: 'Gecikti'
 };
 
@@ -125,6 +137,54 @@ export function canSubmit(task) {
 
 export function canReview(task) {
   return Boolean(task) && task.status === 'submitted';
+}
+
+/** Kurgu (yönetici / kurgu ekibi) yüklenebilir mi? Ham teslim edildikten sonra */
+export function canUploadEdit(task) {
+  return Boolean(task) && ['submitted', 'approved', 'edit_review', 'edit_revision'].includes(task.status);
+}
+
+/** Öğretmen kurguya onay / değişiklik verebilir mi? */
+export function canTeacherDecide(task) {
+  return Boolean(task) && task.status === 'edit_review';
+}
+
+/** Kurgu kaydından sonra görevde güncellenecek alanlar */
+export function taskPatchForEdit(task, { submissionId, at }) {
+  const iso = new Date(toMs(at)).toISOString();
+  const patch = { status: 'edit_review', current_edit_id: submissionId, edit_submitted_at: iso, updated_at: iso };
+  // Ham ayrıca onaylanmadan kurgu yüklendiyse ham onayı da bu an sayılır
+  if (!task.approved_at) patch.approved_at = iso;
+  return patch;
+}
+
+/** Öğretmenin kendi başlattığı video: başlık zorunlu, son teslim yok */
+export function validateSelfTaskFields(body = {}) {
+  const errors = [];
+  const title = cleanText(body.title, 200);
+  if (!title) errors.push('Video başlığı gerekli');
+  return {
+    ok: errors.length === 0,
+    errors,
+    value: { title, idea: cleanText(body.idea, 4000), theme: cleanText(body.theme, 200), shoot_note: cleanText(body.shoot_note, 8000) }
+  };
+}
+
+/** Yorum metni */
+export function validateComment(body) {
+  const s = String(body ?? '').trim();
+  if (!s) return { ok: false, error: 'Yorum boş olamaz' };
+  if (s.length > 2000) return { ok: false, error: 'Yorum en fazla 2000 karakter olabilir' };
+  return { ok: true, body: s };
+}
+
+/** Drive klasör kimliği: çıplak kimlik, '/folders/ID' veya tam adres kabul edilir */
+export function parseDriveFolderId(v) {
+  const s = String(v || '').trim();
+  if (!s) return '';
+  const m = s.match(/folders\/([a-zA-Z0-9_-]{5,})/) || s.match(/[?&]id=([a-zA-Z0-9_-]{5,})/);
+  if (m) return m[1];
+  return s.replace(/^\/+|\/+$/g, '').split(/[/?#]/)[0];
 }
 
 /** "Çektim" sonrası yeni durum: teslim öncesiyse 'shot', değilse aynı kalır */
@@ -317,8 +377,10 @@ export function computeTeacherStats(tasks, { weekKey, now = new Date(), teachers
         teacher_id: k,
         teacher_name: teachers.get(k)?.name || 'Öğretmen',
         last_shoot_date: null,
-        week: { planned: 0, shot: 0, first_submitted: 0, approved: 0 },
+        week: { planned: 0, shot: 0, first_submitted: 0, approved: 0, published: 0 },
         shot_awaiting_submission: [],
+        in_edit: [],
+        teacher_review: [],
         awaiting_review: [],
         revision_requested: [],
         overdue: [],
@@ -351,6 +413,9 @@ export function computeTeacherStats(tasks, { weekKey, now = new Date(), teachers
     if (dateKeyInRange(t.actual_shoot_date, wk.startKey, wk.endKey)) r.week.shot += 1;
     if (inRangeMs(t.first_submitted_at, wk.startMs, wk.endMs)) r.week.first_submitted += 1;
     if (inRangeMs(t.approved_at, wk.startMs, wk.endMs)) r.week.approved += 1;
+    if (inRangeMs(t.published_at, wk.startMs, wk.endMs)) r.week.published += 1;
+    if (t.status === 'approved' || t.status === 'edit_revision') r.in_edit.push(brief(t));
+    if (t.status === 'edit_review') r.teacher_review.push(brief(t));
 
     if (t.actual_shoot_date && !t.first_submitted_at && PRE_SUBMIT.has(t.status)) r.shot_awaiting_submission.push(brief(t));
     if (t.status === 'submitted') r.awaiting_review.push(brief(t));
@@ -368,6 +433,8 @@ export function computeTeacherStats(tasks, { weekKey, now = new Date(), teachers
     (acc, r) => {
       for (const k of Object.keys(acc.week)) acc.week[k] += r.week[k];
       acc.shot_awaiting_submission += r.shot_awaiting_submission.length;
+      acc.in_edit += r.in_edit.length;
+      acc.teacher_review += r.teacher_review.length;
       acc.awaiting_review += r.awaiting_review.length;
       acc.revision_requested += r.revision_requested.length;
       acc.overdue += r.overdue.length;
@@ -376,8 +443,10 @@ export function computeTeacherStats(tasks, { weekKey, now = new Date(), teachers
       return acc;
     },
     {
-      week: { planned: 0, shot: 0, first_submitted: 0, approved: 0 },
+      week: { planned: 0, shot: 0, first_submitted: 0, approved: 0, published: 0 },
       shot_awaiting_submission: 0,
+      in_edit: 0,
+      teacher_review: 0,
       awaiting_review: 0,
       revision_requested: 0,
       overdue: 0,
@@ -493,7 +562,7 @@ export function validateSettings(body = {}) {
   if ('drive_upload_enabled' in body) v.drive_upload_enabled = Boolean(body.drive_upload_enabled);
   for (const k of ['drive_shared_drive_id', 'drive_folder_id']) {
     if (k in body) {
-      const s = String(body[k] || '').trim();
+      const s = parseDriveFolderId(body[k]);
       if (s && !/^[a-zA-Z0-9_-]{5,}$/.test(s)) errors.push(`${k === 'drive_folder_id' ? 'Klasör' : 'Paylaşılan Drive'} kimliği geçersiz`);
       else v[k] = s || null;
     }

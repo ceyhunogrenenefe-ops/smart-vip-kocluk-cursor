@@ -72,7 +72,7 @@ export default function TaskFormModal({ open, onClose, onSaved, task }: Props) {
 
   const save = async () => {
     if (!form.title.trim()) return toast.error('Video başlığı gerekli');
-    if (!form.due_at) return toast.error('Son teslim günü ve saati gerekli');
+    if (!form.due_at && task?.origin !== 'self') return toast.error('Son teslim günü ve saati gerekli');
     if (!editing && !selected.size) return toast.error('En az bir öğretmen seçin');
     const payload = {
       title: form.title,

@@ -80,12 +80,15 @@ export function AdVideoStatsView({ onOpen, initialWeek }: { onOpen: (id: string)
         </div>
       ) : (
         <>
-          <div className="grid grid-cols-2 gap-2 sm:grid-cols-4 lg:grid-cols-8">
+          <div className="grid grid-cols-2 gap-2 sm:grid-cols-4 lg:grid-cols-6">
             <Tile label="Planlanan" value={data.totals.week.planned} />
             <Tile label="Çekilen" value={data.totals.week.shot} tone="sky" />
             <Tile label="İlk teslim" value={data.totals.week.first_submitted} tone="indigo" />
             <Tile label="Onaylanan" value={data.totals.week.approved} tone="emerald" />
+            <Tile label="Yayına çıkan" value={data.totals.week.published || 0} tone="emerald" />
             <Tile label="Teslim bekleyen" value={data.totals.shot_awaiting_submission} tone="amber" />
+            <Tile label="Kurguda" value={data.totals.in_edit || 0} tone="sky" />
+            <Tile label="Öğretmen onayında" value={data.totals.teacher_review || 0} tone="indigo" />
             <Tile label="İnceleme bekleyen" value={data.totals.awaiting_review} tone="indigo" />
             <Tile label="Geciken" value={data.totals.overdue} tone="rose" />
             <Tile label="Yaklaşan çekim" value={data.totals.upcoming_shoots} />
@@ -102,12 +105,13 @@ export function AdVideoStatsView({ onOpen, initialWeek }: { onOpen: (id: string)
                   <p className="font-semibold text-slate-900">{r.teacher_name}</p>
                   <p className="text-xs text-slate-500">Son çekim: {fmtDay(r.last_shoot_date)}</p>
                 </div>
-                <div className="mt-2 grid grid-cols-4 gap-1 text-center text-xs">
+                <div className="mt-2 grid grid-cols-5 gap-1 text-center text-xs">
                   {[
                     ['Plan', r.week.planned],
                     ['Çekim', r.week.shot],
                     ['İlk teslim', r.week.first_submitted],
-                    ['Onay', r.week.approved]
+                    ['Onay', r.week.approved],
+                    ['Yayın', r.week.published || 0]
                   ].map(([k, v]) => (
                     <div key={k as string} className="rounded-lg bg-slate-50 py-1.5">
                       <p className="text-slate-500">{k}</p>
@@ -143,6 +147,7 @@ export function AdVideoStatsView({ onOpen, initialWeek }: { onOpen: (id: string)
                   <th className="px-2 py-2 text-center font-medium">Çekim</th>
                   <th className="px-2 py-2 text-center font-medium">İlk teslim</th>
                   <th className="px-2 py-2 text-center font-medium">Onay</th>
+                  <th className="px-2 py-2 text-center font-medium">Yayın</th>
                   <th className="px-3 py-2 font-medium">Çekildi, teslim bekliyor</th>
                   <th className="px-3 py-2 font-medium">İnceleme / düzeltme bekleyen</th>
                   <th className="px-3 py-2 font-medium">Geciken</th>
@@ -158,6 +163,7 @@ export function AdVideoStatsView({ onOpen, initialWeek }: { onOpen: (id: string)
                     <td className="px-2 py-2 text-center tabular-nums">{r.week.shot}</td>
                     <td className="px-2 py-2 text-center tabular-nums">{r.week.first_submitted}</td>
                     <td className="px-2 py-2 text-center tabular-nums">{r.week.approved}</td>
+                    <td className="px-2 py-2 text-center tabular-nums">{r.week.published || 0}</td>
                     <td className="px-3 py-2 text-xs"><TaskLinks items={r.shot_awaiting_submission} onOpen={onOpen} /></td>
                     <td className="px-3 py-2 text-xs">
                       <TaskLinks
@@ -174,7 +180,7 @@ export function AdVideoStatsView({ onOpen, initialWeek }: { onOpen: (id: string)
                 ))}
                 {!data.rows.length ? (
                   <tr>
-                    <td colSpan={10} className="px-3 py-10 text-center text-slate-500">Henüz görev yok.</td>
+                    <td colSpan={11} className="px-3 py-10 text-center text-slate-500">Henüz görev yok.</td>
                   </tr>
                 ) : null}
               </tbody>

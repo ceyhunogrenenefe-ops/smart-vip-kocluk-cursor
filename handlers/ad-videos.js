@@ -17,18 +17,23 @@ import {
   canReview,
   canSeeTask,
   canSubmit,
+  canTeacherDecide,
+  canUploadEdit,
   computeTeacherStats,
   decorateTask,
   isDateKey,
   moduleAccess,
   normalizeVideoFile,
   statusAfterShot,
+  taskPatchForEdit,
   taskPatchForSubmission,
   teacherSafeTask,
   trDateKey,
   trDayStartMs,
   addDaysKey,
+  validateComment,
   validateDriveLink,
+  validateSelfTaskFields,
   validateSettings,
   validateShootDate,
   validateTaskFields
@@ -41,18 +46,30 @@ import {
   diagnoseServiceAccount,
   driveCredentialsConfigured,
   driveViewUrl,
+  ensureTeacherFolders,
   effectiveUploadEnabled,
   getDriveFile,
   querySessionStatus,
   verifyUploadedFile
 } from '../api/_lib/ad-videos-drive.js';
-import { loadSettings, notifyAssigned, notifyRevision, settingsKey } from '../api/_lib/ad-videos-notify.js';
+import {
+  loadSettings,
+  notifyAssigned,
+  notifyComment,
+  notifyReviewers,
+  notifyRevision,
+  notifyTeacherEdit,
+  settingsKey
+} from '../api/_lib/ad-videos-notify.js';
+import { signStreamToken } from '../api/_lib/ad-videos-stream-token.js';
 
 const TASKS = 'ad_video_tasks';
 const SUBS = 'ad_video_submissions';
 const EVENTS = 'ad_video_events';
 const UPLOADS = 'ad_video_upload_sessions';
 const SETTINGS = 'ad_video_settings';
+const FOLDERS = 'ad_video_teacher_folders';
+const COMMENTS = 'ad_video_comments';
 
 class HttpError extends Error {
   constructor(status, message) {
@@ -118,22 +135,26 @@ function shapeTask(task, { forTeacher, teacherName }) {
   return { ...out, teacher_name: teacherName || 'Öğretmen' };
 }
 
-/** Teslim (yükleme ya da bağlantı) kaydı — tek yer */
-async function recordSubmission(ctx, task, { source, driveFileId, driveUrl, fileName, mimeType, sizeBytes, actualShootDate }) {
-  const shootDate = actualShootDate || task.actual_shoot_date;
-  if (!shootDate) throw bad('Gerçekleşen çekim tarihi gerekli');
-  const shootErr = validateShootDate(shootDate);
-  if (shootErr) throw bad(shootErr);
+/** Teslim kaydı — ham (öğretmen) veya kurgu (yönetici / kurgu ekibi); yükleme ya da bağlantı */
+async function recordSubmission(ctx, task, { kind = 'raw', source, driveFileId, driveUrl, fileName, mimeType, sizeBytes, actualShootDate }) {
+  let shootDate = null;
+  if (kind === 'raw') {
+    shootDate = actualShootDate || task.actual_shoot_date;
+    if (!shootDate) throw bad('Gerçekleşen çekim tarihi gerekli');
+    const shootErr = validateShootDate(shootDate);
+    if (shootErr) throw bad(shootErr);
+  }
 
   const { data: prev, error: pErr } = await supabaseAdmin
     .from(SUBS)
-    .select('id, version, review_status')
+    .select('id, version, review_status, kind')
     .eq('task_id', task.id)
     .order('version', { ascending: false })
-    .limit(1);
+    .limit(50);
   if (pErr) throw pErr;
   const version = (prev?.[0]?.version || 0) + 1;
   const at = new Date();
+  const isRevision = kind === 'raw' ? Boolean(task.first_submitted_at) : (prev || []).some((p) => p.kind === 'edit');
 
   const { data: sub, error } = await supabaseAdmin
     .from(SUBS)
@@ -141,13 +162,14 @@ async function recordSubmission(ctx, task, { source, driveFileId, driveUrl, file
       task_id: task.id,
       teacher_id: task.teacher_id,
       version,
+      kind,
       source,
       drive_file_id: driveFileId || null,
       drive_url: driveUrl,
       file_name: fileName || null,
       mime_type: mimeType || null,
       size_bytes: sizeBytes || null,
-      is_revision: Boolean(task.first_submitted_at),
+      is_revision: isRevision,
       uploaded_by: ctx.actor.sub,
       uploaded_at: at.toISOString()
     })
@@ -155,14 +177,56 @@ async function recordSubmission(ctx, task, { source, driveFileId, driveUrl, file
     .single();
   if (error) throw error;
 
-  // İncelenmemiş eski sürüm varsa yenisi onun yerini alır
-  await supabaseAdmin.from(SUBS).update({ review_status: 'superseded' }).eq('task_id', task.id).eq('review_status', 'pending').lt('version', version);
+  // Aynı türden incelenmemiş eski sürüm varsa yenisi onun yerini alır
+  await supabaseAdmin
+    .from(SUBS)
+    .update({ review_status: 'superseded' })
+    .eq('task_id', task.id)
+    .eq('kind', kind)
+    .eq('review_status', 'pending')
+    .lt('version', version);
 
-  const patch = taskPatchForSubmission(task, { submissionId: sub.id, at, actualShootDate: shootDate });
+  const patch =
+    kind === 'raw'
+      ? taskPatchForSubmission(task, { submissionId: sub.id, at, actualShootDate: shootDate })
+      : taskPatchForEdit(task, { submissionId: sub.id, at });
   const { data: updated, error: uErr } = await supabaseAdmin.from(TASKS).update(patch).eq('id', task.id).select('*').single();
   if (uErr) throw uErr;
-  await logEvent(task.id, ctx.actor.sub, sub.is_revision ? 'resubmitted' : 'submitted', null, { version, source });
+  const ev = kind === 'raw' ? (sub.is_revision ? 'resubmitted' : 'submitted') : sub.is_revision ? 'edit_resubmitted' : 'edit_submitted';
+  await logEvent(task.id, ctx.actor.sub, ev, null, { version, source });
+  const names = await usersByIds([task.teacher_id]);
+  const teacherName = names.get(String(task.teacher_id))?.name || 'Öğretmen';
+  if (kind === 'raw') {
+    await notifyReviewers(updated, {
+      key: `raw:${sub.id}`,
+      title: sub.is_revision ? 'Reklam videosu yeniden yüklendi' : 'Yeni reklam videosu yüklendi',
+      body: `${teacherName} — ${task.title}`
+    });
+  } else {
+    await notifyTeacherEdit(updated, sub).catch((e) => console.warn('[ad-videos] edit notify:', errorMessage(e)));
+  }
   return { task: updated, submission: sub };
+}
+
+/** Öğretmenin Drive klasörü (kurulu ise); yoksa açar ve kaydeder */
+async function teacherFolderFor(task, settings, kind) {
+  const root = settings.drive_folder_id;
+  const inst = settingsKey(task.institution_id);
+  const { data: hit } = await supabaseAdmin
+    .from(FOLDERS)
+    .select('*')
+    .eq('institution_id', inst)
+    .eq('teacher_id', task.teacher_id)
+    .eq('root_folder_id', root)
+    .maybeSingle();
+  let row = hit;
+  if (!row) {
+    const names = await usersByIds([task.teacher_id]);
+    const made = await ensureTeacherFolders(root, names.get(String(task.teacher_id))?.name || 'Öğretmen');
+    row = { institution_id: inst, teacher_id: String(task.teacher_id), root_folder_id: root, ...made };
+    await supabaseAdmin.from(FOLDERS).upsert(row, { onConflict: 'institution_id,teacher_id,root_folder_id' });
+  }
+  return kind === 'edit' ? row.edit_folder_id : row.raw_folder_id;
 }
 
 // ------------------------------------------------------------------ handler
@@ -198,6 +262,9 @@ export default async function handler(req, res) {
       return actor.institution_id ? q.eq('institution_id', actor.institution_id) : q.is('institution_id', null);
     };
 
+    const isTeacherLike = roles.has('teacher') || roles.has('coach') || ownAccess.manager;
+    const isStaff = [...roles].some((r) => r !== 'student');
+
     if (isGet && op === 'me') {
       const { count } = await supabaseAdmin
         .from(TASKS)
@@ -206,7 +273,14 @@ export default async function handler(req, res) {
         .is('deleted_at', null);
       return res.status(200).json({
         ok: true,
-        access: { manager: ownAccess.manager, editor: ownAccess.editor, reviewer: ownAccess.reviewer, has_tasks: Boolean(count) },
+        access: {
+          manager: ownAccess.manager,
+          editor: ownAccess.editor,
+          reviewer: ownAccess.reviewer,
+          has_tasks: Boolean(count),
+          can_self_create: isTeacherLike,
+          staff: isStaff
+        },
         upload: {
           enabled: effectiveUploadEnabled(ownSettings),
           link_folder_url: ownSettings.link_folder_url || null,
@@ -231,7 +305,7 @@ export default async function handler(req, res) {
         if (!STATUSES.includes(status)) throw bad('Geçersiz durum');
         q = q.eq('status', status);
       }
-      const field = ['due_at', 'planned_shoot_at', 'actual_shoot_date', 'first_submitted_at', 'approved_at'].includes(
+      const field = ['due_at', 'planned_shoot_at', 'actual_shoot_date', 'first_submitted_at', 'approved_at', 'published_at', 'created_at'].includes(
         String(req.query?.date_field)
       )
         ? String(req.query.date_field)
@@ -250,7 +324,7 @@ export default async function handler(req, res) {
       let rows = data || [];
       if (status === 'overdue') rows = rows.filter((t) => decorateTask(t).is_overdue);
       const names = await usersByIds(rows.map((t) => t.teacher_id));
-      rows.sort((a, b) => String(a.due_at || '').localeCompare(String(b.due_at || '')));
+      rows.sort((a, b) => String(a.due_at || a.created_at || '').localeCompare(String(b.due_at || b.created_at || '')));
       return res.status(200).json({
         ok: true,
         tasks: rows.map((t) =>
@@ -282,8 +356,11 @@ export default async function handler(req, res) {
         events: (events || []).map((e) => ({ ...e, actor_name: actorNames.get(String(e.actor_id))?.name || null })),
         can: {
           manage: access.manager,
+          delete: access.manager || (isOwner && task.origin === 'self' && !task.first_submitted_at),
           review: access.reviewer && canReview(task),
-          mark_shot: isOwner && canMarkShot(task),
+          upload_edit: access.reviewer && canUploadEdit(task),
+          teacher_decide: isOwner && canTeacherDecide(task),
+          mark_shot: isOwner && canMarkShot(task) && ['planned', 'shot'].includes(task.status),
           submit: isOwner && canSubmit(task)
         }
       });
@@ -374,7 +451,7 @@ export default async function handler(req, res) {
       const v = validateTaskFields(body, { partial: true });
       if (!v.ok) throw bad(v.errors.join(' · '));
       const merged = { ...task, ...v.value };
-      if (!merged.due_at) throw bad('Son teslim günü ve saati gerekli');
+      if (!merged.due_at && task.origin !== 'self') throw bad('Son teslim günü ve saati gerekli');
       if (merged.planned_shoot_at && new Date(merged.planned_shoot_at) > new Date(merged.due_at)) {
         throw bad('Planlanan çekim, son teslimden sonra olamaz');
       }
@@ -390,8 +467,10 @@ export default async function handler(req, res) {
     }
 
     if (isPost && op === 'delete') {
-      const { task, access } = await taskForActor(ctx, String(body.id || ''));
-      if (!access.manager) throw forbidden();
+      const { task, access, isOwner } = await taskForActor(ctx, String(body.id || ''));
+      // Öğretmen, henüz teslim etmediği kendi başlattığı videoyu silebilir
+      const ownDraft = isOwner && task.origin === 'self' && !task.first_submitted_at;
+      if (!access.manager && !ownDraft) throw forbidden();
       const { error } = await supabaseAdmin.from(TASKS).update({ deleted_at: new Date().toISOString() }).eq('id', task.id);
       if (error) throw error;
       await logEvent(task.id, actor.sub, 'deleted');
@@ -419,33 +498,51 @@ export default async function handler(req, res) {
     }
 
     // -------------------------------------------------------------- teslim: Drive bağlantısı
+    /** Ham (öğretmen) veya kurgu (inceleyici) yükleme yetkisi */
+    const assertCanUpload = ({ task, access, isOwner }, kind) => {
+      if (kind === 'edit') {
+        if (!access.reviewer) throw forbidden('Kurguyu yalnız yönetici veya kurgu ekibi yükler');
+        if (!canUploadEdit(task)) throw bad('Kurgu, ham video teslim edildikten sonra yüklenebilir');
+      } else {
+        if (!isOwner) throw forbidden('Teslimi yalnız görevin öğretmeni yapar');
+        if (!canSubmit(task)) throw bad('Bu görev için teslim yapılamaz');
+      }
+    };
+    const kindOf = (v) => (String(v || '') === 'edit' ? 'edit' : 'raw');
+
     if (isPost && op === 'submit_link') {
-      const { task, isOwner } = await taskForActor(ctx, String(body.id || ''));
-      if (!isOwner) throw forbidden('Teslimi yalnız görevin öğretmeni yapar');
-      if (!canSubmit(task)) throw bad('Bu görev için teslim yapılamaz');
+      const kind = kindOf(body.kind);
+      const tc = await taskForActor(ctx, String(body.id || ''));
+      assertCanUpload(tc, kind);
       const link = validateDriveLink(body.url);
       if (!link.ok) throw bad(link.error);
-      const r = await recordSubmission(ctx, task, {
+      const r = await recordSubmission(ctx, tc.task, {
+        kind,
         source: 'drive_link',
         driveFileId: link.fileId,
         driveUrl: link.url,
-        actualShootDate: body.actual_shoot_date ? String(body.actual_shoot_date) : null
+        actualShootDate: kind === 'raw' && body.actual_shoot_date ? String(body.actual_shoot_date) : null
       });
-      return res.status(200).json({ ok: true, task: teacherSafeTask(decorateTask(r.task)), submission: r.submission });
+      const out = decorateTask(r.task);
+      return res.status(200).json({ ok: true, task: kind === 'raw' ? teacherSafeTask(out) : out, submission: r.submission });
     }
 
     // -------------------------------------------------------------- teslim: doğrudan Drive yükleme
     if (isPost && op === 'upload_start') {
-      const { task, settings, isOwner } = await taskForActor(ctx, String(body.id || ''));
-      if (!isOwner) throw forbidden('Teslimi yalnız görevin öğretmeni yapar');
-      if (!canSubmit(task)) throw bad('Bu görev için teslim yapılamaz');
+      const kind = kindOf(body.kind);
+      const tc = await taskForActor(ctx, String(body.id || ''));
+      const { task, settings } = tc;
+      assertCanUpload(tc, kind);
       if (!effectiveUploadEnabled(settings)) throw new HttpError(409, 'Doğrudan Drive yükleme etkin değil; Drive bağlantısı ile teslim edin');
       const file = normalizeVideoFile({ name: body.file_name, mime: body.mime_type, size: body.size });
       if (!file.ok) throw bad(file.error);
-      const shootDate = body.actual_shoot_date ? String(body.actual_shoot_date) : task.actual_shoot_date;
-      if (!shootDate) throw bad('Gerçekleşen çekim tarihi gerekli');
-      const sErr = validateShootDate(shootDate);
-      if (sErr) throw bad(sErr);
+      let shootDate = task.actual_shoot_date || trDateKey(new Date());
+      if (kind === 'raw') {
+        shootDate = body.actual_shoot_date ? String(body.actual_shoot_date) : task.actual_shoot_date;
+        if (!shootDate) throw bad('Gerçekleşen çekim tarihi gerekli');
+        const sErr = validateShootDate(shootDate);
+        if (sErr) throw bad(sErr);
+      }
 
       // Aynı dosya için açık oturum varsa onu döndür (kesintiden sonra devam)
       const { data: open } = await supabaseAdmin
@@ -453,6 +550,7 @@ export default async function handler(req, res) {
         .select('*')
         .eq('task_id', task.id)
         .eq('teacher_id', actor.sub)
+        .eq('kind', kind)
         .is('completed_at', null)
         .gt('expires_at', new Date().toISOString())
         .order('created_at', { ascending: false })
@@ -462,29 +560,33 @@ export default async function handler(req, res) {
         return res.status(200).json({ ok: true, session_id: same.id, session_uri: same.session_uri, chunk_bytes: UPLOAD_CHUNK_BYTES, resumed: true });
       }
 
+      const folderId = await teacherFolderFor(task, settings, kind);
       const { data: last } = await supabaseAdmin.from(SUBS).select('version').eq('task_id', task.id).order('version', { ascending: false }).limit(1);
       const names = await usersByIds([task.teacher_id]);
-      const name = buildDriveFileName({
+      const baseName = buildDriveFileName({
         teacherName: names.get(String(task.teacher_id))?.name || 'Ogretmen',
         title: task.title,
         version: (last?.[0]?.version || 0) + 1,
         dateKey: shootDate,
         originalName: file.fileName
       });
+      const name = kind === 'edit' ? baseName.replace(/(\.[a-z0-9]+)$/i, ' - KURGU$1') : baseName;
       const origin = String(req.headers?.origin || '').trim() || null;
       const sessionUri = await createResumableSession({
-        folderId: settings.drive_folder_id,
+        folderId,
         name,
         mimeType: file.mimeType,
         size: file.size,
         origin,
-        description: `Reklam videosu görevi ${task.id}`
+        description: `Reklam videosu ${kind === 'edit' ? 'kurgusu' : ''} · görev ${task.id}`
       });
       const { data: sess, error } = await supabaseAdmin
         .from(UPLOADS)
         .insert({
           task_id: task.id,
           teacher_id: actor.sub,
+          kind,
+          folder_id: folderId,
           session_uri: sessionUri,
           file_name: file.fileName,
           mime_type: file.mimeType,
@@ -495,7 +597,7 @@ export default async function handler(req, res) {
         .select('*')
         .single();
       if (error) throw error;
-      if (body.actual_shoot_date && body.actual_shoot_date !== task.actual_shoot_date) {
+      if (kind === 'raw' && body.actual_shoot_date && body.actual_shoot_date !== task.actual_shoot_date) {
         const nowIso = new Date().toISOString();
         await supabaseAdmin
           .from(TASKS)
@@ -507,13 +609,15 @@ export default async function handler(req, res) {
     }
 
     if (isGet && op === 'upload_pending') {
-      const { task, isOwner } = await taskForActor(ctx, String(req.query?.id || ''));
-      if (!isOwner) throw forbidden();
+      const kind = kindOf(req.query?.kind);
+      const tc = await taskForActor(ctx, String(req.query?.id || ''));
+      if (kind === 'raw' ? !tc.isOwner : !tc.access.reviewer) throw forbidden();
       const { data } = await supabaseAdmin
         .from(UPLOADS)
         .select('id, file_name, size_bytes, mime_type, session_uri, created_at')
-        .eq('task_id', task.id)
+        .eq('task_id', tc.task.id)
         .eq('teacher_id', actor.sub)
+        .eq('kind', kind)
         .is('completed_at', null)
         .gt('expires_at', new Date().toISOString())
         .order('created_at', { ascending: false })
@@ -526,12 +630,16 @@ export default async function handler(req, res) {
       if (!sid) throw bad('Yükleme oturumu gerekli');
       const { data: sess, error: sErr } = await supabaseAdmin.from(UPLOADS).select('*').eq('id', sid).maybeSingle();
       if (sErr) throw sErr;
+      // Oturumu yalnız açan kişi kapatır
       if (!sess || String(sess.teacher_id) !== String(actor.sub)) throw notFound('Yükleme oturumu bulunamadı');
-      const { task, settings } = await taskForActor(ctx, sess.task_id);
+      const kind = kindOf(sess.kind);
+      const tc = await taskForActor(ctx, sess.task_id);
+      const { task, settings } = tc;
       if (sess.completed_at && sess.submission_id) {
-        return res.status(200).json({ ok: true, already: true, task: teacherSafeTask(decorateTask(task)) });
+        const out = decorateTask(task);
+        return res.status(200).json({ ok: true, already: true, task: kind === 'raw' ? teacherSafeTask(out) : out });
       }
-      if (!canSubmit(task)) throw bad('Bu görev için teslim yapılamaz');
+      assertCanUpload(tc, kind);
       // Dosyanın Google'da tamamlandığını sunucu kendisi doğrular; istemcinin sözüne güvenilmez
       const st = await querySessionStatus(sess.session_uri, sess.size_bytes);
       if (st.state === 'expired') throw new HttpError(410, 'Yükleme oturumunun süresi doldu; videoyu yeniden seçin');
@@ -540,12 +648,13 @@ export default async function handler(req, res) {
       }
       const file = (await getDriveFile(st.file.id)) || st.file;
       const vErr = verifyUploadedFile(file, {
-        folderId: settings.drive_folder_id,
+        folderId: sess.folder_id || settings.drive_folder_id,
         size: sess.size_bytes,
         sharedDriveId: settings.drive_shared_drive_id
       });
       if (vErr) throw bad(vErr);
       const r = await recordSubmission(ctx, task, {
+        kind,
         source: 'drive_upload',
         driveFileId: file.id,
         driveUrl: file.webViewLink || driveViewUrl(file.id),
@@ -557,7 +666,183 @@ export default async function handler(req, res) {
         .from(UPLOADS)
         .update({ completed_at: new Date().toISOString(), drive_file_id: file.id, submission_id: r.submission.id })
         .eq('id', sess.id);
-      return res.status(200).json({ ok: true, task: teacherSafeTask(decorateTask(r.task)), submission: r.submission });
+      const out = decorateTask(r.task);
+      return res.status(200).json({ ok: true, task: kind === 'raw' ? teacherSafeTask(out) : out, submission: r.submission });
+    }
+
+    // -------------------------------------------------------------- öğretmenin kendi başlattığı video
+    if (isPost && op === 'create_self') {
+      if (!isTeacherLike) throw forbidden('Yalnız öğretmenler kendi videosunu başlatabilir');
+      const v = validateSelfTaskFields(body);
+      if (!v.ok) throw bad(v.errors.join(' · '));
+      const nowIso = new Date().toISOString();
+      const { data, error } = await supabaseAdmin
+        .from(TASKS)
+        .insert({
+          ...v.value,
+          teacher_id: actor.sub,
+          institution_id: actor.institution_id || null,
+          origin: 'self',
+          status: 'planned',
+          created_by: actor.sub,
+          created_at: nowIso,
+          updated_at: nowIso
+        })
+        .select('*')
+        .single();
+      if (error) throw error;
+      await logEvent(data.id, actor.sub, 'self_created');
+      return res.status(200).json({ ok: true, task: teacherSafeTask(decorateTask(data)) });
+    }
+
+    // -------------------------------------------------------------- öğretmen kurguyu onaylar / değişiklik ister
+    if (isPost && op === 'teacher_decide') {
+      const { task, isOwner } = await taskForActor(ctx, String(body.id || ''));
+      if (!isOwner) throw forbidden('Kurguyu yalnız videonun öğretmeni onaylar');
+      if (!canTeacherDecide(task)) throw bad('Onay bekleyen kurgu yok');
+      const action = String(body.action || '');
+      const note = String(body.note || '').trim().slice(0, 4000);
+      if (!['approve', 'changes'].includes(action)) throw bad('Geçersiz işlem');
+      if (action === 'changes' && !note) throw bad('Ne değişmesi gerektiğini yazın');
+      const nowIso = new Date().toISOString();
+      if (task.current_edit_id) {
+        await supabaseAdmin
+          .from(SUBS)
+          .update({
+            review_status: action === 'approve' ? 'teacher_approved' : 'teacher_changes',
+            reviewed_by: actor.sub,
+            reviewed_at: nowIso,
+            review_note: note || null
+          })
+          .eq('id', task.current_edit_id);
+      }
+      const patch =
+        action === 'approve'
+          ? { status: 'published', published_at: nowIso, teacher_note: note || null, teacher_note_at: note ? nowIso : null, updated_at: nowIso }
+          : { status: 'edit_revision', teacher_note: note, teacher_note_at: nowIso, updated_at: nowIso };
+      const { data, error } = await supabaseAdmin.from(TASKS).update(patch).eq('id', task.id).select('*').single();
+      if (error) throw error;
+      await logEvent(task.id, actor.sub, action === 'approve' ? 'published' : 'edit_changes_requested', note || null);
+      const names = await usersByIds([task.teacher_id]);
+      const tn = names.get(String(task.teacher_id))?.name || 'Öğretmen';
+      await notifyReviewers(data, {
+        key: `teacher:${action}:${task.current_edit_id || task.id}`,
+        title: action === 'approve' ? 'Öğretmen kurguyu onayladı · Yayında' : 'Öğretmen kurguda değişiklik istedi',
+        body: `${tn} — ${task.title}${note ? `\n${note.slice(0, 400)}` : ''}`
+      });
+      return res.status(200).json({ ok: true, task: teacherSafeTask(decorateTask(data)) });
+    }
+
+    // -------------------------------------------------------------- yayındaki videolar (tüm personel)
+    if (isGet && op === 'published') {
+      if (!isStaff) throw forbidden();
+      let q = supabaseAdmin.from(TASKS).select('*').is('deleted_at', null).eq('status', 'published').limit(500);
+      q = scopeInstitution(q);
+      const tid = String(req.query?.teacher_id || '').trim();
+      if (tid) q = q.eq('teacher_id', tid);
+      const { data, error } = await q;
+      if (error) throw error;
+      const rows = (data || []).sort((a, b) => String(b.published_at || '').localeCompare(String(a.published_at || '')));
+      const ids = rows.map((t) => t.id);
+      const [names, { data: comments }, { data: edits }] = await Promise.all([
+        usersByIds(rows.map((t) => t.teacher_id)),
+        ids.length ? supabaseAdmin.from(COMMENTS).select('id, task_id').in('task_id', ids).is('deleted_at', null).limit(20000) : { data: [] },
+        ids.length ? supabaseAdmin.from(SUBS).select('id, task_id, drive_file_id, drive_url, source').in('id', rows.map((t) => t.current_edit_id).filter(Boolean)) : { data: [] }
+      ]);
+      const cnt = new Map();
+      for (const c of comments || []) cnt.set(c.task_id, (cnt.get(c.task_id) || 0) + 1);
+      const editBy = new Map((edits || []).map((e) => [e.task_id, e]));
+      return res.status(200).json({
+        ok: true,
+        videos: rows.map((t) => ({
+          id: t.id,
+          title: t.title,
+          theme: t.theme,
+          idea: t.idea,
+          teacher_id: t.teacher_id,
+          teacher_name: names.get(String(t.teacher_id))?.name || 'Öğretmen',
+          published_at: t.published_at,
+          comment_count: cnt.get(t.id) || 0,
+          edit_submission_id: t.current_edit_id,
+          playable: Boolean(editBy.get(t.id)?.drive_file_id),
+          drive_url: editBy.get(t.id)?.drive_url || null
+        }))
+      });
+    }
+
+    /** Yayındaki video personele, diğerleri öğretmen + inceleyiciye görünür */
+    const taskForViewer = async (id) => {
+      const task = await loadTask(id);
+      if (task.status === 'published' && isStaff) {
+        const sameInst =
+          (roles.has('super_admin') && !actor.institution_id) || settingsKey(task.institution_id) === settingsKey(actor.institution_id);
+        if (sameInst) return task;
+      }
+      return (await taskForActor(ctx, id)).task;
+    };
+
+    // -------------------------------------------------------------- videoyu panelde oynatma adresi
+    if (isGet && op === 'stream_url') {
+      const sid = String(req.query?.submission_id || '').trim();
+      const { data: sub } = await supabaseAdmin.from(SUBS).select('id, task_id, drive_file_id, kind').eq('id', sid).maybeSingle();
+      if (!sub?.drive_file_id) throw notFound('Oynatılabilir video bulunamadı');
+      // Öğretmen ve inceleyici tüm sürümleri; diğer personel yalnız yayındaki kurguyu oynatır
+      const direct = await taskForActor(ctx, sub.task_id).then(() => true).catch(() => false);
+      if (!direct) {
+        const task = await taskForViewer(sub.task_id);
+        if (sub.id !== task.current_edit_id) throw notFound('Oynatılabilir video bulunamadı');
+      }
+      const exp = Math.floor(Date.now() / 1000) + 3 * 3600;
+      const token = signStreamToken({ sid: sub.id, uid: actor.sub, exp });
+      return res.status(200).json({ ok: true, url: `/api/ad-videos-stream?t=${encodeURIComponent(token)}`, expires_at: new Date(exp * 1000).toISOString() });
+    }
+
+    // -------------------------------------------------------------- yorumlar
+    if (isGet && op === 'comments') {
+      const task = await taskForViewer(String(req.query?.id || ''));
+      const { data, error } = await supabaseAdmin
+        .from(COMMENTS)
+        .select('*')
+        .eq('task_id', task.id)
+        .is('deleted_at', null)
+        .order('created_at', { ascending: true })
+        .limit(1000);
+      if (error) throw error;
+      const names = await usersByIds((data || []).map((c) => c.user_id));
+      return res.status(200).json({
+        ok: true,
+        comments: (data || []).map((c) => ({
+          id: c.id,
+          body: c.body,
+          created_at: c.created_at,
+          user_id: c.user_id,
+          user_name: names.get(String(c.user_id))?.name || 'Kullanıcı',
+          can_delete: String(c.user_id) === String(actor.sub) || ownAccess.manager
+        }))
+      });
+    }
+
+    if (isPost && op === 'comment') {
+      const task = await taskForViewer(String(body.id || ''));
+      if (task.status !== 'published') throw bad('Yorum yalnız yayındaki videolara yapılır');
+      const v = validateComment(body.body);
+      if (!v.ok) throw bad(v.error);
+      const { data, error } = await supabaseAdmin.from(COMMENTS).insert({ task_id: task.id, user_id: actor.sub, body: v.body }).select('*').single();
+      if (error) throw error;
+      if (String(task.teacher_id) !== String(actor.sub)) {
+        const names = await usersByIds([actor.sub]);
+        await notifyComment(task, data, names.get(String(actor.sub))?.name || 'Bir kullanıcı').catch(() => undefined);
+      }
+      return res.status(200).json({ ok: true, comment: data });
+    }
+
+    if (isPost && op === 'comment_delete') {
+      const { data: c } = await supabaseAdmin.from(COMMENTS).select('*').eq('id', String(body.comment_id || '')).maybeSingle();
+      if (!c || c.deleted_at) throw notFound('Yorum bulunamadı');
+      await taskForViewer(c.task_id);
+      if (String(c.user_id) !== String(actor.sub) && !ownAccess.manager) throw forbidden();
+      await supabaseAdmin.from(COMMENTS).update({ deleted_at: new Date().toISOString() }).eq('id', c.id);
+      return res.status(200).json({ ok: true });
     }
 
     // -------------------------------------------------------------- inceleme

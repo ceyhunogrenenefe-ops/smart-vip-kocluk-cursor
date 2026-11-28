@@ -63,6 +63,7 @@ export const routeLoaders = {
   'whatsapp-templates': () => import('../handlers/whatsapp-templates.js'),
   'teacher-declarations': () => import('../handlers/teacher-declarations.js'),
   'ad-videos': () => import('../handlers/ad-videos.js'),
+  'ad-videos-stream': () => import('../handlers/ad-videos-stream.js'),
   'cron/ad-videos': () => import('../handlers/cron-ad-videos.js'),
   'public-teacher-declaration': () => import('../handlers/public-teacher-declaration.js'),
   'coach-whatsapp-gateway-bulk': () => import('../handlers/coach-whatsapp-gateway-bulk.js'),
