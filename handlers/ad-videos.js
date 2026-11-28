@@ -38,6 +38,7 @@ import {
   buildDriveFileName,
   checkDriveAccess,
   createResumableSession,
+  diagnoseServiceAccount,
   driveCredentialsConfigured,
   driveViewUrl,
   effectiveUploadEnabled,
@@ -622,6 +623,7 @@ export default async function handler(req, res) {
         editors: [...editors.values()].map((u) => ({ id: String(u.id), name: u.name || u.email })),
         drive: {
           credentials_configured: driveCredentialsConfigured(),
+          credentials_status: (({ state, envName, message }) => ({ state, env_name: envName, message }))(diagnoseServiceAccount()),
           upload_effective: effectiveUploadEnabled(ownSettings)
         }
       });

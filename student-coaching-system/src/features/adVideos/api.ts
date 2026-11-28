@@ -176,10 +176,10 @@ export const adVideosApi = {
   stats: (week: string, teacher_id?: string) => call<AdVideoStats>('stats', { query: { week, teacher_id } }),
   daily: (date: string) => call<{ summary: DailySummary }>('daily_summary', { query: { date } }),
   settings: () =>
-    call<{ settings: AdVideoSettings; editors: PersonOption[]; drive: { credentials_configured: boolean; upload_effective: boolean } }>('settings'),
+    call<{ settings: AdVideoSettings; editors: PersonOption[]; drive: { credentials_configured: boolean; upload_effective: boolean; credentials_status?: { state: string; env_name: string | null; message: string } } }>('settings'),
   saveSettings: (body: Partial<AdVideoSettings>) => call<{ settings: AdVideoSettings }>('settings', { method: 'POST', body }),
   driveCheck: () =>
-    call<{ ok: boolean; credentials: boolean; token: boolean; folder: { id: string; name: string; driveId: string | null } | null; error: string | null }>(
+    call<{ ok: boolean; credentials: boolean; service_account?: string | null; token: boolean; folder: { id: string; name: string; driveId: string | null } | null; error: string | null }>(
       'drive_check',
       { method: 'POST', body: {} }
     )

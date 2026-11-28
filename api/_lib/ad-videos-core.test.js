@@ -50,3 +50,24 @@ describe('durum ve dosya kuralları', () => {
     expect(dailySummaryDue({}, new Date('2026-11-28T15:30:00Z')).due).toBe(false); // cumartesi
   });
 });
+
+import { diagnoseServiceAccount } from './ad-videos-drive.js';
+describe('Drive anahtarı teşhisi', () => {
+  const key = '-----BEGIN PRIVATE KEY-----\nabc\n-----END PRIVATE KEY-----\n';
+  const good = JSON.stringify({ type: 'service_account', client_email: 'a@b.iam.gserviceaccount.com', private_key: key });
+  const d = (v, name = 'GOOGLE_DRIVE_SERVICE_ACCOUNT_JSON') => diagnoseServiceAccount({ [name]: v });
+  it('yok / dosya yolu / bozuk JSON / yanlış tür ayrı ayrı söylenir', () => {
+    expect(d(undefined).state).toBe('missing');
+    expect(d('./anahtar.json').state).toBe('path');
+    expect(d('{"type":"service_account","client_email":"a"').state).toBe('invalid_json');
+    expect(d('{"installed":{}}').state).toBe('missing_fields');
+    expect(d('{"type":"authorized_user"}').state).toBe('wrong_type');
+  });
+  it('tırnaklı, base64, satır sonu bozulmuş ve farklı adla girilen anahtar okunur', () => {
+    expect(d(good).state).toBe('ok');
+    expect(d(`'${good}'`).state).toBe('ok');
+    expect(d(Buffer.from(good).toString('base64')).state).toBe('ok');
+    expect(d(good.replace(/\\n/g, '\n')).account.privateKey).toBe(key);
+    expect(d(good, 'GOOGLE_SERVICE_ACCOUNT_JSON').state).toBe('ok');
+  });
+});
