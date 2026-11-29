@@ -28,7 +28,11 @@ export default function VideoPlayer({
     let alive = true;
     adVideosApi
       .streamUrl(submissionId)
-      .then((r) => alive && setSrc(resolveApiUrl(r.url)))
+      .then((r) => {
+        if (!alive) return;
+        if (r.url) setSrc(resolveApiUrl(r.url));
+        else setErr(r.reason || 'Bu video panelde oynatılamıyor.');
+      })
       .catch((e) => alive && setErr(e instanceof Error ? e.message : 'Video açılamadı'));
     return () => {
       alive = false;

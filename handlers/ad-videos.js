@@ -516,6 +516,14 @@ export default async function handler(req, res) {
       assertCanUpload(tc, kind);
       const link = validateDriveLink(body.url);
       if (!link.ok) throw bad(link.error);
+      if (driveCredentialsConfigured()) {
+        const f = await getDriveFile(link.fileId).catch(() => null);
+        if (!f || f.trashed) {
+          throw bad(
+            'Bu dosyaya kurum hesabı erişemiyor (kişisel Drive’da olabilir). Dosyayı REKLAM VİDEOLARI Ortak Drive’ına taşıyıp bağlantısını yeniden ekleyin ya da videoyu doğrudan yükleyin.'
+          );
+        }
+      }
       const r = await recordSubmission(ctx, tc.task, {
         kind,
         source: 'drive_link',
@@ -791,6 +799,18 @@ export default async function handler(req, res) {
       if (!direct) {
         const task = await taskForViewer(sub.task_id);
         if (sub.id !== task.current_edit_id) throw notFound('Oynatılabilir video bulunamadı');
+      }
+      // Kurum hesabı dosyayı göremiyorsa (kişisel Drive'daki bağlantı) panelde oynatılamaz
+      if (driveCredentialsConfigured()) {
+        const f = await getDriveFile(sub.drive_file_id).catch(() => null);
+        if (!f || f.trashed) {
+          return res.status(200).json({
+            ok: true,
+            url: null,
+            reason:
+              'Bu video kurumun Ortak Drive’ında değil (kişisel Drive bağlantısı). Panelde oynatmak için dosyayı REKLAM VİDEOLARI Ortak Drive’ına taşıyın ya da videoyu doğrudan yükleyin.'
+          });
+        }
       }
       const exp = Math.floor(Date.now() / 1000) + 3 * 3600;
       const token = signStreamToken({ sid: sub.id, uid: actor.sub, exp });
