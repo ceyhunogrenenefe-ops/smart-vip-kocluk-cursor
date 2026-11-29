@@ -226,7 +226,7 @@ export const adVideosApi = {
   teacherDecide: (id: string, action: 'approve' | 'changes', note: string) =>
     call<{ task: AdVideoTask }>('teacher_decide', { method: 'POST', body: { id, action, note } }),
   published: (teacher_id?: string) => call<{ videos: PublishedVideo[] }>('published', { query: { teacher_id } }),
-  streamUrl: (submission_id: string) => call<{ url: string; expires_at: string }>('stream_url', { query: { submission_id } }),
+  streamUrl: (submission_id: string) => call<{ url: string | null; reason?: string; expires_at?: string }>('stream_url', { query: { submission_id } }),
   comments: (id: string) => call<{ comments: AdVideoComment[] }>('comments', { query: { id } }),
   addComment: (id: string, body: string) => call<{ comment: AdVideoComment }>('comment', { method: 'POST', body: { id, body } }),
   deleteComment: (comment_id: string) => call<{ ok: true }>('comment_delete', { method: 'POST', body: { comment_id } }),

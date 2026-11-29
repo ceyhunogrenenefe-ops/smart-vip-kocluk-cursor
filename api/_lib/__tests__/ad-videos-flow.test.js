@@ -147,6 +147,10 @@ beforeAll(async () => {
   notifyMod = await import('../ad-videos-notify.js');
   driveMod = await import('../ad-videos-drive.js');
   driveMod.__setDriveFetch(driveFetch);
+  // Kurumun Ortak Drive'ında duran ve testlerde bağlantıyla eklenen dosyalar
+  for (const id of ['1AbCdEfGhIjKlMnOp', '2ZyXwVuTsRqPoNm', '3abcdefghijk', '9KurguIkinciSurum']) {
+    drive.files.set(id, { id, name: `${id}.mp4`, mimeType: 'video/mp4', size: '1000', parents: ['x'], trashed: false });
+  }
   notifyMod.__setPushImpl(async (uid, p) => {
     pushes.push({ uid, p });
     return { sent: 1 };
@@ -591,4 +595,37 @@ describe('Öğretmen kendi yükler → kurgu → öğretmen onayı → yayın ve
   function ids_placeholder() {
     return fake.client.db.ad_video_tasks.find((t) => t.status !== 'published' && !t.deleted_at).id;
   }
+});
+
+describe('Kişisel Drive bağlantısı ve genel ayar', () => {
+  it('kurum hesabının göremediği Drive bağlantısı reddedilir', async () => {
+    const t = await call('u-t1', 'POST', 'create_self', { body: { title: 'Kişisel drive denemesi' } });
+    const r = await call('u-t1', 'POST', 'submit_link', {
+      body: { id: t.json.task.id, url: 'https://drive.google.com/file/d/1KisiselDriveDosyasi/view', actual_shoot_date: core.trDateKey(new Date()) }
+    });
+    expect(r.status).toBe(400);
+    expect(r.json.error).toMatch(/Ortak Drive/);
+  });
+
+  it('önceden eklenmiş erişilemeyen videoda oynatıcı nedenini söyler', async () => {
+    const t = fake.client.db.ad_video_tasks.find((x) => x.teacher_id === 'u-t1' && x.title === 'Kişisel drive denemesi');
+    fake.client.db.ad_video_submissions.push({
+      id: 'old-personal', task_id: t.id, teacher_id: 'u-t1', version: 1, kind: 'raw', source: 'drive_link',
+      drive_file_id: '1KisiselDriveDosyasi', drive_url: 'https://drive.google.com/file/d/1KisiselDriveDosyasi/view',
+      review_status: 'pending', uploaded_at: new Date().toISOString()
+    });
+    const r = await call('u-t1', 'GET', 'stream_url', { query: { submission_id: 'old-personal' } });
+    expect(r.status).toBe(200);
+    expect(r.json.url).toBeNull();
+    expect(r.json.reason).toMatch(/Ortak Drive/);
+  });
+
+  it('kurumsuz süper yöneticinin kaydettiği genel ayar, kendi ayarı olmayan kuruma uygulanır', async () => {
+    fake.client.db.ad_video_settings.push({ institution_id: '', drive_upload_enabled: true, drive_folder_id: 'genel-klasor', editor_user_ids: ['u-x'] });
+    const other = await notifyMod.loadSettings('inst-baska');
+    expect(other).toMatchObject({ institution_id: '', drive_upload_enabled: true, drive_folder_id: 'genel-klasor' });
+    const own = await notifyMod.loadSettings('inst-online-vip');
+    expect(own.institution_id).toBe('inst-online-vip');
+    expect(own.drive_folder_id).toBe('folder-reklam-1');
+  });
 });

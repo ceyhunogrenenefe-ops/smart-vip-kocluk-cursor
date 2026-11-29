@@ -31,14 +31,16 @@ export function settingsKey(institutionId) {
   return String(institutionId || '');
 }
 
+/**
+ * Kurum ayarı; kurum için kayıt yoksa genel ('' — kurumsuz süper yöneticinin kaydettiği) ayar kullanılır.
+ */
 export async function loadSettings(institutionId) {
-  const { data, error } = await supabaseAdmin
-    .from(SETTINGS)
-    .select('*')
-    .eq('institution_id', settingsKey(institutionId))
-    .maybeSingle();
+  const key = settingsKey(institutionId);
+  const keys = key ? [key, ''] : [''];
+  const { data, error } = await supabaseAdmin.from(SETTINGS).select('*').in('institution_id', keys).limit(2);
   if (error) throw error;
-  return { ...DEFAULT_SETTINGS, institution_id: settingsKey(institutionId), ...(data || {}) };
+  const row = (data || []).find((r) => r.institution_id === key) || (data || []).find((r) => r.institution_id === '') || null;
+  return { ...DEFAULT_SETTINGS, ...(row || {}), institution_id: row ? row.institution_id : key };
 }
 
 let pushImpl = null;
