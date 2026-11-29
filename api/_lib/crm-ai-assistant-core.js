@@ -9,8 +9,8 @@
 export const DEFAULT_MODEL = 'claude-sonnet-5-5';
 export const ALLOWED_MODELS = ['claude-opus-5-5', 'claude-sonnet-5-5'];
 export const ALLOWED_EFFORTS = ['low', 'medium', 'high'];
-/** Müşteri yanıtı: kısa WhatsApp/Instagram metni. Düşünme token’ı da bu tavana girer. */
-export const REPLY_MAX_TOKENS = 700;
+/** Müşteri yanıtı tavanı. Düşünme token’ı da bu tavana girer; 700 iken effort=medium cevapları yarıda kesiyordu. Cevap uzunluğunu talimatlar belirler, bu yalnız güvenlik tavanı. */
+export const REPLY_MAX_TOKENS = 4000;
 export const HISTORY_MAX_MESSAGES = 12;
 export const ASSISTANT_MAX_ITERATIONS = 3;
 export const KB_MAX_PAGES = 4;
