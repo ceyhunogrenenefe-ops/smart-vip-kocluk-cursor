@@ -94,6 +94,7 @@ export default function TopBar({ onMenuClick, drawerOpen = false, hideMenuButton
       '/kitap-siparisleri': 'Kitap Pazaryeri',
       '/ozel-ders-talepleri': 'Özel ders talepleri',
       '/reklam-videolari': 'Reklam Videoları',
+      '/trend-radar': 'Trend Radar',
       '/ogretmen-profil-onaylari': 'Öğretmen profil & yorum onayları',
       '/profilimi-duzenle': 'Profilimi Düzenle',
       '/musaitlik-takvimim': 'Müsaitlik Takvimim',
