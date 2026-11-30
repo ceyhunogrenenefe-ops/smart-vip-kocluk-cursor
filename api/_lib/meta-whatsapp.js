@@ -1,5 +1,5 @@
 import { supabaseAdmin } from './supabase-admin.js';
-import { normalizePhoneDigitsForMeta } from './phone-whatsapp.js';
+import { normalizePhoneDigitsForMeta, isWhatsAppBsuid, metaRecipientField } from './phone-whatsapp.js';
 import { uploadParentPdfForMeta } from './meta-document-storage.js';
 
 export { normalizePhoneToE164 } from './phone-whatsapp.js';
@@ -299,6 +299,8 @@ async function blockIfGatewayOnly(toE164, kind) {
 
 /** Yalnız-gateway kurumunda metni kurum gateway'inden gönderir; aksi halde null. */
 async function sendTextViaGatewayIfRequired(toE164, text) {
+  // Numarası gizli kişi (BSUID) gateway (WhatsApp Web) ile ulaşılamaz; Cloud API kullanılır.
+  if (isWhatsAppBsuid(toE164)) return null;
   const policy = await gatewayOnlyPolicyFor(toE164);
   if (!policy) return null;
   const { sendViaInstitutionGateway, gatewayOnlyBlockedError } = await import('./institution-wa-policy.js');
@@ -374,7 +376,7 @@ export async function sendMetaTemplateMessage({
     const payload = {
       messaging_product: 'whatsapp',
       recipient_type: 'individual',
-      to,
+      ...metaRecipientField(to),
       type: 'template',
       template: {
         name,
@@ -501,7 +503,7 @@ export async function sendMetaTextMessage({ toE164, text, institutionId = null }
   const payload = {
     messaging_product: 'whatsapp',
     recipient_type: 'individual',
-    to,
+    ...metaRecipientField(to),
     type: 'text',
     text: {
       preview_url: false,
@@ -600,7 +602,7 @@ export async function sendMetaMediaMessage({
     body: JSON.stringify({
       messaging_product: 'whatsapp',
       recipient_type: 'individual',
-      to,
+      ...metaRecipientField(to),
       type: mediaKind,
       [mediaKind]: media
     })
@@ -673,7 +675,7 @@ export async function sendMetaInteractiveMessage({ toE164, interactive, institut
     body: JSON.stringify({
       messaging_product: 'whatsapp',
       recipient_type: 'individual',
-      to,
+      ...metaRecipientField(to),
       type: 'interactive',
       interactive
     })
@@ -747,7 +749,7 @@ export async function sendMetaDocumentWithLink({
     body: JSON.stringify({
       messaging_product: 'whatsapp',
       recipient_type: 'individual',
-      to,
+      ...metaRecipientField(to),
       type: 'document',
       document
     })

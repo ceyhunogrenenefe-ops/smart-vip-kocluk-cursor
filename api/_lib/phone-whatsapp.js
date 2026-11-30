@@ -21,7 +21,24 @@ export function normalizePhoneToE164(phone) {
 }
 
 /** Meta Cloud API `to` alanı: ülke kodu ile rakamlar, + olmadan */
+/**
+ * WhatsApp işletmeye özel kullanıcı kimliği (BSUID): kullanıcı numarasını gizlediğinde
+ * Meta telefon yerine bunu yollar. Biçim: ülke kodu + nokta + harf/rakam (ör. TR.123…, US.ENT.…).
+ * Rakamlarına ayrılırsa başka birinin telefonu gibi görünür — asla numaraya çevrilmemeli.
+ */
+export function isWhatsAppBsuid(value) {
+  return /^[A-Z]{2}\.(?:ENT\.)?[A-Za-z0-9]{1,128}$/.test(String(value || '').trim());
+}
+
+/** Meta mesaj gövdesi için alıcı alanı: numara → { to }, BSUID → { recipient }. */
+export function metaRecipientField(toOrBsuid) {
+  const raw = String(toOrBsuid || '').trim();
+  if (isWhatsAppBsuid(raw)) return { recipient: raw };
+  return { to: raw };
+}
+
 export function normalizePhoneDigitsForMeta(e164OrRaw) {
+  if (isWhatsAppBsuid(e164OrRaw)) return String(e164OrRaw).trim();
   const d = String(e164OrRaw || '')
     .replace(/^whatsapp:/i, '')
     .replace(/\D/g, '');

@@ -15,6 +15,7 @@
  * - API anahtarı yalnız ortam değişkeninden okunur (ANTHROPIC_API_KEY).
  * - Hata olursa sessizce geçer; mevcut webhook / inbox akışını asla bozmaz.
  */
+import { isWhatsAppBsuid } from './phone-whatsapp.js';
 import { supabaseAdmin } from './supabase-admin.js';
 import { errorMessage } from './error-msg.js';
 import { PLATFORM_PRIMARY_INSTITUTION_ID } from './quota-enforce.js';
@@ -649,7 +650,10 @@ export async function generateReply({ ctx, messages, execute, create = claudeCre
   });
   const history = historyToMessages(messages, { maxMessages: HISTORY_MAX_MESSAGES });
   if (!history.length) return { text: '', stopReason: 'empty_history', usage: {}, toolCalls: [] };
-  const contactPhone = String(conversation.channel) === 'whatsapp' ? displayTrPhone(conversation.contact_identifier) : '';
+  const contactPhone =
+    String(conversation.channel) === 'whatsapp' && !isWhatsAppBsuid(conversation.contact_identifier)
+      ? displayTrPhone(conversation.contact_identifier)
+      : '';
   const dynamic = buildDynamicContext({
     channel: conversation.channel,
     contactName: conversation.contact_name || lead?.full_name || '',
@@ -797,7 +801,11 @@ async function executeTool(ctx, name, input) {
     if (!ctx.allowedSlots.length) ctx.allowedSlots = (await freeSlotsFor(ctx.settings)).slots;
     const v = validateBooking(input, {
       allowedStarts: ctx.allowedSlots.map((s) => s.start_iso),
-      fallbackPhone: String(ctx.conversation.channel) === 'whatsapp' ? ctx.conversation.contact_identifier : ''
+      // Numarası gizli kişide (BSUID) telefon yok; randevu için numara kişiden istenir.
+      fallbackPhone:
+        String(ctx.conversation.channel) === 'whatsapp' && !isWhatsAppBsuid(ctx.conversation.contact_identifier)
+          ? ctx.conversation.contact_identifier
+          : ''
     });
     if (!v.ok) return `Randevu oluşturulmadı: ${v.errors.join('; ')}. Eksik bilgiyi müşteriden iste ya da get_available_slots ile güncel saatleri al.`;
     return bookCallback(ctx, v.value);
