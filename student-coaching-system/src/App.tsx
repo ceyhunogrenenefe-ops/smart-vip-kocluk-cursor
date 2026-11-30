@@ -38,6 +38,7 @@ import WhatsAppTemplatesPage from './pages/WhatsAppTemplatesPage';
 import TeacherDeclarationsPage from './pages/TeacherDeclarationsPage';
 import TeacherDeclarationFormPage from './pages/TeacherDeclarationFormPage';
 import AdVideosPage from './pages/AdVideosPage';
+import TrendRadarPage from './pages/TrendRadarPage';
 import AdminPanel from './pages/AdminPanel';
 import BookTracking from './pages/BookTracking';
 import WrittenExamTracking from './components/WrittenExamTracking';
@@ -683,6 +684,15 @@ function App() {
               <ProtectedRoute allowedRoles={rolesForProtectedRoute('/reklam-videolari')}>
                 <Layout>
                   <AdVideosPage />
+                </Layout>
+              </ProtectedRoute>
+            } />
+
+            {/* Trend Radar — hesap havuzu ve resmi metrik. Şema yokken sayı uydurmaz. */}
+            <Route path="/trend-radar" element={
+              <ProtectedRoute allowedRoles={rolesForProtectedRoute('/trend-radar')}>
+                <Layout>
+                  <TrendRadarPage />
                 </Layout>
               </ProtectedRoute>
             } />

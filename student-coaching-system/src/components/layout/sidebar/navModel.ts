@@ -41,7 +41,8 @@ import {
   Puzzle,
   PhoneCall,
   School,
-  Clapperboard
+  Clapperboard,
+  Radar
 } from 'lucide-react';
 import type { UserRole } from '../../../types';
 
@@ -66,6 +67,13 @@ export const NAV_AD_VIDEOS: FlatNavItem = {
   path: '/reklam-videolari',
   icon: Clapperboard,
   label: 'Reklam Videoları'
+};
+
+/** Trend Radar — süper admin, admin, öğretmen */
+export const NAV_TREND_RADAR: FlatNavItem = {
+  path: '/trend-radar',
+  icon: Radar,
+  label: 'Trend Radar'
 };
 
 /** Admin / süper admin — öğretmen vitrin profil onayları */
@@ -216,6 +224,7 @@ const PANEL_PATHS = new Set([
 const LESSON_PATHS = new Set([
   '/class-live-lessons',
   '/reklam-videolari',
+  '/trend-radar',
   '/ders-saatleri-yeni-donem',
   '/schedule-planner',
   '/canli-ozel-ders',
@@ -368,6 +377,7 @@ const LESSON_LABELS: Record<string, string> = {
   '/edu-panel': EDU_HOMEWORK_ANIMATIONS_LABEL,
   '/edu-derslerim': EDU_HOMEWORK_ANIMATIONS_LABEL,
   '/reklam-videolari': 'Reklam Videoları',
+  '/trend-radar': 'Trend Radar',
   '/ai-agents': 'AI Koçlarım',
   '/ai-agents-admin': 'AI Ders Ajanları',
   '/exams': 'AI Denemelerim'
@@ -453,6 +463,7 @@ export function getFlatMenuForRoles(tags: UserRole[]): FlatNavItem[] {
       { path: '/meetings', icon: Video, label: 'Online görüşmeler' },
       { path: '/edu-panel', icon: Presentation, label: EDU_HOMEWORK_ANIMATIONS_LABEL },
       NAV_AD_VIDEOS,
+      NAV_TREND_RADAR,
       STAFF_NAV_YARDIM,
       { path: '/students', icon: GraduationCap, label: 'Öğrenciler' },
       { path: '/veli-memnuniyet', icon: PhoneCall, label: 'Veli Memnuniyet ve Takip' },
@@ -539,6 +550,7 @@ export function getFlatMenuForRoles(tags: UserRole[]): FlatNavItem[] {
     { path: '/meetings', icon: Video, label: 'Online görüşmeler' },
     { path: '/edu-panel', icon: Presentation, label: EDU_HOMEWORK_ANIMATIONS_LABEL },
       NAV_AD_VIDEOS,
+      NAV_TREND_RADAR,
     STAFF_NAV_YARDIM,
     { path: '/students', icon: GraduationCap, label: 'Öğrenciler' },
     { path: '/veli-memnuniyet', icon: PhoneCall, label: 'Veli Memnuniyet ve Takip' },
@@ -597,6 +609,7 @@ export function getFlatMenuForRoles(tags: UserRole[]): FlatNavItem[] {
     { path: '/toplantilarim', icon: ClipboardCheck, label: 'Toplantılarım' },
     { path: '/edu-panel', icon: Presentation, label: EDU_HOMEWORK_ANIMATIONS_LABEL },
       NAV_AD_VIDEOS,
+      NAV_TREND_RADAR,
     STAFF_NAV_YARDIM,
     { path: '/soru-havuzu', icon: CircleHelp, label: 'Soru Havuzu' },
     { path: '/academic-center', icon: Sparkles, label: 'Akademik Merkez' },
@@ -655,8 +668,11 @@ export function getFlatMenuForRoles(tags: UserRole[]): FlatNavItem[] {
   const chunks: FlatNavItem[][] = [];
   if (tags.includes('admin')) chunks.push(MENU_ADMIN);
   if (tags.includes('coach')) {
-    // Koc (ve koc+ogretmen): vitrin profili her zaman Koc Paneli altinda
-    chunks.push([MENU_COACH[0], NAV_TEACHER_VITRINE_PROFILE, NAV_TEACHER_AVAILABILITY, ...MENU_COACH.slice(1)]);
+    // Koc (ve koc+ogretmen): vitrin profili her zaman Koc Paneli altinda.
+    // Yalnız öğretmen rolü de varsa Trend Radar eklenir; salt koç görmez.
+    const coachHead = [MENU_COACH[0], NAV_TEACHER_VITRINE_PROFILE, NAV_TEACHER_AVAILABILITY];
+    if (tags.includes('teacher') && !tags.includes('admin')) coachHead.push(NAV_TREND_RADAR);
+    chunks.push([...coachHead, ...MENU_COACH.slice(1)]);
   }
   /** Koç paneli varken öğretmen paneli menüsü birleştirilmez */
   if (tags.includes('teacher') && !tags.includes('coach')) chunks.push(MENU_TEACHER);

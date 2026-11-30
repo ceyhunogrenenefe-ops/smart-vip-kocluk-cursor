@@ -31,7 +31,8 @@ const TOKEN_REQUIRED_ROUTES = new Set([
   'commerce-vendor',
   'commerce-upload',
   'edu-programs',
-  'ad-videos'
+  'ad-videos',
+  'trend-radar'
 ]);
 
 function hasBearerToken(req) {
