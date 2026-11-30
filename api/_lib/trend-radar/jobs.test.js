@@ -172,7 +172,30 @@ describe('şema veya anahtar yoksa iş durur', () => {
     }
   });
 
-  it('anahtar olsa da canlı çağrı yapmaz ve metrik yazmaz', async () => {
+  it('şema yokken token olsa da Instagram çağrılmaz', async () => {
+    let called = false;
+    const previous = globalThis.fetch;
+    globalThis.fetch = () => {
+      called = true;
+      throw new Error('network');
+    };
+    try {
+      const result = await runTrendJob({
+        jobId: 'new_content',
+        now: NOW,
+        env: { INSTAGRAM_GRAPH_ACCESS_TOKEN: 'secret-token' },
+        schemaReady: false,
+        deps: { writeLog() { throw new Error('yazılmamalı'); } }
+      });
+      assert.equal(called, false);
+      assert.equal(result.reason, 'schema_not_ready');
+      assert.equal(result.logs[0].persisted, false);
+    } finally {
+      globalThis.fetch = previous;
+    }
+  });
+
+  it('YouTube ve TikTok anahtarı canlı çağrı açmaz', async () => {
     const deps = memory();
     const previous = globalThis.fetch;
     globalThis.fetch = () => {
@@ -182,13 +205,15 @@ describe('şema veya anahtar yoksa iş durur', () => {
       const result = await runTrendJob({
         jobId: 'new_content',
         now: NOW,
-        env: { YOUTUBE_API_KEY: 'present', TIKTOK_CLIENT_KEY: 'a', TIKTOK_CLIENT_SECRET: 'b', INSTAGRAM_GRAPH_ACCESS_TOKEN: 'c' },
+        env: { YOUTUBE_API_KEY: 'present', TIKTOK_CLIENT_KEY: 'a', TIKTOK_CLIENT_SECRET: 'b' },
         schemaReady: true,
         deps
       });
       assert.equal(deps.state.posts.length, 0);
       assert.equal(deps.state.metrics.length, 0);
-      assert.equal(result.logs.every((log) => log.error === 'fetch_not_enabled'), true);
+      assert.equal(result.logs.every((log) => log.error === 'fetch_not_enabled' || log.error.startsWith('missing:')), true);
+      assert.equal(result.logs.find((log) => log.platform === 'youtube').error, 'fetch_not_enabled');
+      assert.equal(result.logs.find((log) => log.platform === 'tiktok').error, 'fetch_not_enabled');
     } finally {
       globalThis.fetch = previous;
     }

@@ -4,8 +4,9 @@
  * POST /api/trend-radar?op=manual-account|manual-post|favorite|idea|teacher-branches|analyze|notification-prefs|run-job
  * PATCH /api/trend-radar?op=account
  *
- * Şema yoksa sayı uydurulmaz, kayıt yazılmaz.
- * Resmi platform çağrısı yok. İşler cron'a bağlı değil.
+ * Şema yoksa sayı uydurulmaz, kayıt yazılmaz, Instagram çağrılmaz.
+ * Instagram Graph okuması yalnız token ve hazır şema varken, bağlı hesap için çalışır.
+ * Başka kullanıcı adları okunmaz. TikTok ve YouTube çağrılmaz. İşler cron'a bağlı değil.
  * OpenAI, uygulamanın sunucu anahtarını kullanır (resolveOpenAIKey).
  * Tarayıcı anahtarı okunmaz. Şema yoksa çağrı yapılmaz.
  */
@@ -75,6 +76,26 @@ function schemaState(error) {
 
 function db() {
   return supabaseAdmin.schema('trend_radar');
+}
+
+async function instagramPoolForFetch() {
+  const platform = await db().from('social_platforms').select('id').eq('code', 'instagram').maybeSingle();
+  if (platform.error) return { ok: schemaState(platform.error) !== 'not_ready', accounts: [] };
+  if (!platform.data?.id) return { ok: true, accounts: [] };
+  const listed = await db()
+    .from('social_accounts')
+    .select('id, username, profile_url')
+    .eq('platform_id', platform.data.id)
+    .limit(300);
+  if (listed.error) return { ok: schemaState(listed.error) !== 'not_ready', accounts: [] };
+  return {
+    ok: true,
+    accounts: (listed.data || []).map((row) => ({
+      id: row.id,
+      username: row.username || null,
+      profileUrl: row.profile_url || null
+    }))
+  };
 }
 
 function notReady(res, message) {
@@ -491,6 +512,8 @@ export default async function handler(req, res) {
 
   if (req.method === 'GET' && op === 'status') {
     const pool = await readPoolState();
+    const platforms = listPlatformStatus(process.env);
+    const instagram = platforms.find((item) => item.platform === 'instagram');
     return res.status(200).json({
       module: 'trend-radar',
       phase: 6,
@@ -503,7 +526,12 @@ export default async function handler(req, res) {
       counts: pool.counts,
       poolCapPerGroup: pool.poolCap ?? DEFAULT_POOL_CAP,
       poolCapFromDatabase: pool.schemaState === 'ok' ? pool.poolCap : null,
-      platforms: listPlatformStatus(process.env),
+      platforms,
+      instagramFetch: {
+        mode: instagram?.fetchMode || 'pending',
+        otherAccounts: 'manual',
+        calledOnThisRequest: false
+      },
       discovery: discoveryJobPlan(),
       viewsAloneAreNotViral: true,
       content: contentConnection(process.env)
@@ -1434,11 +1462,19 @@ export default async function handler(req, res) {
     const jobId = String(parseBody(req).job || '');
     if (!JOB_INTENT[jobId]) return res.status(400).json({ error: 'unknown_job', cronArmed: false });
     const ready = await trendRadarSchemaReady();
+    let schemaReady = ready.ready;
+    let accounts = null;
+    if (schemaReady) {
+      const pool = await instagramPoolForFetch();
+      if (!pool.ok) schemaReady = false;
+      else accounts = pool.accounts;
+    }
     const result = await runTrendJob({
       jobId,
       env: process.env,
-      schemaReady: ready.ready,
-      deps: ready.ready ? createJobDeps() : null
+      schemaReady,
+      accounts,
+      deps: schemaReady ? createJobDeps() : null
     });
     return res.status(200).json(result);
   }

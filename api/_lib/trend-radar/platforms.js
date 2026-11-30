@@ -1,8 +1,11 @@
 /**
  * Resmi platform adaptörleri.
- * Anahtar yoksa bekleyen durum ve null metrik. Bu faz ağ çağrısı yapmaz.
- * Keşif işi sonraya bırakılır; vercel cron'a eklenmez.
+ * Anahtar yoksa bekleyen durum ve null metrik.
+ * Instagram, token ve hazır şema varken yalnız bağlı hesabı okur.
+ * TikTok ve YouTube bu turda ağ çağrısı yapmaz.
+ * Keşif cron'u kapalıdır; vercel.json crons listesine eklenmez.
  */
+import { fetchInstagramConnectedMedia } from './instagram.js';
 
 export const PLATFORMS = ['instagram', 'tiktok', 'youtube'];
 
@@ -18,11 +21,16 @@ export function inspectPlatform(platform, env = process.env) {
     return { platform, status: 'unknown', missingEnv: [], officialApiOnly: true };
   }
   const missingEnv = keys.filter((key) => !String(env?.[key] || '').trim());
+  const configured = missingEnv.length === 0;
   return {
     platform,
-    status: missingEnv.length ? 'pending' : 'configured',
+    status: configured ? 'configured' : 'pending',
     missingEnv,
-    officialApiOnly: true
+    officialApiOnly: true,
+    fetchMode: platform === 'instagram'
+      ? (configured ? 'connected_account' : 'pending')
+      : (configured ? 'not_enabled' : 'pending'),
+    otherAccounts: platform === 'instagram' ? 'manual' : null
   };
 }
 
@@ -44,18 +52,29 @@ function emptySnapshot(platform, status, missingEnv) {
 }
 
 /**
- * Kimlik bilgisi yoksa pending. Varsa bile faz 1 toplama yapmaz; metrik uydurmaz.
- * İleride resmi istemci bu fonksiyonun içine, yalnız `configured` iken takılır.
+ * Kimlik bilgisi yoksa pending.
+ * Instagram token'ı ve schemaReady varken bağlı hesabın medyasını okur.
+ * Şema hazır değilse Instagram çağrılmaz. TikTok ve YouTube metrik uydurmaz.
+ * options.username yok sayılır; başka hesap kullanıcı adıyla okunmaz.
  */
-export async function fetchOfficialSnapshot(platform, env = process.env) {
+export async function fetchOfficialSnapshot(platform, env = process.env, options = {}) {
   const info = inspectPlatform(platform, env);
   if (info.status !== 'configured') {
     return emptySnapshot(platform, 'pending', info.missingEnv);
   }
-  return {
-    ...emptySnapshot(platform, 'configured_fetch_not_enabled', []),
-    discovery: { enabled: false, reason: 'discovery_job_later' }
-  };
+  if (platform !== 'instagram') {
+    return {
+      ...emptySnapshot(platform, 'configured_fetch_not_enabled', []),
+      discovery: { enabled: false, reason: 'discovery_job_later' }
+    };
+  }
+  if (options.schemaReady !== true) {
+    return {
+      ...emptySnapshot(platform, 'schema_not_ready', []),
+      error: 'schema_not_ready'
+    };
+  }
+  return fetchInstagramConnectedMedia(env, options);
 }
 
 export function discoveryJobPlan() {
@@ -68,6 +87,7 @@ export function discoveryJobPlan() {
     platforms: PLATFORMS.map((platform) => ({
       platform,
       mode: 'official_api_only',
+      scope: platform === 'instagram' ? 'connected_account' : 'not_enabled',
       enabled: false
     }))
   };
