@@ -643,7 +643,18 @@ export default function UserManagement() {
     setPendingBusyId(row.id);
     setMessage(null);
     try {
-      const approved = await db.approvePendingRegistration(row.id);
+      // Süper admin: paneldeki seçili kurum (yoksa başvurudaki kurum) gönderilir; kurumsuz öğrenci
+      // sınıf/ders listelerinde görünmez.
+      const approveInstitutionId =
+        currentUser?.role === 'super_admin' ? activeInstitutionId || row.institution_id || null : null;
+      if (currentUser?.role === 'super_admin' && !approveInstitutionId) {
+        setMessage({
+          type: 'error',
+          text: 'Kayıt onaylanmadı: önce üstteki kurum seçiciden öğrencinin kurumunu seçin.'
+        });
+        return;
+      }
+      const approved = await db.approvePendingRegistration(row.id, approveInstitutionId);
       const edesis = approved?.edesis;
       const room = edesis?.classroom?.name ? ` (${edesis.classroom.name})` : '';
       if (edesis?.ok && edesis.edesisStudentId) {

@@ -13,6 +13,7 @@ import { mergeKayitOntoStudents } from '../api/_lib/student-kayit-profile.js';
 import { selectWithOptionalColumns, updateOneOptionalModerator, insertOneOptionalModerator } from '../api/_lib/supabase-optional-moderator.js';
 import { resolveViewAsActorIfAllowed } from '../api/_lib/view-as-actor.js';
 import { autoEnrollStudentRow } from '../api/_lib/edesis-auto-enroll.js';
+import { inferStudentInstitutionId } from '../api/_lib/student-institution-heal.js';
 
 const ENROLLMENT_STATUSES = new Set(['confirmed', 'trial', 'withdrawn']);
 
@@ -798,6 +799,18 @@ export default async function handler(req, res) {
             return res.status(403).json({ error: 'coach_forbidden' });
           }
         }
+      }
+
+      // Kurumsuz öğrenci sınıf/ders listelerinde görünmez: kurum boşsa ve bu istekte verilmediyse
+      // yöneticinin kurumu → bağlı kullanıcının kurumu → koçun kurumu ile tamamla.
+      if (!String(existing.institution_id || '').trim() && !String(patchBody.institution_id || '').trim()) {
+        const healed =
+          String(actor.institution_id || '').trim() ||
+          (await inferStudentInstitutionId({
+            userId: existing.user_id || existing.platform_user_id,
+            coachId: nextCoachId
+          }));
+        if (healed) patchBody.institution_id = healed;
       }
 
       const patch = { ...patchBody, updated_at: new Date().toISOString() };

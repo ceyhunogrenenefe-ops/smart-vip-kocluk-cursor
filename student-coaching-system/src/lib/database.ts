@@ -269,7 +269,7 @@ class DatabaseService {
     );
   }
 
-  async approvePendingRegistration(id: string): Promise<{
+  async approvePendingRegistration(id: string, institutionId?: string | null): Promise<{
     pending: PendingRegistrationRow;
     user: UserRow;
     studentId?: string | null;
@@ -288,7 +288,13 @@ class DatabaseService {
   }> {
     return this.apiJson('/api/registration-approvals', {
       method: 'POST',
-      body: JSON.stringify({ op: 'approve', id })
+      body: JSON.stringify({
+        op: 'approve',
+        id,
+        ...(institutionId && String(institutionId).trim()
+          ? { institution_id: String(institutionId).trim() }
+          : {})
+      })
     });
   }
 
