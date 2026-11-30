@@ -71,3 +71,16 @@ describe('Drive anahtarı teşhisi', () => {
     expect(d(good, 'GOOGLE_SERVICE_ACCOUNT_JSON').state).toBe('ok');
   });
 });
+
+import { clampRange, STREAM_CHUNK_BYTES } from './ad-videos-drive.js';
+describe('panelde oynatma parçaları', () => {
+  it('boyut bilinmiyorsa ikinci ve sonraki parçalar doğru aralıkta istenir', () => {
+    expect(clampRange('bytes=0-', 0)).toMatchObject({ start: 0, end: STREAM_CHUNK_BYTES - 1 });
+    expect(clampRange(`bytes=${STREAM_CHUNK_BYTES}-`, 0)).toMatchObject({ start: STREAM_CHUNK_BYTES, end: 2 * STREAM_CHUNK_BYTES - 1 });
+  });
+  it('boyut biliniyorsa son parça dosya sonunda biter; sondan istek desteklenir', () => {
+    expect(clampRange('bytes=9000000-', 10_000_000)).toMatchObject({ start: 9_000_000, end: 9_999_999 });
+    expect(clampRange('bytes=-1000', 10_000_000)).toMatchObject({ start: 9_999_000, end: 9_999_999 });
+    expect(clampRange('bytes=10000000-', 10_000_000)).toBeNull();
+  });
+});

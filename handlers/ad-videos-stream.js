@@ -5,7 +5,7 @@
  */
 import { supabaseAdmin } from '../api/_lib/supabase-admin.js';
 import { verifyStreamToken } from '../api/_lib/ad-videos-stream-token.js';
-import { clampRange, fetchDriveRange } from '../api/_lib/ad-videos-drive.js';
+import { clampRange, fetchDriveRange, getDriveFile } from '../api/_lib/ad-videos-drive.js';
 
 export default async function handler(req, res) {
   if (req.method !== 'GET' && req.method !== 'HEAD') return res.status(405).json({ error: 'Method not allowed' });
@@ -18,6 +18,18 @@ export default async function handler(req, res) {
       .eq('id', tok.sid)
       .maybeSingle();
     if (!sub?.drive_file_id) return res.status(404).json({ error: 'Video bulunamadı' });
+    // Bağlantıyla eklenen videoda boyut/tür kayıtlı değildir: Drive'dan okunup kaydedilir
+    if (!sub.size_bytes || !sub.mime_type) {
+      const f = await getDriveFile(sub.drive_file_id).catch(() => null);
+      if (f?.size) {
+        sub.size_bytes = Number(f.size);
+        sub.mime_type = sub.mime_type || f.mimeType || null;
+        await supabaseAdmin
+          .from('ad_video_submissions')
+          .update({ size_bytes: sub.size_bytes, mime_type: sub.mime_type })
+          .eq('id', sub.id);
+      }
+    }
     const range = clampRange(req.headers?.range, sub.size_bytes);
     if (!range) {
       res.setHeader('Content-Range', `bytes */${sub.size_bytes}`);

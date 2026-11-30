@@ -328,7 +328,7 @@ export function clampRange(rangeHeader, size) {
   const total = Number(size) || 0;
   const m = String(rangeHeader || '').match(/bytes=(\d*)-(\d*)/);
   let start = 0;
-  let end = total ? total - 1 : STREAM_CHUNK_BYTES - 1;
+  let end = null;
   if (m) {
     if (m[1] === '' && m[2] !== '' && total) {
       start = Math.max(0, total - Number(m[2]));
@@ -337,6 +337,8 @@ export function clampRange(rangeHeader, size) {
       if (m[2] !== '') end = Number(m[2]);
     }
   }
+  // Açık uçlu istek ("bytes=N-"): boyut biliniyorsa sona kadar, bilinmiyorsa bir parça
+  if (end === null || end < start) end = total ? total - 1 : start + STREAM_CHUNK_BYTES - 1;
   if (total) end = Math.min(end, total - 1);
   end = Math.min(end, start + STREAM_CHUNK_BYTES - 1);
   if (total && start >= total) return null;

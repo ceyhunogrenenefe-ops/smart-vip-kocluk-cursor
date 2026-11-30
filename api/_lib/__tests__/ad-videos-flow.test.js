@@ -569,6 +569,18 @@ describe('Öğretmen kendi yükler → kurgu → öğretmen onayı → yayın ve
     const b = await run(t, 'bytes=4194304-');
     expect(b.headers['content-range']).toBe('bytes 4194304-5999999/6000000');
     expect((await run(t + 'x', 'bytes=0-')).status).toBe(403);
+    // Bağlantıyla eklenmiş, boyutu kayıtsız video: boyut Drive'dan alınır, ikinci parça da gelir
+    drive.files.set('9KurguIkinciSurum', { ...drive.files.get('9KurguIkinciSurum'), size: '9000000' });
+    const lu = await call('u-t2', 'GET', 'stream_url', { query: { submission_id: finalEdit } });
+    const lt = new URL(lu.json.url, 'https://x').searchParams.get('t');
+    const l1 = await run(lt, 'bytes=0-');
+    expect(l1.headers['content-range']).toBe('bytes 0-4194303/9000000');
+    const l2 = await run(lt, 'bytes=4194304-');
+    expect(l2.status).toBe(206);
+    expect(l2.headers['content-range']).toBe('bytes 4194304-8388607/9000000');
+    const l3 = await run(lt, 'bytes=8388608-');
+    expect(l3.headers['content-range']).toBe('bytes 8388608-8999999/9000000');
+    expect(fake.client.db.ad_video_submissions.find((x) => x.id === finalEdit).size_bytes).toBe(9000000);
     expect((await run(t, 'bytes=7000000-')).status).toBe(416);
   });
 
