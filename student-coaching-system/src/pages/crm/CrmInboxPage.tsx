@@ -23,6 +23,7 @@ import { useAuth } from '../../context/AuthContext';
 import { userRoleTags } from '../../config/rolePermissions';
 import CrmTeacherApplicationBar from '../../components/crm/CrmTeacherApplicationBar';
 import CrmAiConversationBar from '../../components/crm/CrmAiConversationBar';
+import CrmAdSourceCard, { CrmAdChip } from '../../components/crm/CrmAdSourceCard';
 import {
   crmAddNote,
   crmAssignConversation,
@@ -983,6 +984,7 @@ export default function CrmInboxPage() {
                         Aday
                       </span>
                     )}
+                    <CrmAdChip data={c.ad_source_data as Record<string, unknown> | null} />
                     {!c.assigned_user_id && (
                       <span className="text-[10px] font-medium text-amber-600">Havuz · atanmamış</span>
                     )}
@@ -1508,20 +1510,7 @@ export default function CrmInboxPage() {
               <h3 className="text-xs font-semibold uppercase tracking-wide text-slate-500">
                 Reklam / Kaynak
               </h3>
-              {adSource && Object.keys(adSource).length ? (
-                <dl className="mt-1 space-y-1 text-xs text-slate-700">
-                  {Object.entries(adSource).map(([k, v]) => (
-                    <div key={k} className="flex justify-between gap-2">
-                      <dt className="text-slate-500">{k}</dt>
-                      <dd className="max-w-[55%] truncate text-right font-medium">
-                        {typeof v === 'object' ? JSON.stringify(v) : String(v)}
-                      </dd>
-                    </div>
-                  ))}
-                </dl>
-              ) : (
-                <p className="mt-1 text-xs text-slate-400">Kaynak verisi yok</p>
-              )}
+              <CrmAdSourceCard data={adSource} />
             </div>
 
             {isAdmin && (
