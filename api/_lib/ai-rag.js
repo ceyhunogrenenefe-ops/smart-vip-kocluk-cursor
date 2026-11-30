@@ -5,7 +5,10 @@
  *  - Chat completion (text + vision)
  *  - Token + maliyet hesaplama
  */
+import { resolveOpenAIKey } from './openai-key.js';
 import { supabaseAdmin } from './supabase-admin.js';
+
+export { resolveOpenAIKey };
 
 const EMBED_MODEL = 'text-embedding-3-small';
 const EMBED_DIM = 1536;
@@ -19,10 +22,6 @@ const PRICING = {
   'text-embedding-3-small': { input: 0.02, output: 0 },
   'text-embedding-3-large': { input: 0.13, output: 0 }
 };
-
-export function resolveOpenAIKey() {
-  return (process.env.OPENAI_API_KEY || process.env.OPEN_API_KEY || '').trim();
-}
 
 export function isOpenAIConfigured() {
   return Boolean(resolveOpenAIKey());

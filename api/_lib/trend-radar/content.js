@@ -1,8 +1,11 @@
 /**
  * Trend Radar içerik modülü.
- * OPENAI_API_KEY yoksa çağrı yok, kayıt yok.
+ * Anahtar, uygulamanın sunucu istemcisiyle aynıdır: resolveOpenAIKey
+ * (OPENAI_API_KEY, boşsa OPEN_API_KEY). Tarayıcı anahtarı okunmaz.
+ * Anahtar yoksa çağrı yok, kayıt yok. Şema yoksa OpenAI çağrılmaz.
  * Görüntüleme sayısı başarı nedeni yapılmaz. Başka metin kopyalanmaz.
  */
+import { resolveOpenAIKey } from '../openai-key.js';
 
 export const CONTENT_MODEL = 'gpt-4o-mini';
 export const CONTENT_ENDPOINT = 'https://api.openai.com/v1/chat/completions';
@@ -20,8 +23,8 @@ const SYSTEM_PROMPT = [
 const VIEW_WORD = /görüntüleme|izlenme|\bviews\b|view count|beğeni sayısı/i;
 const CAUSE_WORD = /başar|işe yar|viral oldu|nedeniyle|yüzünden|sayesinde|kanıtı|sebebiyle|because/i;
 
-export function trendRadarOpenAIKey(env = {}) {
-  return String(env.OPENAI_API_KEY || '').trim();
+export function trendRadarOpenAIKey(env = process.env) {
+  return resolveOpenAIKey(env);
 }
 
 export function contentConnection(env = {}) {
