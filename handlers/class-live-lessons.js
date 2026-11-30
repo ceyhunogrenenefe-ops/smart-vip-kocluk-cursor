@@ -37,6 +37,7 @@ import {
   computeAttendanceNotifyPlan
 } from '../api/_lib/attendance-summary.js';
 import { isUuid } from '../api/_lib/uuid.js';
+import { fillMissingStudentInstitution } from '../api/_lib/student-institution-heal.js';
 import { randomUUID } from 'crypto';
 import {
   clearClassWeeklySchedule,
@@ -2532,6 +2533,13 @@ export default async function handler(req, res) {
           return row;
         });
         await supabaseAdmin.from('class_students').insert(rows);
+        // Sınıfa eklenen kurumsuz öğrenciye sınıfın kurumunu yaz (yoksa ders/sınıf ekranlarında görünmez).
+        const { data: memberClass } = await supabaseAdmin
+          .from('classes')
+          .select('institution_id')
+          .eq('id', classId)
+          .maybeSingle();
+        await fillMissingStudentInstitution(studentIds, memberClass?.institution_id);
       }
       if (Object.prototype.hasOwnProperty.call(body, 'class_level') || Object.prototype.hasOwnProperty.call(body, 'branch') || Object.prototype.hasOwnProperty.call(body, 'name') || Object.prototype.hasOwnProperty.call(body, 'program_id')) {
         const clsPatch = {};

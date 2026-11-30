@@ -218,6 +218,15 @@ export default async function handler(req, res) {
         });
       }
 
+      // Kurumsuz öğrenci sınıf/ders seçme ekranlarında görünmez (ör. 4B'de 8 yerine 7 öğrenci).
+      if (role === 'student' && !institutionId) {
+        return res.status(400).json({
+          error: 'institution_required_for_student',
+          message:
+            'Öğrenci kaydı kurum seçilmeden onaylanamaz; aksi hâlde öğrenci sınıf ve ders listelerinde görünmez. Üstteki kurum seçiciden kurumu seçip yeniden onaylayın.'
+        });
+      }
+
       if (institutionId) {
         const { data: instRow, error: instErr } = await supabaseAdmin
           .from('institutions')
