@@ -22,8 +22,134 @@ export type TrendRadarStatus = {
   viewsAloneAreNotViral: boolean;
 };
 
+export type TrendBranch = {
+  id: string;
+  slug: string;
+  name: string;
+  kind: string;
+  examCode: string | null;
+  groupCode: string | null;
+  groupName: string | null;
+};
+
+export type TrendAccount = {
+  id: string;
+  name: string;
+  platform: string | null;
+  profileUrl: string;
+  username: string | null;
+  followers: number | null;
+  followerGroup: 'A' | 'B' | 'C' | null;
+  subcategory: string | null;
+  country: string | null;
+  language: string | null;
+  lastPostAt: string | null;
+  description: string | null;
+  isActive: boolean;
+  dataOrigin: string;
+  highPerforming: boolean | null;
+  createdAt: string;
+  updatedAt: string;
+  branchSlugs: string[];
+  branches: TrendBranch[];
+  isAd: boolean;
+};
+
+export type TrendGroupCount = { active: number; cap: number | null };
+
+export type TrendAccountsPayload = {
+  schemaState: string;
+  accounts: TrendAccount[] | null;
+  groups: Record<string, TrendGroupCount> | null;
+  cap: number | null;
+  groupsError?: boolean;
+  truncated?: boolean;
+};
+
+export type TrendVideoCard = {
+  id: string;
+  title: string | null;
+  url: string;
+  thumbnailUrl: string | null;
+  publishedAt: string | null;
+  contentType: string | null;
+  platform: string | null;
+  accountId: string | null;
+  accountName: string | null;
+  followers: number | null;
+  isAd: boolean;
+  views: number | null;
+  likes: number | null;
+  comments: number | null;
+  shares: number | null;
+  trendScore: number | null;
+  reliability: number | null;
+  isViral: boolean;
+  reaches100k: boolean;
+  isFavorite: boolean;
+  dataOrigin: string | null;
+};
+
+export type TrendAccountSummary = {
+  id: string;
+  name: string;
+  platform: string | null;
+  followers: number | null;
+  followerGroup: string | null;
+  branchSlugs: string[];
+  isAd: boolean;
+  createdAt: string;
+  profileUrl: string;
+  subcategory: string | null;
+};
+
+export type TrendIdea = {
+  id: string;
+  title: string;
+  body: string | null;
+  postId: string | null;
+  branchSlug: string | null;
+  createdAt: string;
+};
+
+export type TrendDashboard = {
+  schemaState: string;
+  reason: string | null;
+  branch?: string;
+  branches: TrendBranch[] | null;
+  sections: {
+    followedAccounts: TrendAccountSummary[];
+    newAccounts: TrendAccountSummary[];
+    views100k: TrendVideoCard[];
+    rising: TrendVideoCard[];
+    mostViewed: TrendVideoCard[];
+    weekly: TrendVideoCard[];
+    favorites: TrendVideoCard[];
+    ideas: TrendIdea[];
+  } | null;
+};
+
+export const AD_BRANCH_SLUG = 'reklam-basarili-reklam-videolari';
+
 export function fetchTrendRadarStatus() {
   return apiFetch('/api/trend-radar?op=status');
+}
+
+export function fetchTrendBranches() {
+  return apiFetch('/api/trend-radar?op=branches');
+}
+
+export function fetchTrendAccounts() {
+  return apiFetch('/api/trend-radar?op=accounts');
+}
+
+export function fetchTrendTeachers() {
+  return apiFetch('/api/trend-radar?op=teachers');
+}
+
+export function fetchTrendDashboard(branch: string) {
+  const query = branch && branch !== 'all' ? `&branch=${encodeURIComponent(branch)}` : '';
+  return apiFetch(`/api/trend-radar?op=dashboard${query}`);
 }
 
 export function submitManualAccount(body: Record<string, unknown>) {
@@ -31,4 +157,43 @@ export function submitManualAccount(body: Record<string, unknown>) {
     method: 'POST',
     body: JSON.stringify(body)
   });
+}
+
+export function patchTrendAccount(body: Record<string, unknown>) {
+  return apiFetch('/api/trend-radar?op=account', {
+    method: 'PATCH',
+    body: JSON.stringify(body)
+  });
+}
+
+export function submitManualPost(body: Record<string, unknown>) {
+  return apiFetch('/api/trend-radar?op=manual-post', {
+    method: 'POST',
+    body: JSON.stringify(body)
+  });
+}
+
+export function toggleTrendFavorite(postId: string) {
+  return apiFetch('/api/trend-radar?op=favorite', {
+    method: 'POST',
+    body: JSON.stringify({ postId })
+  });
+}
+
+export function submitTrendIdea(body: Record<string, unknown>) {
+  return apiFetch('/api/trend-radar?op=idea', {
+    method: 'POST',
+    body: JSON.stringify(body)
+  });
+}
+
+export function assignTeacherBranches(body: { userId: string; branchSlugs: string[] }) {
+  return apiFetch('/api/trend-radar?op=teacher-branches', {
+    method: 'POST',
+    body: JSON.stringify(body)
+  });
+}
+
+export async function readJson<T>(res: Response): Promise<T | null> {
+  return res.json().catch(() => null);
 }

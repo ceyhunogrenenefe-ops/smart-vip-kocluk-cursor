@@ -1,7 +1,8 @@
 /**
- * Trend Radar temel ucu.
- * GET  /api/trend-radar?op=status
- * POST /api/trend-radar?op=manual-account
+ * Trend Radar.
+ * GET  /api/trend-radar?op=status|branches|accounts|teachers|dashboard
+ * POST /api/trend-radar?op=manual-account|manual-post|favorite|idea|teacher-branches
+ * PATCH /api/trend-radar?op=account
  *
  * Şema yoksa sayı uydurulmaz, kayıt yazılmaz.
  * Resmi platform çağrısı bu fazda yok.
@@ -12,7 +13,17 @@ import { supabaseAdmin } from '../api/_lib/supabase-admin.js';
 import { trendRadarAccess } from '../api/_lib/trend-radar/access.js';
 import { discoveryJobPlan, listPlatformStatus } from '../api/_lib/trend-radar/platforms.js';
 import { parseManualAccount } from '../api/_lib/trend-radar/manual.js';
-import { canAdmitToFollowerPool, DEFAULT_POOL_CAP } from '../api/_lib/trend-radar/groups.js';
+import { parseAccountPatch, profileHostMatches } from '../api/_lib/trend-radar/account-patch.js';
+import { canAdmitToFollowerPool, DEFAULT_POOL_CAP, followerGroup } from '../api/_lib/trend-radar/groups.js';
+import { computeTrendScore } from '../api/_lib/trend-radar/score.js';
+import {
+  buildDashboardSections,
+  buildPostCard,
+  isAdAccount,
+  parseContentIdea,
+  parseManualPost,
+  poolSlotChange
+} from '../api/_lib/trend-radar/dashboard.js';
 
 function parseBody(req) {
   const body = req.body;
@@ -45,6 +56,13 @@ function db() {
   return supabaseAdmin.schema('trend_radar');
 }
 
+function notReady(res, message) {
+  return res.status(503).json({
+    error: 'schema_not_ready',
+    message: message || 'Trend Radar tabloları henüz bağlı değil. Kayıt yazılmadı.'
+  });
+}
+
 async function readPoolState() {
   const empty = { schemaApplied: false, schemaState: 'not_ready', counts: null, poolCap: null };
   try {
@@ -75,6 +93,261 @@ async function removeAccount(id) {
   await db().from('social_accounts').delete().eq('id', id);
 }
 
+function canManageRow(row, actor, access) {
+  if (access.role === 'super_admin') return true;
+  if (!access.canManageAccounts) return false;
+  if (row?.institution_id == null || row?.institution_id === '') return true;
+  return row.institution_id === actor.institution_id;
+}
+
+function asCount(value) {
+  if (value == null || value === '') return null;
+  if (typeof value === 'number' && Number.isFinite(value)) return value;
+  if (typeof value === 'string' && /^-?\d+$/.test(value.trim())) return Number(value);
+  return null;
+}
+
+async function loadCatalog() {
+  const [platforms, groups, branches] = await Promise.all([
+    db().from('social_platforms').select('id, code, name'),
+    db().from('branch_groups').select('id, code, name, sort_order').order('sort_order'),
+    db().from('branches').select('id, slug, name, kind, exam_code, group_id, is_active, sort_order').order('sort_order')
+  ]);
+  const error = platforms.error || groups.error || branches.error;
+  if (error) return { error };
+  return {
+    platforms: platforms.data || [],
+    groups: groups.data || [],
+    branches: (branches.data || []).filter((row) => row.is_active !== false)
+  };
+}
+
+function shapeBranches(catalog) {
+  const groups = new Map((catalog.groups || []).map((row) => [row.id, row]));
+  return (catalog.branches || []).map((row) => {
+    const group = groups.get(row.group_id);
+    return {
+      id: row.id,
+      slug: row.slug,
+      name: row.name,
+      kind: row.kind,
+      examCode: row.exam_code,
+      groupCode: group?.code || null,
+      groupName: group?.name || null
+    };
+  });
+}
+
+async function linksForAccounts(accountIds) {
+  if (!accountIds.length) return [];
+  const { data, error } = await db()
+    .from('social_account_branches')
+    .select('account_id, branch_id')
+    .in('account_id', accountIds);
+  if (error) return { error };
+  return data || [];
+}
+
+function shapeAccount(row, catalog, links) {
+  const platform = (catalog.platforms || []).find((item) => item.id === row.platform_id);
+  const branchRows = shapeBranches(catalog).filter((branch) =>
+    (links || []).some((link) => link.account_id === row.id && link.branch_id === branch.id)
+  );
+  const followers = asCount(row.follower_count);
+  return {
+    id: row.id,
+    name: row.name,
+    platform: platform?.code || null,
+    profileUrl: row.profile_url,
+    username: row.username,
+    followers,
+    followerGroup: row.follower_group ?? null,
+    subcategory: row.subcategory,
+    country: row.country,
+    language: row.language,
+    lastPostAt: row.last_post_at,
+    description: row.description,
+    isActive: row.is_active === true,
+    dataOrigin: row.data_origin,
+    highPerforming: row.high_performing ?? null,
+    createdAt: row.created_at,
+    updatedAt: row.updated_at,
+    branchSlugs: branchRows.map((branch) => branch.slug),
+    branches: branchRows,
+    isAd: isAdAccount(branchRows)
+  };
+}
+
+async function countGroup(group) {
+  let query = db()
+    .from('social_accounts')
+    .select('id', { count: 'exact', head: true })
+    .eq('is_active', true)
+    .neq('data_origin', 'demo');
+  query = group ? query.eq('follower_group', group) : query.is('follower_group', null);
+  const { count, error } = await query;
+  if (error || count == null) return { error: error || { message: 'count missing' } };
+  return { count };
+}
+
+async function groupCounts(cap) {
+  const keys = ['A', 'B', 'C', null];
+  const out = {};
+  for (const key of keys) {
+    const result = await countGroup(key);
+    if (result.error) return { error: result.error };
+    const name = key || 'ungrouped';
+    out[name] = { active: result.count, cap: key ? cap : null };
+  }
+  return { groups: out };
+}
+
+async function removePoolMembership(accountId) {
+  const { data: lists, error } = await db().from('account_lists').select('id').eq('kind', 'follower_pool');
+  if (error) return { error };
+  const ids = (lists || []).map((row) => row.id);
+  if (!ids.length) return { ok: true };
+  const { error: delError } = await db()
+    .from('account_list_members')
+    .delete()
+    .eq('account_id', accountId)
+    .in('list_id', ids);
+  if (delError) return { error: delError };
+  return { ok: true };
+}
+
+async function addPoolMembership(accountId, group) {
+  const { data: list, error } = await db()
+    .from('account_lists')
+    .select('id')
+    .eq('code', group)
+    .eq('kind', 'follower_pool')
+    .is('institution_id', null)
+    .maybeSingle();
+  if (error || !list?.id) return { error: error || { message: 'list missing' }, missing: !list?.id };
+  const { error: memberError } = await db()
+    .from('account_list_members')
+    .insert({ list_id: list.id, account_id: accountId });
+  if (memberError?.code === '23505') return { ok: true, already: true };
+  if (memberError) {
+    const capped = memberError.code === 'P0001' || /tavan/i.test(String(memberError.message || ''));
+    return { error: memberError, capped };
+  }
+  return { ok: true };
+}
+
+async function resolveBranchIds(slugs) {
+  if (!slugs.length) return { ids: [] };
+  const { data, error } = await db().from('branches').select('id, slug').in('slug', slugs);
+  if (error) return { error };
+  const found = new Set((data || []).map((row) => row.slug));
+  const missing = slugs.filter((slug) => !found.has(slug));
+  if (missing.length) return { missing };
+  return { ids: (data || []).map((row) => row.id) };
+}
+
+async function replaceAccountBranches(accountId, slugs) {
+  const resolved = await resolveBranchIds(slugs);
+  if (resolved.error || resolved.missing) return resolved;
+  const previous = await db().from('social_account_branches').select('branch_id').eq('account_id', accountId);
+  if (previous.error) return { error: previous.error };
+  const { error: delError } = await db().from('social_account_branches').delete().eq('account_id', accountId);
+  if (delError) return { error: delError };
+  if (!resolved.ids.length) return { ok: true };
+  const { error: insError } = await db()
+    .from('social_account_branches')
+    .insert(resolved.ids.map((branchId) => ({ account_id: accountId, branch_id: branchId })));
+  if (insError) {
+    const oldIds = (previous.data || []).map((row) => row.branch_id);
+    if (oldIds.length) {
+      await db()
+        .from('social_account_branches')
+        .insert(oldIds.map((branchId) => ({ account_id: accountId, branch_id: branchId })));
+    }
+    return { error: insError, restored: true };
+  }
+  return { ok: true };
+}
+
+async function ensureProfile(actor, access, { create }) {
+  const userId = String(actor?.sub || '').trim();
+  if (!userId) return { error: { message: 'missing user' } };
+  const { data, error } = await db().from('profiles').select('id, user_id').eq('user_id', userId).maybeSingle();
+  if (error) return { error };
+  if (data) return { profile: data };
+  if (!create) return { profile: null };
+  const { data: created, error: insertError } = await db()
+    .from('profiles')
+    .insert({
+      user_id: userId,
+      display_name: null,
+      institution_id: actor.institution_id || null
+    })
+    .select('id, user_id')
+    .single();
+  if (insertError) {
+    const again = await db().from('profiles').select('id, user_id').eq('user_id', userId).maybeSingle();
+    if (again.data) return { profile: again.data };
+    return { error: insertError };
+  }
+  if (access?.role) {
+    const role = await db().from('roles').select('id').eq('code', access.role).maybeSingle();
+    if (role.data?.id) {
+      await db().from('user_roles').insert({ profile_id: created.id, role_id: role.data.id });
+    }
+  }
+  return { profile: created };
+}
+
+async function loadDashboardRows(branchIds) {
+  if (!branchIds.length) return { accounts: [], posts: [], metrics: [] };
+  const linkRes = await db().from('social_account_branches').select('account_id, branch_id').in('branch_id', branchIds);
+  if (linkRes.error) return { error: linkRes.error };
+  const accountIds = [...new Set((linkRes.data || []).map((row) => row.account_id))];
+  if (!accountIds.length) return { accounts: [], posts: [], metrics: [], links: [] };
+  const accounts = await db().from('social_accounts').select('*').in('id', accountIds).eq('is_active', true);
+  if (accounts.error) return { error: accounts.error };
+  const visibleIds = (accounts.data || []).map((row) => row.id);
+  if (!visibleIds.length) return { accounts: [], posts: [], metrics: [], links: linkRes.data || [] };
+  const posts = await db()
+    .from('social_posts')
+    .select('*')
+    .in('account_id', visibleIds)
+    .order('published_at', { ascending: false })
+    .limit(200);
+  if (posts.error) return { error: posts.error };
+  const postIds = (posts.data || []).map((row) => row.id);
+  let metrics = { data: [], error: null };
+  if (postIds.length) {
+    metrics = await db()
+      .from('post_metrics')
+      .select('post_id, measured_at, views, likes, comments, shares')
+      .in('post_id', postIds)
+      .order('measured_at', { ascending: false })
+      .limit(800);
+    if (metrics.error) return { error: metrics.error };
+  }
+  return {
+    accounts: accounts.data || [],
+    posts: posts.data || [],
+    metrics: metrics.data || [],
+    links: linkRes.data || []
+  };
+}
+
+function emptySections() {
+  return {
+    followedAccounts: [],
+    newAccounts: [],
+    views100k: [],
+    rising: [],
+    mostViewed: [],
+    weekly: [],
+    favorites: [],
+    ideas: []
+  };
+}
+
 export default async function handler(req, res) {
   let actor;
   try {
@@ -93,7 +366,7 @@ export default async function handler(req, res) {
     const pool = await readPoolState();
     return res.status(200).json({
       module: 'trend-radar',
-      phase: 1,
+      phase: 2,
       role: access.role,
       canManageAccounts: access.canManageAccounts,
       schemaApplied: pool.schemaApplied,
@@ -107,66 +380,265 @@ export default async function handler(req, res) {
     });
   }
 
+  if (req.method === 'GET' && op === 'branches') {
+    const pool = await readPoolState();
+    if (pool.schemaState !== 'ok') {
+      return res.status(200).json({ schemaState: pool.schemaState, branches: null });
+    }
+    const catalog = await loadCatalog();
+    if (catalog.error) {
+      return res.status(200).json({ schemaState: schemaState(catalog.error), branches: null });
+    }
+    return res.status(200).json({ schemaState: 'ok', branches: shapeBranches(catalog) });
+  }
+
+  if (req.method === 'GET' && op === 'accounts') {
+    if (!access.canManageAccounts) return res.status(403).json({ error: 'forbidden' });
+    const pool = await readPoolState();
+    if (pool.schemaState !== 'ok') {
+      return res.status(200).json({
+        schemaState: pool.schemaState,
+        accounts: null,
+        groups: null,
+        cap: null
+      });
+    }
+    const catalog = await loadCatalog();
+    if (catalog.error) {
+      return res.status(200).json({ schemaState: schemaState(catalog.error), accounts: null, groups: null, cap: null });
+    }
+    const listed = await db().from('social_accounts').select('*').order('updated_at', { ascending: false }).limit(300);
+    if (listed.error) {
+      return res.status(200).json({ schemaState: schemaState(listed.error), accounts: null, groups: null, cap: null });
+    }
+    const rows = (listed.data || []).filter((row) => canManageRow(row, actor, access));
+    const links = await linksForAccounts(rows.map((row) => row.id));
+    if (links.error) {
+      return res.status(200).json({ schemaState: schemaState(links.error), accounts: null, groups: null, cap: null });
+    }
+    const counts = await groupCounts(pool.poolCap);
+    if (counts.error) {
+      return res.status(200).json({
+        schemaState: 'ok',
+        accounts: rows.map((row) => shapeAccount(row, catalog, links)),
+        groups: null,
+        cap: pool.poolCap,
+        groupsError: true
+      });
+    }
+    return res.status(200).json({
+      schemaState: 'ok',
+      accounts: rows.map((row) => shapeAccount(row, catalog, links)),
+      groups: counts.groups,
+      cap: pool.poolCap,
+      truncated: (listed.data || []).length >= 300
+    });
+  }
+
+  if (req.method === 'GET' && op === 'teachers') {
+    if (!access.canManageAccounts) return res.status(403).json({ error: 'forbidden' });
+    let query = supabaseAdmin.from('users').select('id, name, role, institution_id').eq('role', 'teacher').limit(200);
+    if (access.role !== 'super_admin' && actor.institution_id) {
+      query = query.eq('institution_id', actor.institution_id);
+    }
+    const { data, error } = await query;
+    if (error) return res.status(200).json({ teachers: null });
+    return res.status(200).json({
+      teachers: (data || []).map((row) => ({
+        id: row.id,
+        name: row.name || row.id
+      }))
+    });
+  }
+
+  if (req.method === 'GET' && op === 'dashboard') {
+    const pool = await readPoolState();
+    const branch = String(req.query?.branch || 'all');
+    if (pool.schemaState !== 'ok') {
+      return res.status(200).json({
+        schemaState: pool.schemaState,
+        reason: pool.schemaState === 'not_ready' ? 'schema_not_ready' : 'unavailable',
+        branches: null,
+        sections: null
+      });
+    }
+    const profileRes = await ensureProfile(actor, access, { create: false });
+    if (profileRes.error) {
+      return res.status(200).json({
+        schemaState: schemaState(profileRes.error),
+        reason: 'unavailable',
+        branches: null,
+        sections: null
+      });
+    }
+    if (!profileRes.profile) {
+      return res.status(200).json({
+        schemaState: 'ok',
+        reason: 'no_branches',
+        branch,
+        branches: [],
+        sections: emptySections()
+      });
+    }
+    const assigned = await db()
+      .from('profile_branches')
+      .select('branch_id')
+      .eq('profile_id', profileRes.profile.id);
+    if (assigned.error) {
+      return res.status(200).json({
+        schemaState: schemaState(assigned.error),
+        reason: 'unavailable',
+        branches: null,
+        sections: null
+      });
+    }
+    const catalog = await loadCatalog();
+    if (catalog.error) {
+      return res.status(200).json({
+        schemaState: schemaState(catalog.error),
+        reason: 'unavailable',
+        branches: null,
+        sections: null
+      });
+    }
+    const assignedIds = new Set((assigned.data || []).map((row) => row.branch_id));
+    const myBranches = shapeBranches(catalog).filter((item) => assignedIds.has(item.id));
+    if (!myBranches.length) {
+      return res.status(200).json({
+        schemaState: 'ok',
+        reason: 'no_branches',
+        branch,
+        branches: [],
+        sections: emptySections()
+      });
+    }
+    const requested = branch !== 'all' && myBranches.some((item) => item.slug === branch) ? branch : 'all';
+    const selected = requested === 'all' ? myBranches : myBranches.filter((item) => item.slug === requested);
+    const rows = await loadDashboardRows(selected.map((item) => item.id));
+    if (rows.error) {
+      return res.status(200).json({
+        schemaState: schemaState(rows.error),
+        reason: 'unavailable',
+        branches: myBranches,
+        sections: null
+      });
+    }
+    const allLinks = await linksForAccounts((rows.accounts || []).map((row) => row.id));
+    if (allLinks.error) {
+      return res.status(200).json({
+        schemaState: schemaState(allLinks.error),
+        reason: 'unavailable',
+        branches: myBranches,
+        sections: null
+      });
+    }
+    const accounts = (rows.accounts || []).map((row) => shapeAccount(row, catalog, allLinks));
+    const accountById = new Map(accounts.map((item) => [item.id, item]));
+    const favoriteRes = await db().from('favorites').select('post_id').eq('profile_id', profileRes.profile.id);
+    if (favoriteRes.error) {
+      return res.status(200).json({
+        schemaState: schemaState(favoriteRes.error),
+        reason: 'unavailable',
+        branches: myBranches,
+        sections: null
+      });
+    }
+    const favoriteIds = new Set((favoriteRes.data || []).map((row) => row.post_id));
+    const now = Date.now();
+    const cards = (rows.posts || []).map((post) => {
+      const account = accountById.get(post.account_id);
+      return buildPostCard(
+        {
+          id: post.id,
+          title: post.title,
+          description: post.description,
+          url: post.url,
+          thumbnailUrl: post.thumbnail_url,
+          publishedAt: post.published_at,
+          contentType: post.content_type,
+          dataOrigin: post.data_origin,
+          branchFit: account?.branchSlugs?.length ? true : null
+        },
+        account || { id: post.account_id, name: null, platform: null, followers: null, branchSlugs: [], isAd: false },
+        (rows.metrics || [])
+          .filter((metric) => metric.post_id === post.id)
+          .map((metric) => ({
+            measuredAt: metric.measured_at,
+            views: metric.views,
+            likes: metric.likes,
+            comments: metric.comments,
+            shares: metric.shares
+          })),
+        { now, favoriteIds }
+      );
+    });
+    const ideaRes = await db()
+      .from('content_ideas')
+      .select('id, title, body, post_id, branch_id, created_at')
+      .eq('profile_id', profileRes.profile.id)
+      .order('created_at', { ascending: false })
+      .limit(100);
+    if (ideaRes.error) {
+      return res.status(200).json({
+        schemaState: schemaState(ideaRes.error),
+        reason: 'unavailable',
+        branches: myBranches,
+        sections: null
+      });
+    }
+    const ideas = (ideaRes.data || []).map((idea) => ({
+      id: idea.id,
+      title: idea.title,
+      body: idea.body,
+      postId: idea.post_id,
+      branchSlug: myBranches.find((item) => item.id === idea.branch_id)?.slug || null,
+      createdAt: idea.created_at
+    }));
+    const sections = buildDashboardSections({
+      cards,
+      accounts,
+      ideas,
+      now,
+      branchSlug: requested
+    });
+    return res.status(200).json({
+      schemaState: 'ok',
+      reason: null,
+      branch: requested,
+      branches: myBranches,
+      sections
+    });
+  }
+
   if (req.method === 'POST' && op === 'manual-account') {
     if (!access.canManageAccounts) return res.status(403).json({ error: 'forbidden' });
     const parsed = parseManualAccount(parseBody(req));
     if (!parsed.ok) return res.status(400).json({ error: 'invalid', fields: parsed.errors });
 
     const pool = await readPoolState();
-    if (pool.schemaState !== 'ok') {
-      return res.status(503).json({
-        error: 'schema_not_ready',
-        message: 'Trend Radar tabloları henüz bağlı değil. Kayıt yazılmadı.'
-      });
-    }
+    if (pool.schemaState !== 'ok') return notReady(res);
 
     const { data: platform, error: platformError } = await db()
       .from('social_platforms')
       .select('id')
       .eq('code', parsed.value.platform)
       .maybeSingle();
-    if (platformError || !platform?.id) {
-      return res.status(503).json({
-        error: 'schema_not_ready',
-        message: 'Platform listesi okunamadı. Kayıt yazılmadı.'
-      });
-    }
+    if (platformError || !platform?.id) return notReady(res, 'Platform listesi okunamadı. Kayıt yazılmadı.');
 
-    let branchIds = [];
-    if (parsed.value.branches.length) {
-      const { data: branches, error: branchError } = await db()
-        .from('branches')
-        .select('id, slug')
-        .in('slug', parsed.value.branches);
-      if (branchError) {
-        return res.status(503).json({
-          error: 'schema_not_ready',
-          message: 'Branş listesi okunamadı. Kayıt yazılmadı.'
-        });
-      }
-      const found = new Set((branches || []).map((row) => row.slug));
-      const missing = parsed.value.branches.filter((slug) => !found.has(slug));
-      if (missing.length) {
-        return res.status(400).json({ error: 'unknown_branch', slugs: missing });
-      }
-      branchIds = (branches || []).map((row) => row.id);
-    }
+    const branchLookup = await resolveBranchIds(parsed.value.branches);
+    if (branchLookup.error) return notReady(res, 'Branş listesi okunamadı. Kayıt yazılmadı.');
+    if (branchLookup.missing) return res.status(400).json({ error: 'unknown_branch', slugs: branchLookup.missing });
 
     if (parsed.value.followerGroup) {
-      const { count, error: countError } = await db()
-        .from('social_accounts')
-        .select('id', { count: 'exact', head: true })
-        .eq('follower_group', parsed.value.followerGroup)
-        .eq('is_active', true)
-        .neq('data_origin', 'demo');
-      if (countError || count == null) {
+      const counted = await countGroup(parsed.value.followerGroup);
+      if (counted.error || counted.count == null) {
         return res.status(503).json({
           error: 'count_unknown',
           message: 'Havuz sayısı okunamadı. Kayıt yazılmadı.'
         });
       }
       const decision = canAdmitToFollowerPool({
-        activeCount: count,
+        activeCount: counted.count,
         cap: pool.poolCap,
         followerGroup: parsed.value.followerGroup,
         listCode: parsed.value.followerGroup
@@ -180,9 +652,7 @@ export default async function handler(req, res) {
       }
     }
 
-    const institutionId =
-      access.role === 'super_admin' ? actor.institution_id || null : actor.institution_id || null;
-
+    const institutionId = actor.institution_id || null;
     const { data: created, error: insertError } = await db()
       .from('social_accounts')
       .insert({
@@ -215,37 +685,21 @@ export default async function handler(req, res) {
       });
     }
 
-    if (parsed.value.followerGroup) {
-      const { data: list, error: listError } = await db()
-        .from('account_lists')
-        .select('id')
-        .eq('code', parsed.value.followerGroup)
-        .eq('kind', 'follower_pool')
-        .is('institution_id', null)
-        .maybeSingle();
-      if (listError || !list?.id) {
+    if (parsed.value.followerGroup && parsed.value.isActive) {
+      const member = await addPoolMembership(created.id, parsed.value.followerGroup);
+      if (!member.ok) {
         await removeAccount(created.id);
-        return res.status(503).json({
-          error: 'list_missing',
-          message: 'Grup listesi yok. Hesap geri alındı.'
-        });
-      }
-      const { error: memberError } = await db()
-        .from('account_list_members')
-        .insert({ list_id: list.id, account_id: created.id });
-      if (memberError) {
-        await removeAccount(created.id);
-        return res.status(409).json({
-          error: 'cap_reached',
-          message: 'Grup tavanı doldu. Hesap geri alındı.'
+        return res.status(member.capped ? 409 : 503).json({
+          error: member.capped ? 'cap_reached' : 'list_missing',
+          message: member.capped ? 'Grup tavanı doldu. Hesap geri alındı.' : 'Grup listesi yok. Hesap geri alındı.'
         });
       }
     }
 
-    if (branchIds.length) {
+    if (branchLookup.ids.length) {
       const { error: linkError } = await db()
         .from('social_account_branches')
-        .insert(branchIds.map((branchId) => ({ account_id: created.id, branch_id: branchId })));
+        .insert(branchLookup.ids.map((branchId) => ({ account_id: created.id, branch_id: branchId })));
       if (linkError) {
         await removeAccount(created.id);
         return res.status(400).json({
@@ -262,5 +716,380 @@ export default async function handler(req, res) {
     });
   }
 
+  if (req.method === 'PATCH' && op === 'account') {
+    if (!access.canManageAccounts) return res.status(403).json({ error: 'forbidden' });
+    const parsed = parseAccountPatch(parseBody(req));
+    if (!parsed.ok) return res.status(400).json({ error: 'invalid', fields: parsed.errors });
+    const pool = await readPoolState();
+    if (pool.schemaState !== 'ok') return notReady(res);
+
+    const { data: row, error: rowError } = await db().from('social_accounts').select('*').eq('id', parsed.value.id).maybeSingle();
+    if (rowError) return notReady(res, 'Hesap okunamadı. Değişiklik yazılmadı.');
+    if (!row) return res.status(404).json({ error: 'not_found', message: 'Hesap yok.' });
+    if (!canManageRow(row, actor, access)) return res.status(403).json({ error: 'forbidden' });
+    if (row.data_origin === 'demo') {
+      return res.status(400).json({ error: 'demo', message: 'Demo hesap havuza alınmaz.' });
+    }
+
+    const catalog = await loadCatalog();
+    if (catalog.error) return notReady(res, 'Platform listesi okunamadı. Değişiklik yazılmadı.');
+    const currentPlatform = (catalog.platforms || []).find((item) => item.id === row.platform_id)?.code;
+    const nextPlatform = parsed.value.platform || currentPlatform;
+    const nextUrl = parsed.value.profileUrl || row.profile_url;
+    if ((parsed.value.platform || parsed.value.profileUrl) && !profileHostMatches(nextPlatform, nextUrl)) {
+      return res.status(400).json({ error: 'invalid', fields: ['profileUrl_host'] });
+    }
+    let nextPlatformId = null;
+    if (parsed.value.platform && parsed.value.platform !== currentPlatform) {
+      nextPlatformId = (catalog.platforms || []).find((item) => item.code === parsed.value.platform)?.id || null;
+      if (!nextPlatformId) return notReady(res, 'Platform listesi okunamadı. Değişiklik yazılmadı.');
+    }
+    if ('branches' in parsed.value) {
+      const branchLookup = await resolveBranchIds(parsed.value.branches);
+      if (branchLookup.error) return notReady(res, 'Branş listesi okunamadı. Değişiklik yazılmadı.');
+      if (branchLookup.missing) return res.status(400).json({ error: 'unknown_branch', slugs: branchLookup.missing });
+    }
+
+    const nextFollowers = 'followers' in parsed.value ? parsed.value.followers : asCount(row.follower_count);
+    const nextGroup = followerGroup(nextFollowers);
+    const nextActive = 'isActive' in parsed.value ? parsed.value.isActive : row.is_active === true;
+    const slot = poolSlotChange({
+      fromGroup: row.follower_group,
+      fromActive: row.is_active === true,
+      toGroup: nextGroup,
+      toActive: nextActive
+    });
+    if (slot.needsSlot) {
+      const counted = await countGroup(nextGroup);
+      if (counted.error) {
+        return res.status(503).json({ error: 'count_unknown', message: 'Havuz sayısı okunamadı. Değişiklik yazılmadı.' });
+      }
+      const decision = canAdmitToFollowerPool({
+        activeCount: counted.count,
+        cap: pool.poolCap,
+        followerGroup: nextGroup,
+        listCode: nextGroup
+      });
+      if (!decision.ok) {
+        return res.status(409).json({
+          error: decision.reason,
+          message: 'Bu takipçi grubu başlangıç tavanında. Değişiklik yazılmadı.',
+          cap: decision.cap
+        });
+      }
+    }
+
+    const groupChanged = nextGroup !== (row.follower_group ?? null);
+    if (groupChanged) {
+      const removed = await removePoolMembership(row.id);
+      if (removed.error) return notReady(res, 'Grup üyeliği güncellenemedi. Hesap değiştirilmedi.');
+    }
+
+    const patch = { updated_at: new Date().toISOString() };
+    if ('name' in parsed.value) patch.name = parsed.value.name;
+    if ('profileUrl' in parsed.value) patch.profile_url = parsed.value.profileUrl;
+    if ('username' in parsed.value) patch.username = parsed.value.username;
+    if ('followers' in parsed.value) patch.follower_count = parsed.value.followers;
+    if ('subcategory' in parsed.value) patch.subcategory = parsed.value.subcategory;
+    if ('country' in parsed.value) patch.country = parsed.value.country;
+    if ('language' in parsed.value) patch.language = parsed.value.language;
+    if ('description' in parsed.value) patch.description = parsed.value.description;
+    if ('isActive' in parsed.value) patch.is_active = parsed.value.isActive;
+    if ('highPerforming' in parsed.value) patch.high_performing = parsed.value.highPerforming;
+    if ('lastPostAt' in parsed.value) patch.last_post_at = parsed.value.lastPostAt;
+    if (nextPlatformId) patch.platform_id = nextPlatformId;
+
+    const { error: updateError } = await db().from('social_accounts').update(patch).eq('id', row.id);
+    if (updateError) {
+      if (groupChanged && row.follower_group && row.is_active) await addPoolMembership(row.id, row.follower_group);
+      return res.status(503).json({ error: 'not_written', message: 'Hesap yazılamadı. Eski grup üyeliği korunmaya çalışıldı.' });
+    }
+
+    if (nextActive && nextGroup) {
+      const member = await addPoolMembership(row.id, nextGroup);
+      if (!member.ok && member.capped) {
+        return res.status(409).json({
+          error: 'cap_reached',
+          message: 'Hesap güncellendi ama grup listesine giremedi. Tavan dolu.'
+        });
+      }
+      if (!member.ok && !String(member.error?.code || '').includes('23505')) {
+        return res.status(503).json({
+          error: 'list_missing',
+          message: 'Hesap güncellendi ama grup listesine yazılamadı.'
+        });
+      }
+    } else if (!nextGroup) {
+      await removePoolMembership(row.id);
+    }
+
+    if ('branches' in parsed.value) {
+      const linked = await replaceAccountBranches(row.id, parsed.value.branches);
+      if (linked.missing) return res.status(400).json({ error: 'unknown_branch', slugs: linked.missing });
+      if (linked.error) {
+        return res.status(400).json({
+          error: 'branch_link_failed',
+          message: 'Hesap güncellendi. Branş bağları eski haline alınmaya çalışıldı.'
+        });
+      }
+    }
+
+    return res.status(200).json({ id: row.id, followerGroup: nextGroup, isActive: nextActive });
+  }
+
+  if (req.method === 'POST' && op === 'manual-post') {
+    if (!access.canManageAccounts) return res.status(403).json({ error: 'forbidden' });
+    const parsed = parseManualPost(parseBody(req));
+    if (!parsed.ok) return res.status(400).json({ error: 'invalid', fields: parsed.errors });
+    const pool = await readPoolState();
+    if (pool.schemaState !== 'ok') return notReady(res);
+    const { data: account, error: accountError } = await db()
+      .from('social_accounts')
+      .select('*')
+      .eq('id', parsed.value.accountId)
+      .maybeSingle();
+    if (accountError) return notReady(res, 'Hesap okunamadı. Video yazılmadı.');
+    if (!account) return res.status(404).json({ error: 'not_found' });
+    if (!canManageRow(account, actor, access)) return res.status(403).json({ error: 'forbidden' });
+    const platform = await db().from('social_platforms').select('code').eq('id', account.platform_id).maybeSingle();
+    if (platform.error) return notReady(res, 'Platform okunamadı. Video yazılmadı.');
+    if (!profileHostMatches(platform.data?.code, parsed.value.url)) {
+      return res.status(400).json({ error: 'invalid', fields: ['url_host'], message: 'Video adresi hesabın platformuyla eşleşmiyor.' });
+    }
+
+    const { data: post, error: postError } = await db()
+      .from('social_posts')
+      .insert({
+        platform_id: account.platform_id,
+        account_id: account.id,
+        title: parsed.value.title,
+        description: parsed.value.description,
+        url: parsed.value.url,
+        published_at: parsed.value.publishedAt,
+        content_type: parsed.value.contentType,
+        thumbnail_url: parsed.value.thumbnailUrl,
+        is_short: parsed.value.contentType === 'short' || parsed.value.contentType === 'reel',
+        data_origin: 'manual'
+      })
+      .select('id')
+      .single();
+    if (postError) {
+      const duplicate = postError.code === '23505';
+      return res.status(duplicate ? 409 : 503).json({
+        error: duplicate ? 'duplicate' : 'not_written',
+        message: duplicate ? 'Bu video adresi zaten kayıtlı.' : 'Video yazılamadı.'
+      });
+    }
+
+    const measuredAt = new Date().toISOString();
+    const { error: metricError } = await db().from('post_metrics').insert({
+      post_id: post.id,
+      measured_at: measuredAt,
+      views: parsed.value.views,
+      likes: parsed.value.likes,
+      comments: parsed.value.comments,
+      shares: parsed.value.shares,
+      source: 'manual'
+    });
+    if (metricError) {
+      await db().from('social_posts').delete().eq('id', post.id);
+      return res.status(503).json({ error: 'not_written', message: 'Ölçüm yazılamadı. Video geri alındı.' });
+    }
+
+    const link = await db().from('social_account_branches').select('branch_id').eq('account_id', account.id).limit(1);
+    const score = computeTrendScore({
+      views: parsed.value.views,
+      followers: asCount(account.follower_count),
+      likes: parsed.value.likes,
+      comments: parsed.value.comments,
+      shares: parsed.value.shares,
+      publishedAt: parsed.value.publishedAt,
+      branchFit: link.data?.length ? true : null,
+      now: measuredAt
+    });
+    await db().from('trend_scores').insert({
+      post_id: post.id,
+      score: score.score,
+      reliability: score.reliability,
+      is_viral: score.isViral,
+      views_at_score: parsed.value.views,
+      components: score.components
+    });
+
+    return res.status(201).json({
+      id: post.id,
+      dataOrigin: 'manual',
+      trendScore: score.score,
+      isViral: score.isViral
+    });
+  }
+
+  if (req.method === 'POST' && op === 'favorite') {
+    const postId = String(parseBody(req).postId || '').trim();
+    if (!/^[0-9a-f-]{36}$/i.test(postId)) return res.status(400).json({ error: 'invalid', fields: ['postId'] });
+    const pool = await readPoolState();
+    if (pool.schemaState !== 'ok') return notReady(res);
+    const visible = await assertPostVisible(postId, actor, access);
+    if (!visible.ok) return res.status(visible.status).json({ error: visible.error, message: visible.message });
+    const profileRes = visible.profile
+      ? { profile: visible.profile }
+      : await ensureProfile(actor, access, { create: true });
+    if (profileRes.error || !profileRes.profile) return notReady(res, 'Profil açılamadı. Favori yazılmadı.');
+    const existing = await db()
+      .from('favorites')
+      .select('post_id')
+      .eq('profile_id', profileRes.profile.id)
+      .eq('post_id', postId)
+      .maybeSingle();
+    if (existing.error) return notReady(res, 'Favori okunamadı.');
+    if (existing.data) {
+      const { error } = await db().from('favorites').delete().eq('profile_id', profileRes.profile.id).eq('post_id', postId);
+      if (error) return notReady(res, 'Favori silinemedi.');
+      return res.status(200).json({ favorited: false });
+    }
+    const { error } = await db().from('favorites').insert({ profile_id: profileRes.profile.id, post_id: postId });
+    if (error) return notReady(res, 'Favori yazılamadı.');
+    return res.status(200).json({ favorited: true });
+  }
+
+  if (req.method === 'POST' && op === 'idea') {
+    const parsed = parseContentIdea(parseBody(req));
+    if (!parsed.ok) return res.status(400).json({ error: 'invalid', fields: parsed.errors });
+    const pool = await readPoolState();
+    if (pool.schemaState !== 'ok') return notReady(res);
+    const profileRes = await ensureProfile(actor, access, { create: true });
+    if (profileRes.error || !profileRes.profile) return notReady(res, 'Profil açılamadı. Fikir yazılmadı.');
+    let branchId = null;
+    if (parsed.value.branchSlug) {
+      const assigned = await db().from('profile_branches').select('branch_id').eq('profile_id', profileRes.profile.id);
+      const catalog = await loadCatalog();
+      const match = shapeBranches(catalog.error ? { branches: [], groups: [] } : catalog).find(
+        (item) => item.slug === parsed.value.branchSlug
+      );
+      const allowed = (assigned.data || []).some((row) => row.branch_id === match?.id);
+      if (!match || (!access.canManageAccounts && !allowed)) {
+        return res.status(400).json({ error: 'unknown_branch' });
+      }
+      branchId = match.id;
+    }
+    if (parsed.value.postId) {
+      const visible = await assertPostVisible(parsed.value.postId, actor, access);
+      if (!visible.ok) return res.status(visible.status).json({ error: visible.error });
+    }
+    const { data, error } = await db()
+      .from('content_ideas')
+      .insert({
+        profile_id: profileRes.profile.id,
+        post_id: parsed.value.postId,
+        branch_id: branchId,
+        title: parsed.value.title,
+        body: parsed.value.body,
+        kind: 'idea'
+      })
+      .select('id')
+      .single();
+    if (error) return notReady(res, 'Fikir yazılamadı.');
+    return res.status(201).json({ id: data.id });
+  }
+
+  if (req.method === 'POST' && op === 'teacher-branches') {
+    if (!access.canManageAccounts) return res.status(403).json({ error: 'forbidden' });
+    const body = parseBody(req);
+    const userId = String(body.userId || '').trim();
+    if (!userId || userId.length > 120) return res.status(400).json({ error: 'invalid', fields: ['userId'] });
+    const slugs = Array.isArray(body.branchSlugs)
+      ? [...new Set(body.branchSlugs.map((slug) => String(slug || '').trim()).filter(Boolean))]
+      : null;
+    if (!slugs || slugs.some((slug) => !/^[a-z0-9-]{1,80}$/.test(slug))) {
+      return res.status(400).json({ error: 'invalid', fields: ['branchSlugs'] });
+    }
+    const pool = await readPoolState();
+    if (pool.schemaState !== 'ok') return notReady(res);
+    const userRes = await supabaseAdmin.from('users').select('id, name, institution_id').eq('id', userId).maybeSingle();
+    if (userRes.error) return res.status(503).json({ error: 'unavailable', message: 'Öğretmen okunamadı. Branş yazılmadı.' });
+    if (!userRes.data) return res.status(404).json({ error: 'not_found', message: 'Kullanıcı yok.' });
+    if (
+      access.role !== 'super_admin' &&
+      actor.institution_id &&
+      userRes.data.institution_id &&
+      userRes.data.institution_id !== actor.institution_id
+    ) {
+      return res.status(403).json({ error: 'forbidden' });
+    }
+    const resolved = await resolveBranchIds(slugs);
+    if (resolved.error) return notReady(res, 'Branş listesi okunamadı. Atama yazılmadı.');
+    if (resolved.missing) return res.status(400).json({ error: 'unknown_branch', slugs: resolved.missing });
+
+    let profileId;
+    const existing = await db().from('profiles').select('id').eq('user_id', userId).maybeSingle();
+    if (existing.error) return notReady(res, 'Profil okunamadı. Atama yazılmadı.');
+    if (existing.data?.id) profileId = existing.data.id;
+    else {
+      const created = await db()
+        .from('profiles')
+        .insert({
+          user_id: userId,
+          display_name: userRes.data.name || null,
+          institution_id: userRes.data.institution_id || null
+        })
+        .select('id')
+        .single();
+      if (created.error) return notReady(res, 'Profil açılamadı. Atama yazılmadı.');
+      profileId = created.data.id;
+      const role = await db().from('roles').select('id').eq('code', 'teacher').maybeSingle();
+      if (role.data?.id) await db().from('user_roles').insert({ profile_id: profileId, role_id: role.data.id });
+    }
+
+    const previous = await db().from('profile_branches').select('branch_id').eq('profile_id', profileId);
+    const { error: delError } = await db().from('profile_branches').delete().eq('profile_id', profileId);
+    if (delError) return notReady(res, 'Eski branşlar silinemedi. Atama yazılmadı.');
+    if (resolved.ids.length) {
+      const { error: insError } = await db()
+        .from('profile_branches')
+        .insert(resolved.ids.map((branchId) => ({ profile_id: profileId, branch_id: branchId })));
+      if (insError) {
+        const oldIds = (previous.data || []).map((row) => row.branch_id);
+        if (oldIds.length) {
+          await db()
+            .from('profile_branches')
+            .insert(oldIds.map((branchId) => ({ profile_id: profileId, branch_id: branchId })));
+        }
+        return res.status(503).json({ error: 'not_written', message: 'Branş ataması yazılamadı. Eski bağlar korunmaya çalışıldı.' });
+      }
+    }
+    return res.status(200).json({ profileId, branchSlugs: slugs });
+  }
+
   return res.status(404).json({ error: 'unknown_op' });
+}
+
+async function assertPostVisible(postId, actor, access) {
+  const { data: post, error } = await db().from('social_posts').select('id, account_id').eq('id', postId).maybeSingle();
+  if (error) return { ok: false, status: 503, error: 'schema_not_ready', message: 'Video okunamadı.' };
+  if (!post) return { ok: false, status: 404, error: 'not_found' };
+  const { data: account, error: accountError } = await db()
+    .from('social_accounts')
+    .select('id, institution_id')
+    .eq('id', post.account_id)
+    .maybeSingle();
+  if (accountError || !account) return { ok: false, status: 404, error: 'not_found' };
+  if (access.canManageAccounts) {
+    if (!canManageRow(account, actor, access)) return { ok: false, status: 403, error: 'forbidden' };
+    return { ok: true, post };
+  }
+  const profileRes = await db().from('profiles').select('id').eq('user_id', actor.sub).maybeSingle();
+  if (profileRes.error || !profileRes.data) {
+    return { ok: false, status: 403, error: 'forbidden', message: 'Branş atanmadığı için bu videoye erişilemez.' };
+  }
+  const assigned = await db().from('profile_branches').select('branch_id').eq('profile_id', profileRes.data.id);
+  const branchIds = (assigned.data || []).map((row) => row.branch_id);
+  if (!branchIds.length) return { ok: false, status: 403, error: 'forbidden' };
+  const overlap = await db()
+    .from('social_account_branches')
+    .select('branch_id')
+    .eq('account_id', account.id)
+    .in('branch_id', branchIds)
+    .limit(1);
+  if (!overlap.data?.length) return { ok: false, status: 403, error: 'forbidden' };
+  return { ok: true, post, profile: profileRes.data };
 }
