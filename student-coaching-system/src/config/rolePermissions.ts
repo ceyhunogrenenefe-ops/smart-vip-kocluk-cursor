@@ -96,6 +96,7 @@ export const ROUTE_ALLOWED_ROLES = {
   '/profilimi-duzenle': ['teacher', 'coach'],
   '/musaitlik-takvimim': ['teacher', 'coach'],
   '/edu-panel': ['super_admin', 'admin', 'coach', 'teacher'],
+  '/trend-radar': ['super_admin', 'admin', 'teacher'],
   '/edu-derslerim': ['student'],
   '/ai-agents-admin': ['super_admin', 'admin', 'teacher', 'coach'],
   '/ai-agents': ['super_admin', 'admin', 'teacher', 'coach', 'student'],

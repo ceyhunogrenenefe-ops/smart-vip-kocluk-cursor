@@ -34,6 +34,7 @@ import CoachDashboard from './pages/CoachDashboard';
 import CoachGuidePage from './pages/CoachGuidePage';
 import CoachReports from './pages/CoachReports';
 import AdminPanel from './pages/AdminPanel';
+import TrendRadarPage from './pages/TrendRadarPage';
 import BookTracking from './pages/BookTracking';
 import WrittenExamTracking from './components/WrittenExamTracking';
 import Marketing from './pages/Marketing';
@@ -804,6 +805,14 @@ function App() {
               <ProtectedRoute allowedRoles={rolesForProtectedRoute('/edu-panel')}>
                 <Layout>
                   <TeacherEduPanelPage />
+                </Layout>
+              </ProtectedRoute>
+            } />
+
+            <Route path="/trend-radar" element={
+              <ProtectedRoute allowedRoles={rolesForProtectedRoute('/trend-radar')}>
+                <Layout>
+                  <TrendRadarPage />
                 </Layout>
               </ProtectedRoute>
             } />
