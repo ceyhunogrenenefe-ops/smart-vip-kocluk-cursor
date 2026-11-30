@@ -394,7 +394,8 @@ async function teacherTimeConflictOnDate({
     return {
       ok: false,
       reason: await teacherConflictMessage({ teacherId, row: sessionHit, lessonDate }),
-      conflict: sessionHit
+      conflict: sessionHit,
+      source: 'session'
     };
   }
   const dow = dowFromIsoDate(lessonDate);
@@ -433,7 +434,8 @@ async function teacherTimeConflictOnDate({
       return {
         ok: false,
         reason: await teacherConflictMessage({ teacherId, row: slotHit, lessonDate, weekly: true }),
-        conflict: slotHit
+        conflict: slotHit,
+        source: 'weekly'
       };
     }
   }
@@ -3321,6 +3323,9 @@ export default async function handler(req, res) {
       const scheduleBatchId = randomUUID();
       const rowsToInsert = [];
       const skipped = [];
+      /** Panelde "Ortak ders olarak ekle" ile gelir: başka sınıftaki çakışmada aynı odayı paylaş. */
+      const sharedRequested = body.shared_lesson === true || body.shared_lesson === 'true';
+      const sharedWith = [];
       for (let i = 0; i < occurrences; i++) {
         const lessonDate =
           repeatInterval === 0 ? startDate : addDaysIsoDate(startDate, i * repeatInterval);
@@ -3335,12 +3340,50 @@ export default async function handler(req, res) {
           subject,
           sameClassId: classId
         });
+        /**
+         * Ortak ders: öğretmen bu saatte BAŞKA bir sınıfta derste ise yeni oturum yine eklenir
+         * ve mevcut dersin odası (link / BBB) paylaşılır; iki sınıf aynı canlı derse girer.
+         * Aynı sınıfın kendi dersiyle çakışma ortak ders sayılmaz, atlanır.
+         */
+        let sharedRoomFields = null;
         if (!clash.ok) {
-          skipped.push({
+          const conflictClassId = String(clash.conflict?.class_id || '').trim();
+          const canShare = sharedRequested && conflictClassId && conflictClassId !== classId;
+          if (!canShare) {
+            skipped.push({
+              lesson_date: lessonDate,
+              reason: clash.reason || 'Çakışma',
+              conflict_class_id: conflictClassId || null
+            });
+            continue;
+          }
+          if (clash.source === 'session' && clash.conflict?.id) {
+            const { data: hostSession } = await supabaseAdmin
+              .from('class_sessions')
+              .select('meeting_link,meeting_link_moderator,bbb_meeting_id,bbb_attendee_pw')
+              .eq('id', clash.conflict.id)
+              .maybeSingle();
+            if (hostSession?.meeting_link) {
+              // Odanın tamamı ana dersten alınır; kendi oda bilgisi karışmasın diye boşlar da yazılır.
+              sharedRoomFields = {
+                meeting_link: hostSession.meeting_link,
+                ...(meetingLinkModerator || hostSession.meeting_link_moderator
+                  ? { meeting_link_moderator: hostSession.meeting_link_moderator || null }
+                  : {}),
+                ...(resolved?.bbbMeetingId || hostSession.bbb_meeting_id
+                  ? { bbb_meeting_id: hostSession.bbb_meeting_id || null }
+                  : {}),
+                ...(resolved?.bbbAttendeePw || hostSession.bbb_attendee_pw
+                  ? { bbb_attendee_pw: hostSession.bbb_attendee_pw || null }
+                  : {})
+              };
+            }
+          }
+          sharedWith.push({
             lesson_date: lessonDate,
-            reason: clash.reason || 'Çakışma'
+            class_id: conflictClassId,
+            reason: clash.reason || ''
           });
-          continue;
         }
         rowsToInsert.push({
           class_id: classId,
@@ -3355,16 +3398,19 @@ export default async function handler(req, res) {
           ...bbbFieldsFromResolved(resolved),
           homework: String(body.homework || '').trim() || null,
           status: 'scheduled',
-          schedule_batch_id: scheduleBatchId
+          schedule_batch_id: scheduleBatchId,
+          ...(sharedRoomFields || {})
         });
       }
 
       if (!rowsToInsert.length) {
         const first = skipped[0] || {};
+        const conflictClassId = String(first.conflict_class_id || '').trim();
         return res.status(409).json({
           error: first.reason || 'Hiçbir oturum oluşturulamadı (tüm tarihlerde çakışma).',
           code: 'teacher_time_conflict',
           lesson_date: first.lesson_date,
+          can_share: !sharedRequested && Boolean(conflictClassId) && conflictClassId !== classId,
           skipped
         });
       }
@@ -3374,7 +3420,7 @@ export default async function handler(req, res) {
         rowsToInsert
       );
       if (insErr) return res.status(500).json({ error: insErr.message });
-      return res.status(201).json({ data: created || [], auto_bbb: autoBbb, skipped });
+      return res.status(201).json({ data: created || [], auto_bbb: autoBbb, skipped, shared_with: sharedWith });
     }
 
     if (op === 'teacher-extra-item') {
