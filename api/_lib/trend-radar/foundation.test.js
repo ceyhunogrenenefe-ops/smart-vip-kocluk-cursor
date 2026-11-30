@@ -100,6 +100,29 @@ describe('platform adaptörleri', () => {
     assert.equal(plan.platforms.every((p) => p.mode === 'official_api_only' && p.enabled === false), true);
   });
 
+  it('Instagram anahtarı olsa da şema yoksa ağ çağırmaz', async () => {
+    let called = false;
+    const previous = globalThis.fetch;
+    globalThis.fetch = () => {
+      called = true;
+      throw new Error('network');
+    };
+    try {
+      const snap = await fetchOfficialSnapshot(
+        'instagram',
+        { INSTAGRAM_GRAPH_ACCESS_TOKEN: 'secret-token' },
+        { schemaReady: false }
+      );
+      assert.equal(called, false);
+      assert.equal(snap.status, 'schema_not_ready');
+      assert.equal(snap.posts, null);
+      assert.equal(snap.metrics, null);
+      assert.equal(snap.account, null);
+    } finally {
+      globalThis.fetch = previous;
+    }
+  });
+
   it('CRM sayfa tokenını içerik anahtarı saymaz', () => {
     const [instagram] = listPlatformStatus({ INSTAGRAM_PAGE_ACCESS_TOKEN: 'page-token' });
     assert.equal(instagram.status, 'pending');
