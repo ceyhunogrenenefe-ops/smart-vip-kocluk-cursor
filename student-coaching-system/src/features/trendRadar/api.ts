@@ -112,11 +112,43 @@ export type TrendIdea = {
   createdAt: string;
 };
 
+export type TrendAnalysis = {
+  id?: string;
+  postId?: string | null;
+  createdAt?: string;
+  facts: string[];
+  assumptions: string[];
+  topic: string | null;
+  audience: string | null;
+  branch: string | null;
+  format: string | null;
+  openingHook: string | null;
+  narrativeStyle: string | null;
+  educationalValue: string | null;
+  viewerBenefit: string | null;
+  whatCanWork: string[];
+  similarIdeas: string[];
+  ideas: string[];
+  openingLines: string[];
+  script: string | null;
+  reelsTitle: string | null;
+  caption: string | null;
+  studentQuestion: string | null;
+};
+
+export type TrendContentConnection = {
+  status: 'pending' | 'configured' | string;
+  label: string;
+  configured: boolean;
+  stored: false;
+};
+
 export type TrendDashboard = {
   schemaState: string;
   reason: string | null;
   branch?: string;
   branches: TrendBranch[] | null;
+  analyses?: TrendAnalysis[] | null;
   sections: {
     followedAccounts: TrendAccountSummary[];
     newAccounts: TrendAccountSummary[];
@@ -145,6 +177,17 @@ export function fetchTrendAccounts() {
 
 export function fetchTrendTeachers() {
   return apiFetch('/api/trend-radar?op=teachers');
+}
+
+export function fetchTrendAiStatus() {
+  return apiFetch('/api/trend-radar?op=ai-status');
+}
+
+export function analyzeTrendVideo(postId: string) {
+  return apiFetch('/api/trend-radar?op=analyze', {
+    method: 'POST',
+    body: JSON.stringify({ postId })
+  });
 }
 
 export function fetchTrendDashboard(branch: string) {

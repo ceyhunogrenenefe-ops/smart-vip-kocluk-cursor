@@ -1,11 +1,12 @@
 /**
  * Trend Radar.
- * GET  /api/trend-radar?op=status|branches|accounts|teachers|dashboard
- * POST /api/trend-radar?op=manual-account|manual-post|favorite|idea|teacher-branches
+ * GET  /api/trend-radar?op=status|branches|accounts|teachers|dashboard|ai-status
+ * POST /api/trend-radar?op=manual-account|manual-post|favorite|idea|teacher-branches|analyze
  * PATCH /api/trend-radar?op=account
  *
  * Şema yoksa sayı uydurulmaz, kayıt yazılmaz.
  * Resmi platform çağrısı bu fazda yok.
+ * OpenAI yalnız OPENAI_API_KEY doluysa çağrılır.
  */
 import { requireAuthenticatedActor } from '../api/_lib/auth.js';
 import { actorRoleSet } from '../api/_lib/actor-roles.js';
@@ -24,6 +25,14 @@ import {
   parseManualPost,
   poolSlotChange
 } from '../api/_lib/trend-radar/dashboard.js';
+import {
+  buildContentMessages,
+  contentConnection,
+  decideContentRequest,
+  mapContentResult,
+  requestContentCompletion,
+  trendRadarOpenAIKey
+} from '../api/_lib/trend-radar/content.js';
 
 function parseBody(req) {
   const body = req.body;
@@ -366,7 +375,7 @@ export default async function handler(req, res) {
     const pool = await readPoolState();
     return res.status(200).json({
       module: 'trend-radar',
-      phase: 2,
+      phase: 3,
       role: access.role,
       canManageAccounts: access.canManageAccounts,
       schemaApplied: pool.schemaApplied,
@@ -376,8 +385,13 @@ export default async function handler(req, res) {
       poolCapFromDatabase: pool.schemaState === 'ok' ? pool.poolCap : null,
       platforms: listPlatformStatus(process.env),
       discovery: discoveryJobPlan(),
-      viewsAloneAreNotViral: true
+      viewsAloneAreNotViral: true,
+      content: contentConnection(process.env)
     });
+  }
+
+  if (req.method === 'GET' && op === 'ai-status') {
+    return res.status(200).json(contentConnection(process.env));
   }
 
   if (req.method === 'GET' && op === 'branches') {
@@ -601,12 +615,19 @@ export default async function handler(req, res) {
       now,
       branchSlug: requested
     });
+    const analysisRes = await db()
+      .from('content_analyses')
+      .select('id, post_id, facts, assumptions, output, created_at')
+      .eq('profile_id', profileRes.profile.id)
+      .order('created_at', { ascending: false })
+      .limit(20);
     return res.status(200).json({
       schemaState: 'ok',
       reason: null,
       branch: requested,
       branches: myBranches,
-      sections
+      sections,
+      analyses: analysisRes.error ? null : (analysisRes.data || []).map(shapeStoredAnalysis)
     });
   }
 
@@ -1060,7 +1081,164 @@ export default async function handler(req, res) {
     return res.status(200).json({ profileId, branchSlugs: slugs });
   }
 
+  if (req.method === 'POST' && op === 'analyze') {
+    const apiKey = trendRadarOpenAIKey(process.env);
+    if (decideContentRequest({ apiKey, schemaState: 'ok' }).action === 'pending') {
+      return res.status(200).json({
+        status: 'pending',
+        label: 'bağlantı bekleniyor',
+        stored: false,
+        analysis: null,
+        ideas: null
+      });
+    }
+    const pool = await readPoolState();
+    const decision = decideContentRequest({ apiKey, schemaState: pool.schemaState });
+    if (decision.action !== 'generate') {
+      return res.status(503).json({
+        error: 'schema_not_ready',
+        message: 'Trend Radar tabloları henüz bağlı değil. Fikir kaydedilmedi.',
+        stored: false,
+        analysis: null,
+        ideas: null
+      });
+    }
+    const postId = String(parseBody(req).postId || '').trim();
+    if (!/^[0-9a-f-]{36}$/i.test(postId)) {
+      return res.status(400).json({ error: 'invalid', fields: ['postId'], stored: false });
+    }
+    const visible = await assertPostVisible(postId, actor, access);
+    if (!visible.ok) {
+      return res.status(visible.status).json({ error: visible.error, message: visible.message, stored: false });
+    }
+    const postRes = await db().from('social_posts').select('*').eq('id', postId).maybeSingle();
+    if (postRes.error || !postRes.data) {
+      return res.status(503).json({ error: 'schema_not_ready', message: 'Video okunamadı. Fikir kaydedilmedi.', stored: false });
+    }
+    const post = postRes.data;
+    const accountRes = await db().from('social_accounts').select('*').eq('id', post.account_id).maybeSingle();
+    if (accountRes.error || !accountRes.data) {
+      return res.status(503).json({ error: 'schema_not_ready', message: 'Hesap okunamadı. Fikir kaydedilmedi.', stored: false });
+    }
+    const [platformRes, metricRes, linkRes, catalog] = await Promise.all([
+      db().from('social_platforms').select('code').eq('id', accountRes.data.platform_id).maybeSingle(),
+      db()
+        .from('post_metrics')
+        .select('views, likes, comments, shares, measured_at')
+        .eq('post_id', postId)
+        .order('measured_at', { ascending: false })
+        .limit(1),
+      db().from('social_account_branches').select('branch_id').eq('account_id', accountRes.data.id),
+      loadCatalog()
+    ]);
+    if (platformRes.error || metricRes.error || linkRes.error || catalog.error) {
+      return res.status(503).json({ error: 'schema_not_ready', message: 'İçerik okunamadı. Fikir kaydedilmedi.', stored: false });
+    }
+    const branchRows = shapeBranches(catalog).filter((branch) =>
+      (linkRes.data || []).some((link) => link.branch_id === branch.id)
+    );
+    const latest = metricRes.data?.[0];
+    const messages = buildContentMessages({
+      title: post.title,
+      description: post.description,
+      platform: platformRes.data?.code || null,
+      branch: branchRows.map((branch) => (branch.kind === 'ad_creative' ? 'Reklam videosu' : branch.name)).join(', ') || null,
+      contentType: post.content_type,
+      publishedAt: post.published_at,
+      views: asCount(latest?.views),
+      likes: asCount(latest?.likes),
+      comments: asCount(latest?.comments),
+      shares: asCount(latest?.shares),
+      isAd: isAdAccount(branchRows)
+    });
+    const completion = await requestContentCompletion({ apiKey, messages });
+    if (!completion.ok) {
+      return res.status(502).json({ error: 'upstream', message: 'İçerik üretilemedi. Kayıt yazılmadı.', stored: false });
+    }
+    const mapped = mapContentResult(completion.content, { title: post.title, description: post.description });
+    if (!mapped.ok) {
+      return res.status(422).json({
+        error: mapped.reason,
+        message: 'Yanıt kayda uygun değil. Hiçbir şey yazılmadı.',
+        stored: false
+      });
+    }
+    const profileRes = visible.profile
+      ? { profile: visible.profile }
+      : await ensureProfile(actor, access, { create: true });
+    if (profileRes.error || !profileRes.profile) {
+      return res.status(503).json({ error: 'not_written', message: 'Profil açılamadı. Fikir kaydedilmedi.', stored: false });
+    }
+    const branchId = post.branch_id || branchRows[0]?.id || null;
+    const analysisInsert = await db()
+      .from('content_analyses')
+      .insert({
+        post_id: postId,
+        profile_id: profileRes.profile.id,
+        model: completion.model,
+        facts: mapped.value.facts,
+        assumptions: mapped.value.assumptions,
+        output: mapped.value
+      })
+      .select('id')
+      .single();
+    if (analysisInsert.error || !analysisInsert.data?.id) {
+      return res.status(503).json({ error: 'not_written', message: 'Çözümleme kaydedilemedi. Fikir yazılmadı.', stored: false });
+    }
+    const ideaInsert = await db()
+      .from('content_ideas')
+      .insert(
+        mapped.value.ideas.map((title) => ({
+          profile_id: profileRes.profile.id,
+          post_id: postId,
+          branch_id: branchId,
+          title,
+          body: null,
+          kind: 'idea'
+        }))
+      )
+      .select('id, title');
+    if (ideaInsert.error) {
+      await db().from('content_analyses').delete().eq('id', analysisInsert.data.id);
+      return res.status(503).json({ error: 'not_written', message: 'Fikirler kaydedilemedi. Kayıt geri alındı.', stored: false });
+    }
+    return res.status(201).json({
+      stored: true,
+      status: 'saved',
+      analysisId: analysisInsert.data.id,
+      ideas: ideaInsert.data || [],
+      analysis: mapped.value
+    });
+  }
+
   return res.status(404).json({ error: 'unknown_op' });
+}
+
+function shapeStoredAnalysis(row) {
+  const output = row?.output && typeof row.output === 'object' ? row.output : {};
+  return {
+    id: row.id,
+    postId: row.post_id,
+    createdAt: row.created_at,
+    facts: Array.isArray(row.facts) ? row.facts : [],
+    assumptions: Array.isArray(row.assumptions) ? row.assumptions : [],
+    topic: output.topic || null,
+    audience: output.audience || null,
+    branch: output.branch || null,
+    format: output.format || null,
+    openingHook: output.openingHook || null,
+    narrativeStyle: output.narrativeStyle || null,
+    educationalValue: output.educationalValue || null,
+    viewerBenefit: output.viewerBenefit || null,
+    whatCanWork: Array.isArray(output.whatCanWork) ? output.whatCanWork : [],
+    similarIdeas: Array.isArray(output.similarIdeas) ? output.similarIdeas : [],
+    ideas: Array.isArray(output.ideas) ? output.ideas : [],
+    openingLines: Array.isArray(output.openingLines) ? output.openingLines : [],
+    script: output.script || null,
+    reelsTitle: output.reelsTitle || null,
+    caption: output.caption || null,
+    studentQuestion: output.studentQuestion || null
+  };
 }
 
 async function assertPostVisible(postId, actor, access) {
