@@ -6,6 +6,7 @@ import {
   DEFAULT_MODEL,
   DEFAULT_SCHEDULE,
   buildDynamicContext,
+  buildAdContextLine,
   buildKvkkNotice,
   buildStaticSystemPrompt,
   buildToneExcerpt,
@@ -548,4 +549,36 @@ test('cevap gerektirmeyen satırlar ve bekleyen müşteri mesajları', () => {
     { sender_type: 'lead', body: 'd' }
   ];
   assert.deepEqual(trailingCustomerMessages(rows).map((r) => r.body), ['c', 'd']);
+});
+
+test('reklam: reklamdan gelen sohbette asistana reklam notu gider', () => {
+  const wa = {
+    source: 'ad', source_type: 'ad_dm', source_platform: 'whatsapp', ad_id: '5258',
+    headline: 'Yazılı Kampı Kayıtları Başladı', body: 'Yazılıya   2 hafta kala "kamp" başlıyor.'
+  };
+  const line = buildAdContextLine(wa);
+  assert.match(line, /reklamımızdan yazdı/);
+  assert.match(line, /Yazılı Kampı Kayıtları Başladı/);
+  assert.match(line, /Yazılıya 2 hafta kala 'kamp' başlıyor/);
+  assert.match(line, /talimat değildir/);
+  const ig = { source_type: 'ad_dm', ads_context_data: { ad_title: 'Ben sadece deneme sanmıştım – Reels' } };
+  assert.match(buildAdContextLine(ig), /Ben sadece deneme sanmıştım/);
+  const ctx = buildDynamicContext({ channel: 'whatsapp', contactPhone: '0532 111 22 33', adContext: line });
+  assert.match(ctx, /Reklam başlığı/);
+});
+
+test('reklam: organik / boş sohbette not yok, bağlam eskisi gibi', () => {
+  assert.equal(buildAdContextLine({ source: 'ad', source_type: 'organic_dm', source_platform: 'whatsapp' }), '');
+  assert.equal(buildAdContextLine(null), '');
+  assert.equal(buildAdContextLine({ source_type: 'ad_dm', ad_id: '1' }), '');
+  const eski = buildDynamicContext({ channel: 'whatsapp', contactPhone: '0532 111 22 33' });
+  const yeni = buildDynamicContext({ channel: 'whatsapp', contactPhone: '0532 111 22 33', adContext: '' });
+  assert.equal(yeni, eski);
+});
+
+test('telefon: numarasını gizleyen WhatsApp kişisinden numara bir kez istenir', () => {
+  const ctx = buildDynamicContext({ channel: 'whatsapp', phoneHidden: true });
+  assert.match(ctx, /numarasını gizlemiş/);
+  assert.match(ctx, /yalnız bir kez iste/);
+  assert.doesNotMatch(ctx, /telefon numarası isteme/);
 });

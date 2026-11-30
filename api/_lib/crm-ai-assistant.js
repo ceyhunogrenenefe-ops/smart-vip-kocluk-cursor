@@ -38,6 +38,7 @@ import {
   TONE_SOURCE_MAX_CHARS,
   HANDOVER_REPLY,
   buildDynamicContext,
+  buildAdContextLine,
   buildKvkkNotice,
   buildStaticSystemPrompt,
   buildToneExcerpt,
@@ -658,6 +659,10 @@ export async function generateReply({ ctx, messages, execute, create = claudeCre
     channel: conversation.channel,
     contactName: conversation.contact_name || lead?.full_name || '',
     contactPhone,
+    phoneHidden:
+      String(conversation.channel) === 'whatsapp' && isWhatsAppBsuid(conversation.contact_identifier),
+    // Reklamdan geldiyse reklam notu; değilse boş (eski davranış)
+    adContext: buildAdContextLine(conversation.ad_source_data),
     collected: ctx.collected,
     appointmentLabel: session?.appointment_at ? slotLabel(session.appointment_at) : '',
     botReplyCount: Number(session?.bot_reply_count || 0),
