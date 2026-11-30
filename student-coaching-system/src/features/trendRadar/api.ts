@@ -20,6 +20,7 @@ export type TrendRadarStatus = {
   platforms: TrendPlatformStatus[];
   discovery: { enabled: boolean };
   viewsAloneAreNotViral: boolean;
+  cronArmed?: boolean;
 };
 
 export type TrendBranch = {
@@ -234,6 +235,36 @@ export function assignTeacherBranches(body: { userId: string; branchSlugs: strin
   return apiFetch('/api/trend-radar?op=teacher-branches', {
     method: 'POST',
     body: JSON.stringify(body)
+  });
+}
+
+export type TrendNotification = {
+  id: string;
+  kind: string;
+  title: string;
+  body: string | null;
+  readAt: string | null;
+  createdAt: string;
+};
+
+export type TrendPreference = {
+  kind: string;
+  inApp: boolean;
+  webPush: boolean;
+};
+
+export function fetchTrendNotifications() {
+  return apiFetch('/api/trend-radar?op=notifications');
+}
+
+export function fetchTrendPreferences() {
+  return apiFetch('/api/trend-radar?op=notification-prefs');
+}
+
+export function saveTrendPreferences(preferences: TrendPreference[]) {
+  return apiFetch('/api/trend-radar?op=notification-prefs', {
+    method: 'POST',
+    body: JSON.stringify({ preferences })
   });
 }
 

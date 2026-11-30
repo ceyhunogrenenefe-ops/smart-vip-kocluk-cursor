@@ -1,11 +1,11 @@
 /**
  * Trend Radar.
- * GET  /api/trend-radar?op=status|branches|accounts|teachers|dashboard|ai-status
- * POST /api/trend-radar?op=manual-account|manual-post|favorite|idea|teacher-branches|analyze
+ * GET  /api/trend-radar?op=status|branches|accounts|teachers|dashboard|ai-status|notifications|notification-prefs
+ * POST /api/trend-radar?op=manual-account|manual-post|favorite|idea|teacher-branches|analyze|notification-prefs|run-job
  * PATCH /api/trend-radar?op=account
  *
  * Şema yoksa sayı uydurulmaz, kayıt yazılmaz.
- * Resmi platform çağrısı bu fazda yok.
+ * Resmi platform çağrısı yok. İşler cron'a bağlı değil.
  * OpenAI yalnız OPENAI_API_KEY doluysa çağrılır.
  */
 import { requireAuthenticatedActor } from '../api/_lib/auth.js';
@@ -25,6 +25,16 @@ import {
   parseManualPost,
   poolSlotChange
 } from '../api/_lib/trend-radar/dashboard.js';
+import { CRON_ARMED, JOB_INTENT, runTrendJob } from '../api/_lib/trend-radar/jobs.js';
+import {
+  createJobDeps,
+  notifyAiIdeas,
+  readNotificationPreferences,
+  readNotifications,
+  trendRadarSchemaReady,
+  writeNotificationPreferences
+} from '../api/_lib/trend-radar/job-store.js';
+import { normalizePreferences, parsePreferencePatch } from '../api/_lib/trend-radar/notify.js';
 import {
   buildContentMessages,
   contentConnection,
@@ -375,7 +385,9 @@ export default async function handler(req, res) {
     const pool = await readPoolState();
     return res.status(200).json({
       module: 'trend-radar',
-      phase: 3,
+      phase: 4,
+      cronArmed: CRON_ARMED,
+      jobs: JOB_INTENT,
       role: access.role,
       canManageAccounts: access.canManageAccounts,
       schemaApplied: pool.schemaApplied,
@@ -1202,13 +1214,92 @@ export default async function handler(req, res) {
       await db().from('content_analyses').delete().eq('id', analysisInsert.data.id);
       return res.status(503).json({ error: 'not_written', message: 'Fikirler kaydedilemedi. Kayıt geri alındı.', stored: false });
     }
+    let notification = { notified: false, pushSent: false, emailsSent: 0 };
+    try {
+      notification = await notifyAiIdeas({
+        profileId: profileRes.profile.id,
+        analysisId: analysisInsert.data.id,
+        count: (ideaInsert.data || []).length
+      });
+    } catch {
+      notification = { notified: false, pushSent: false, emailsSent: 0, reason: 'notify_failed' };
+    }
     return res.status(201).json({
       stored: true,
       status: 'saved',
       analysisId: analysisInsert.data.id,
       ideas: ideaInsert.data || [],
-      analysis: mapped.value
+      analysis: mapped.value,
+      notification
     });
+  }
+
+  if (req.method === 'GET' && (op === 'notifications' || op === 'notification-prefs')) {
+    const pool = await readPoolState();
+    if (pool.schemaState !== 'ok') {
+      return res.status(200).json({
+        schemaState: pool.schemaState,
+        notifications: null,
+        preferences: null,
+        pushSent: false,
+        cronArmed: CRON_ARMED
+      });
+    }
+    const profileRes = await ensureProfile(actor, access, { create: false });
+    if (profileRes.error) {
+      return res.status(200).json({
+        schemaState: 'unavailable',
+        notifications: null,
+        preferences: null,
+        pushSent: false
+      });
+    }
+    if (!profileRes.profile) {
+      return res.status(200).json({
+        schemaState: 'ok',
+        notifications: [],
+        preferences: op === 'notification-prefs' ? normalizePreferences([]) : null,
+        pushSent: false
+      });
+    }
+    if (op === 'notifications') {
+      const listed = await readNotifications(profileRes.profile.id);
+      if (listed.error) return res.status(200).json({ schemaState: 'unavailable', notifications: null, pushSent: false });
+      return res.status(200).json({ schemaState: 'ok', notifications: listed.notifications, pushSent: false, cronArmed: CRON_ARMED });
+    }
+    const prefs = await readNotificationPreferences(profileRes.profile.id);
+    if (prefs.error) return res.status(200).json({ schemaState: 'unavailable', preferences: null, pushSent: false });
+    return res.status(200).json({ schemaState: 'ok', preferences: prefs.preferences, pushSent: false, cronArmed: CRON_ARMED });
+  }
+
+  if (req.method === 'POST' && op === 'notification-prefs') {
+    const pool = await readPoolState();
+    if (pool.schemaState !== 'ok') {
+      return res.status(503).json({ error: 'schema_not_ready', message: 'Şema bağlı değil. Tercih kaydedilmedi.', stored: false });
+    }
+    const parsed = parsePreferencePatch(parseBody(req));
+    if (!parsed.ok) return res.status(400).json({ error: parsed.reason, message: 'Tercih kaydedilmedi.', stored: false });
+    const profileRes = await ensureProfile(actor, access, { create: true });
+    if (profileRes.error || !profileRes.profile) {
+      return res.status(503).json({ error: 'not_written', message: 'Tercih kaydedilemedi.', stored: false });
+    }
+    const saved = await writeNotificationPreferences(profileRes.profile.id, parsed.preferences);
+    if (saved.error) return res.status(503).json({ error: 'not_written', message: 'Tercih kaydedilemedi.', stored: false });
+    return res.status(200).json({ stored: true, preferences: saved.preferences, pushSent: false });
+  }
+
+  if (req.method === 'POST' && op === 'run-job') {
+    if (access.role !== 'super_admin') return res.status(403).json({ error: 'forbidden' });
+    const jobId = String(parseBody(req).job || '');
+    if (!JOB_INTENT[jobId]) return res.status(400).json({ error: 'unknown_job', cronArmed: false });
+    const ready = await trendRadarSchemaReady();
+    const result = await runTrendJob({
+      jobId,
+      env: process.env,
+      schemaReady: ready.ready,
+      deps: ready.ready ? createJobDeps() : null
+    });
+    return res.status(200).json(result);
   }
 
   return res.status(404).json({ error: 'unknown_op' });

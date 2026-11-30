@@ -13,6 +13,7 @@ import {
   type TrendVideoCard
 } from './api';
 import ContentPanel from './ContentPanel';
+import NotificationPrefs from './NotificationPrefs';
 import { formatCount, formatWhen, platformLabel } from './format';
 import VideoCard from './VideoCard';
 
@@ -212,6 +213,8 @@ export default function TeacherBoard() {
       {data?.reason === 'no_branches' ? (
         <Notice>Henüz branş atanmadı. Yönetici branş bağlayınca hesaplar burada görünür.</Notice>
       ) : null}
+
+      <NotificationPrefs />
 
       <ContentPanel
         connection={connection}

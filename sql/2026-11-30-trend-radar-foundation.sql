@@ -195,6 +195,11 @@ create index if not exists social_posts_published_idx
 create index if not exists social_posts_account_idx
   on trend_radar.social_posts (account_id);
 
+-- Aynı platform kaydı ikinci kez eklenmez. Dosya üretimde uygulanmaz.
+create unique index if not exists social_posts_platform_external_uniq
+  on trend_radar.social_posts (platform_id, external_id)
+  where external_id is not null;
+
 create table if not exists trend_radar.post_metrics (
   id uuid primary key default gen_random_uuid(),
   post_id uuid not null references trend_radar.social_posts(id) on delete cascade,

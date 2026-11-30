@@ -77,7 +77,7 @@ export default function TrendRadarPage() {
               <article key={platform.platform} className="rounded-2xl border border-black/10 bg-white p-4">
                 <p className="text-sm font-semibold text-black">{platformLabel(platform.platform)}</p>
                 <p className="mt-1 text-sm text-orange-700">{connectionLabel(platform.status)}</p>
-                <p className="mt-2 text-xs text-slate-500">Canlı metrik: yok</p>
+                <p className="mt-2 text-xs text-slate-500">Canlı metrik: yok. Zamanlanmış iş kapalı.</p>
               </article>
             ))}
           </section>
