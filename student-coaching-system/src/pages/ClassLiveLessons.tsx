@@ -1500,7 +1500,9 @@ export default function ClassLiveLessons() {
           duration_minutes: slotDurationMinutes,
           subject: slotSubject.trim(),
           teacher_id: teacherId || undefined,
-          meeting_link: slotMeetingLink.trim() || undefined
+          meeting_link: slotMeetingLink.trim() || undefined,
+          // Öğretmen bu saatte başka sınıfta derste ise ortak ders olarak ekle (aynı oda).
+          shared_lesson: true
         })
       });
       const j = await res.json().catch(() => ({}));
@@ -1508,10 +1510,13 @@ export default function ClassLiveLessons() {
         const dateHint = j.lesson_date ? ` Tarih: ${j.lesson_date}.` : '';
         const errText = [j.error, j.reason, dateHint, j.code === 'bbb_create_failed' ? 'BBB sunucusu yanıt vermedi.' : '', j.code === 'subject_meeting_link_required' ? 'BBB API (Vercel) tanımlı değil; link girin veya BBB_API_ENDPOINT + BBB_API_SECRET ekleyin.' : ''].filter(Boolean).map(String).join(' — ');
         setError(errText || 'Oturumlar oluşturulamadı');
+        // Uyarı sayfanın üstünde kalıp görünmüyordu: ön tarafta pencere olarak göster.
+        alert(`Ders eklenemedi.\n\n${errText || 'Oturumlar oluşturulamadı'}`);
         return;
       }
       const n = Array.isArray(j.data) ? j.data.length : 0;
       const skipped = Array.isArray(j.skipped) ? j.skipped : [];
+      const sharedWith = Array.isArray(j.shared_with) ? j.shared_with : [];
       setError(null);
       // Ders adı korunur; ardışık oturum oluşturma engellenmesin.
       setSlotMeetingLink('');
@@ -1524,7 +1529,16 @@ export default function ClassLiveLessons() {
               .map((s: { lesson_date?: string; reason?: string }) => `• ${s.lesson_date || ''}: ${s.reason || 'Çakışma'}`)
               .join('\n')}\n`
           : '';
-      alert(`${n} adet tarihli oturum kaydedildi.${skipNote} Hatırlatma ve tamamlanan ders özeti bu kayıtlara göre çalışır.`);
+      const sharedNote =
+        sharedWith.length > 0
+          ? `\n\nOrtak ders olarak eklendi (öğretmen bu saatte başka sınıfta derste, aynı canlı ders odası kullanılacak):\n${sharedWith
+              .map((s: { lesson_date?: string; class_id?: string }) => {
+                const other = classes.find((c) => c.id === s.class_id)?.name || 'diğer sınıf';
+                return `• ${s.lesson_date || ''}: ${other} ile ortak`;
+              })
+              .join('\n')}\n`
+          : '';
+      alert(`${n} adet tarihli oturum kaydedildi.${sharedNote}${skipNote} Hatırlatma ve tamamlanan ders özeti bu kayıtlara göre çalışır.`);
     } finally {
       setScheduleBusy(false);
     }
