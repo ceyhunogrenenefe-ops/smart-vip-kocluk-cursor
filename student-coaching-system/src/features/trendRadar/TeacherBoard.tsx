@@ -13,12 +13,25 @@ import {
   type TrendVideoCard
 } from './api';
 import ContentPanel from './ContentPanel';
+import { filterContentCards, VIEW_FILTERS, WINDOW_FILTERS } from './filters';
 import NotificationPrefs from './NotificationPrefs';
 import { formatCount, formatWhen, platformLabel } from './format';
 import VideoCard from './VideoCard';
 
 function Notice({ children }: { children: string }) {
   return <p className="rounded-2xl border border-orange-200 bg-orange-50 px-4 py-3 text-sm text-orange-950">{children}</p>;
+}
+
+function FilterChip({ active, onClick, children }: { active: boolean; onClick: () => void; children: string }) {
+  return (
+    <button
+      type="button"
+      onClick={onClick}
+      className={`min-h-11 shrink-0 rounded-full px-3 text-sm font-semibold ${active ? 'bg-orange-500 text-white' : 'border border-black/10 bg-white text-black'}`}
+    >
+      {children}
+    </button>
+  );
 }
 
 function AccountRow({ account }: { account: TrendAccountSummary }) {
@@ -75,6 +88,8 @@ function VideoList({
 
 export default function TeacherBoard() {
   const [branch, setBranch] = useState('all');
+  const [thresholdId, setThresholdId] = useState<string | null>(null);
+  const [windowId, setWindowId] = useState<string | null>(null);
   const [data, setData] = useState<TrendDashboard | null>(null);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
@@ -245,6 +260,47 @@ export default function TeacherBoard() {
             </button>
           ))}
         </div>
+      ) : null}
+
+      {data?.cards ? (
+        <section className="space-y-3">
+          <div>
+            <h2 className="text-base font-semibold text-black">Eşik ve süre</h2>
+            <p className="text-sm text-slate-500">Görüntüleme eşiği bir filtredir. Viral kararı değildir.</p>
+          </div>
+          <div className="flex gap-2 overflow-x-auto pb-1">
+            <FilterChip active={thresholdId == null} onClick={() => setThresholdId(null)}>
+              Tüm eşikler
+            </FilterChip>
+            {VIEW_FILTERS.map((item) => (
+              <FilterChip key={item.id} active={thresholdId === item.id} onClick={() => setThresholdId(item.id)}>
+                {item.label}
+              </FilterChip>
+            ))}
+          </div>
+          <div className="flex gap-2 overflow-x-auto pb-1">
+            <FilterChip active={windowId == null} onClick={() => setWindowId(null)}>
+              Tüm süreler
+            </FilterChip>
+            {WINDOW_FILTERS.map((item) => (
+              <FilterChip key={item.id} active={windowId === item.id} onClick={() => setWindowId(item.id)}>
+                {item.label}
+              </FilterChip>
+            ))}
+          </div>
+          {thresholdId || windowId ? (
+            <VideoList
+              cards={filterContentCards(data.cards, thresholdId, windowId)}
+              empty="Bu eşikte ölçülmüş video yok."
+              pendingId={pendingId}
+              analyzeId={analyzeId}
+              onFavorite={onFavorite}
+              onAnalyze={onAnalyze}
+            />
+          ) : (
+            <p className="text-sm text-slate-500">Eşik veya süre seçilmedi.</p>
+          )}
+        </section>
       ) : null}
 
       {sections && data?.reason !== 'no_branches' ? (

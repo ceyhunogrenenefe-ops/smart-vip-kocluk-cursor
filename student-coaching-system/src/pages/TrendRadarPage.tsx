@@ -1,5 +1,6 @@
 import { useEffect, useState } from 'react';
 import AdminPool from '../features/trendRadar/AdminPool';
+import AdminReport from '../features/trendRadar/AdminReport';
 import { fetchTrendRadarStatus, readJson, type TrendRadarStatus } from '../features/trendRadar/api';
 import { platformLabel } from '../features/trendRadar/format';
 import TeacherBoard from '../features/trendRadar/TeacherBoard';
@@ -24,7 +25,7 @@ export default function TrendRadarPage() {
   const [status, setStatus] = useState<TrendRadarStatus | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [loading, setLoading] = useState(true);
-  const [tab, setTab] = useState<'pool' | 'board'>('pool');
+  const [tab, setTab] = useState<'pool' | 'board' | 'report'>('pool');
 
   useEffect(() => attachManifest(), []);
 
@@ -109,10 +110,19 @@ export default function TrendRadarPage() {
               >
                 Pano
               </button>
+              <button
+                type="button"
+                onClick={() => setTab('report')}
+                className={`min-h-11 rounded-full px-4 text-sm font-semibold ${tab === 'report' ? 'bg-orange-500 text-white' : 'border border-black/10 bg-white'}`}
+              >
+                Rapor
+              </button>
             </div>
           ) : null}
 
-          {status.canManageAccounts && tab === 'pool' ? <AdminPool /> : <TeacherBoard />}
+          {status.canManageAccounts && tab === 'pool' ? <AdminPool /> : null}
+          {status.canManageAccounts && tab === 'report' ? <AdminReport /> : null}
+          {!status.canManageAccounts || tab === 'board' ? <TeacherBoard /> : null}
         </>
       ) : null}
     </div>

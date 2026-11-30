@@ -1,6 +1,6 @@
 /**
  * Trend Radar.
- * GET  /api/trend-radar?op=status|branches|accounts|teachers|dashboard|ai-status|notifications|notification-prefs
+ * GET  /api/trend-radar?op=status|branches|accounts|teachers|dashboard|ai-status|notifications|notification-prefs|admin-summary|weekly-report
  * POST /api/trend-radar?op=manual-account|manual-post|favorite|idea|teacher-branches|analyze|notification-prefs|run-job
  * PATCH /api/trend-radar?op=account
  *
@@ -26,6 +26,7 @@ import {
   poolSlotChange
 } from '../api/_lib/trend-radar/dashboard.js';
 import { CRON_ARMED, JOB_INTENT, runTrendJob } from '../api/_lib/trend-radar/jobs.js';
+import { shapeAdminSummary, shapeWeeklyReport, weeklyReportCsv } from '../api/_lib/trend-radar/report.js';
 import {
   createJobDeps,
   notifyAiIdeas,
@@ -354,6 +355,112 @@ async function loadDashboardRows(branchIds) {
   };
 }
 
+async function loadAdminBundle(actor, access) {
+  const catalog = await loadCatalog();
+  if (catalog.error) return { error: catalog.error };
+  const accountsRes = await db().from('social_accounts').select('*').order('created_at', { ascending: false }).limit(300);
+  if (accountsRes.error) return { error: accountsRes.error };
+  const accountRows = (accountsRes.data || []).filter((row) => canManageRow(row, actor, access));
+  const links = await linksForAccounts(accountRows.map((row) => row.id));
+  if (links.error) return { error: links.error };
+  const accounts = accountRows.map((row) => shapeAccount(row, catalog, links));
+  const accountIds = accountRows.map((row) => row.id);
+  let posts = [];
+  let metrics = [];
+  if (accountIds.length) {
+    const postsRes = await db()
+      .from('social_posts')
+      .select('*')
+      .in('account_id', accountIds)
+      .order('published_at', { ascending: false })
+      .limit(200);
+    if (postsRes.error) return { error: postsRes.error };
+    posts = postsRes.data || [];
+    const postIds = posts.map((post) => post.id);
+    if (postIds.length) {
+      const metricsRes = await db()
+        .from('post_metrics')
+        .select('post_id, measured_at, views, likes, comments, shares')
+        .in('post_id', postIds)
+        .order('measured_at', { ascending: false })
+        .limit(800);
+      if (metricsRes.error) return { error: metricsRes.error };
+      metrics = metricsRes.data || [];
+    }
+  }
+  const profilesRes = await db().from('profiles').select('id, institution_id');
+  if (profilesRes.error) return { error: profilesRes.error };
+  const visibleProfiles = new Set(
+    (profilesRes.data || [])
+      .filter((profile) => access.role === 'super_admin' || profile.institution_id == null || profile.institution_id === '' || profile.institution_id === actor.institution_id)
+      .map((profile) => profile.id)
+  );
+  const favoritesRes = await db().from('favorites').select('post_id, profile_id').limit(1000);
+  if (favoritesRes.error) return { error: favoritesRes.error };
+  const ideasRes = await db().from('content_ideas').select('title, profile_id').order('created_at', { ascending: false }).limit(200);
+  if (ideasRes.error) return { error: ideasRes.error };
+  const analysesRes = await db().from('content_analyses').select('output, profile_id').order('created_at', { ascending: false }).limit(100);
+  if (analysesRes.error) return { error: analysesRes.error };
+  const logsRes = await db()
+    .from('data_collection_logs')
+    .select('job_kind, status, error, finished_at, platform_id')
+    .order('finished_at', { ascending: false })
+    .limit(50);
+  if (logsRes.error) return { error: logsRes.error };
+  const platformById = new Map((catalog.platforms || []).map((row) => [row.id, row.code]));
+  const postIds = new Set(posts.map((post) => post.id));
+  const accountById = new Map(accounts.map((account) => [account.id, account]));
+  const now = Date.now();
+  const cards = posts.map((post) => {
+    const account = accountById.get(post.account_id);
+    return buildPostCard(
+      {
+        id: post.id,
+        title: post.title,
+        description: post.description,
+        url: post.url,
+        thumbnailUrl: post.thumbnail_url,
+        publishedAt: post.published_at,
+        contentType: post.content_type,
+        dataOrigin: post.data_origin,
+        branchFit: account?.branchSlugs?.length ? true : null
+      },
+      account || { id: post.account_id, name: null, platform: null, followers: null, branchSlugs: [], isAd: false },
+      metrics
+        .filter((metric) => metric.post_id === post.id)
+        .map((metric) => ({
+          measuredAt: metric.measured_at,
+          views: metric.views,
+          likes: metric.likes,
+          comments: metric.comments,
+          shares: metric.shares
+        })),
+      { now }
+    );
+  });
+  return {
+    accounts,
+    cards,
+    favorites: (favoritesRes.data || [])
+      .filter((row) => visibleProfiles.has(row.profile_id) && postIds.has(row.post_id))
+      .map((row) => ({ postId: row.post_id, profileId: row.profile_id })),
+    ideas: (ideasRes.data || []).filter((row) => visibleProfiles.has(row.profile_id)),
+    analyses: (analysesRes.data || [])
+      .filter((row) => visibleProfiles.has(row.profile_id))
+      .map((row) => ({
+        topic: row.output?.topic || null,
+        ideas: Array.isArray(row.output?.ideas) ? row.output.ideas : []
+      })),
+    logs: (logsRes.data || []).map((row) => ({
+      jobKind: row.job_kind,
+      status: row.status,
+      error: row.error,
+      finishedAt: row.finished_at,
+      platform: platformById.get(row.platform_id) || null
+    }))
+  };
+}
+
 function emptySections() {
   return {
     followedAccounts: [],
@@ -385,7 +492,7 @@ export default async function handler(req, res) {
     const pool = await readPoolState();
     return res.status(200).json({
       module: 'trend-radar',
-      phase: 4,
+      phase: 6,
       cronArmed: CRON_ARMED,
       jobs: JOB_INTENT,
       role: access.role,
@@ -639,8 +746,41 @@ export default async function handler(req, res) {
       branch: requested,
       branches: myBranches,
       sections,
+      cards,
       analyses: analysisRes.error ? null : (analysisRes.data || []).map(shapeStoredAnalysis)
     });
+  }
+
+  if (req.method === 'GET' && (op === 'admin-summary' || op === 'weekly-report')) {
+    if (!access.canManageAccounts) return res.status(403).json({ error: 'forbidden' });
+    const pool = await readPoolState();
+    const connections = listPlatformStatus(process.env);
+    if (pool.schemaState !== 'ok') {
+      const summary = shapeAdminSummary({ available: false, connections });
+      if (req.query?.format === 'csv') {
+        return res.status(200).json({ schemaState: pool.schemaState, csv: null, message: 'Rapor yok. Dosya üretilmedi.' });
+      }
+      return res.status(200).json({ schemaState: pool.schemaState, summary, report: null });
+    }
+    const bundle = await loadAdminBundle(actor, access);
+    if (bundle.error) {
+      return res.status(200).json({
+        schemaState: schemaState(bundle.error),
+        summary: shapeAdminSummary({ available: false, connections }),
+        report: null
+      });
+    }
+    const summary = shapeAdminSummary({ available: true, ...bundle, connections });
+    const report = shapeWeeklyReport({ available: true, ...bundle, now: Date.now() });
+    if (op === 'weekly-report' && req.query?.format === 'csv') {
+      const csv = weeklyReportCsv(report);
+      if (!csv) return res.status(200).json({ schemaState: 'ok', csv: null, message: 'Rapor yok. Dosya üretilmedi.' });
+      res.setHeader('Content-Type', 'text/csv; charset=utf-8');
+      res.setHeader('Content-Disposition', 'attachment; filename="trend-radar-haftalik.csv"');
+      return res.status(200).send(`\uFEFF${csv}`);
+    }
+    if (op === 'weekly-report') return res.status(200).json({ schemaState: 'ok', report });
+    return res.status(200).json({ schemaState: 'ok', summary, report });
   }
 
   if (req.method === 'POST' && op === 'manual-account') {
