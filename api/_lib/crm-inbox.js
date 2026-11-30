@@ -40,6 +40,7 @@ import {
   sendMetaTextMessage
 } from './meta-whatsapp.js';
 import { lookupSocialProfileName } from './meta-social-inbound.js';
+import { isWhatsAppBsuid } from './phone-whatsapp.js';
 import {
   getMessagingReferral,
   isAdsReferral,
@@ -61,6 +62,8 @@ export function normalizeCrmChannel(channel) {
  * 05… / +90… / 90… hepsini Cloud API formatına çevirir.
  */
 export function toMetaWaContactId(phoneOrWaId) {
+  // BSUID (numarası gizli kişi) rakamlarına ayrılmaz; yoksa başka birinin numarasına benzer.
+  if (isWhatsAppBsuid(phoneOrWaId)) return String(phoneOrWaId).trim();
   const e164 = normalizePhoneToE164(phoneOrWaId);
   if (e164) return e164.replace(/\D/g, '');
   const d = String(phoneOrWaId || '')
@@ -633,16 +636,27 @@ export async function syncWhatsAppValueToCrm(value, { institutionId } = {}) {
   const contacts = Array.isArray(value?.contacts) ? value.contacts : [];
   const nameByWa = new Map();
   for (const c of contacts) {
-    const waId = String(c?.wa_id || '').trim();
-    const name = c?.profile?.name ? String(c.profile.name).trim() : '';
+    // Numarasını gizleyen kişide wa_id yok; kimlik user_id (BSUID), ad yoksa @kullanıcıadı.
+    const waId = String(c?.wa_id || c?.user_id || '').trim();
+    const username = c?.profile?.username ? String(c.profile.username).trim() : '';
+    const name = c?.profile?.name
+      ? String(c.profile.name).trim()
+      : username
+        ? `@${username.replace(/^@/, '')}`
+        : '';
     if (waId && name) nameByWa.set(waId, name);
   }
   let processed = 0;
   let skipped = 0;
   const issues = [];
   for (const m of messages) {
-    const from = String(m?.from || '').trim();
-    if (!from) continue;
+    // Meta, numarası gizli kişide `from`u göndermez; kimlik `from_user_id` (BSUID) olur.
+    const from = String(m?.from || m?.from_user_id || '').trim();
+    if (!from) {
+      skipped += 1;
+      if (!issues.includes('missing_sender')) issues.push('missing_sender');
+      continue;
+    }
     const type = String(m?.type || 'text').toLowerCase();
     // Etiketler tek yerde: "[unsupported]" yerine ne olduğu ve ne yapılacağı yazar
     const { body: textBody, mediaUrl } = whatsappInboundBody(m);
@@ -989,7 +1003,10 @@ export async function sendCrmWhatsAppText({ phone, text, institutionId = null })
     err.code = 'ENV';
     throw err;
   }
-  const e164 = normalizePhoneToE164(phone) || (toMetaWaContactId(phone) ? `+${toMetaWaContactId(phone)}` : null);
+  // Numarası gizli kişi (BSUID, ör. TR.123…) olduğu gibi gönderilir; telefona çevrilmez.
+  const e164 = isWhatsAppBsuid(phone)
+    ? String(phone).trim()
+    : normalizePhoneToE164(phone) || (toMetaWaContactId(phone) ? `+${toMetaWaContactId(phone)}` : null);
   if (!e164) {
     const err = new Error('invalid_phone');
     err.code = 'PHONE';
@@ -1020,7 +1037,10 @@ export async function sendCrmWhatsAppMedia({
     err.code = 'ENV';
     throw err;
   }
-  const e164 = normalizePhoneToE164(phone) || (toMetaWaContactId(phone) ? `+${toMetaWaContactId(phone)}` : null);
+  // Numarası gizli kişi (BSUID, ör. TR.123…) olduğu gibi gönderilir; telefona çevrilmez.
+  const e164 = isWhatsAppBsuid(phone)
+    ? String(phone).trim()
+    : normalizePhoneToE164(phone) || (toMetaWaContactId(phone) ? `+${toMetaWaContactId(phone)}` : null);
   if (!e164) {
     const err = new Error('invalid_phone');
     err.code = 'PHONE';
@@ -1044,7 +1064,10 @@ export async function sendCrmWhatsAppMedia({
  */
 export async function sendCrmWhatsAppInteractive({ phone, interactive, institutionId = null }) {
   await loadMetaWhatsAppSecretsFromDb();
-  const e164 = normalizePhoneToE164(phone) || (toMetaWaContactId(phone) ? `+${toMetaWaContactId(phone)}` : null);
+  // Numarası gizli kişi (BSUID, ör. TR.123…) olduğu gibi gönderilir; telefona çevrilmez.
+  const e164 = isWhatsAppBsuid(phone)
+    ? String(phone).trim()
+    : normalizePhoneToE164(phone) || (toMetaWaContactId(phone) ? `+${toMetaWaContactId(phone)}` : null);
   if (!e164) {
     const err = new Error('invalid_phone');
     err.code = 'PHONE';
@@ -1278,7 +1301,10 @@ export async function sendCrmWhatsAppTemplate({
     err.code = 'ENV';
     throw err;
   }
-  const e164 = normalizePhoneToE164(phone) || (toMetaWaContactId(phone) ? `+${toMetaWaContactId(phone)}` : null);
+  // Numarası gizli kişi (BSUID, ör. TR.123…) olduğu gibi gönderilir; telefona çevrilmez.
+  const e164 = isWhatsAppBsuid(phone)
+    ? String(phone).trim()
+    : normalizePhoneToE164(phone) || (toMetaWaContactId(phone) ? `+${toMetaWaContactId(phone)}` : null);
   if (!e164) {
     const err = new Error('invalid_phone');
     err.code = 'PHONE';
