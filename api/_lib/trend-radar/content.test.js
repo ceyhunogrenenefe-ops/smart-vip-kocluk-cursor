@@ -1,5 +1,6 @@
 import { describe, it } from 'node:test';
 import assert from 'node:assert/strict';
+import { resolveOpenAIKey } from '../openai-key.js';
 import {
   buildContentMessages,
   contentConnection,
@@ -44,9 +45,46 @@ function validPayload(extra = {}) {
   };
 }
 
-describe('anahtar yoksa çağrı ve kayıt yok', () => {
-  it('OPENAI_API_KEY boşsa bağlantı bekler', () => {
-    const env = { OPEN_API_KEY: 'baska-anahtar', OPENAI_API_KEY: '  ' };
+describe('uygulamanın sunucu anahtarı', () => {
+  it('OPENAI_API_KEY boşsa OPEN_API_KEY kullanılır', () => {
+    const env = { OPEN_API_KEY: 'sunucu-anahtari', OPENAI_API_KEY: '' };
+    assert.equal(trendRadarOpenAIKey(env), 'sunucu-anahtari');
+    assert.equal(trendRadarOpenAIKey({ OPEN_API_KEY: 'sunucu-anahtari' }), 'sunucu-anahtari');
+    assert.equal(contentConnection(env).status, 'configured');
+    assert.equal(contentConnection(env).configured, true);
+    assert.equal(contentConnection(env).stored, false);
+  });
+
+  it('OPENAI_API_KEY doluysa o önceliklidir', () => {
+    const env = { OPENAI_API_KEY: 'birinci-anahtar', OPEN_API_KEY: 'ikinci-anahtar' };
+    assert.equal(trendRadarOpenAIKey(env), 'birinci-anahtar');
+  });
+
+  it('resolveOpenAIKey ile aynı değeri okur', () => {
+    const previousPrimary = process.env.OPENAI_API_KEY;
+    const previousFallback = process.env.OPEN_API_KEY;
+    try {
+      delete process.env.OPENAI_API_KEY;
+      process.env.OPEN_API_KEY = 'sk-test-shared';
+      assert.equal(trendRadarOpenAIKey(process.env), resolveOpenAIKey());
+      process.env.OPENAI_API_KEY = 'sk-test-primary';
+      assert.equal(trendRadarOpenAIKey(), resolveOpenAIKey());
+      assert.equal(trendRadarOpenAIKey(), 'sk-test-primary');
+    } finally {
+      if (previousPrimary === undefined) delete process.env.OPENAI_API_KEY;
+      else process.env.OPENAI_API_KEY = previousPrimary;
+      if (previousFallback === undefined) delete process.env.OPEN_API_KEY;
+      else process.env.OPEN_API_KEY = previousFallback;
+    }
+  });
+
+  it('tarayıcı anahtarını yok sayar', () => {
+    const env = {
+      openai_api_key: 'tarayici-anahtar',
+      VITE_OPENAI_API_KEY: 'tarayici-vite',
+      OPENAI_API_KEY: ' ',
+      OPEN_API_KEY: ''
+    };
     assert.equal(trendRadarOpenAIKey(env), '');
     assert.equal(contentConnection(env).status, 'pending');
     assert.equal(contentConnection(env).label, 'bağlantı bekleniyor');
@@ -56,7 +94,7 @@ describe('anahtar yoksa çağrı ve kayıt yok', () => {
   it('şema hazır olsa bile anahtar yokken fetch çağrılmaz', async () => {
     let called = false;
     const prepared = prepareContentCall({
-      env: {},
+      env: { openai_api_key: 'tarayici-anahtar' },
       schemaState: 'ok',
       video: { title: 'Konu' }
     });
@@ -65,18 +103,42 @@ describe('anahtar yoksa çağrı ve kayıt yok', () => {
     assert.equal(prepared.messages, null);
     if (prepared.action === 'generate') {
       called = true;
-      await requestContentCompletion({ apiKey: 'x', messages: prepared.messages, fetchImpl: async () => {
-        throw new Error('should not fetch');
-      } });
+      await requestContentCompletion({
+        apiKey: 'x',
+        messages: prepared.messages,
+        fetchImpl: async () => {
+          throw new Error('should not fetch');
+        }
+      });
     }
     assert.equal(called, false);
   });
 
-  it('anahtar varken şema yoksa kayıt yok', () => {
+  it('anahtar varken şema yoksa OpenAI çağrılmaz', async () => {
+    let called = false;
+    const prepared = prepareContentCall({
+      env: { OPEN_API_KEY: 'sunucu-anahtari' },
+      schemaState: 'not_ready',
+      video: { title: 'Konu' }
+    });
+    assert.equal(prepared.action, 'schema_not_ready');
+    assert.equal(prepared.httpStatus, 503);
+    assert.equal(prepared.stored, false);
+    assert.equal(prepared.messages, null);
     const decision = decideContentRequest({ apiKey: 'sk-test', schemaState: 'not_ready' });
     assert.equal(decision.action, 'schema_not_ready');
-    assert.equal(decision.httpStatus, 503);
     assert.equal(decision.stored, false);
+    if (prepared.action === 'generate') {
+      called = true;
+      await requestContentCompletion({
+        apiKey: 'sunucu-anahtari',
+        messages: prepared.messages,
+        fetchImpl: async () => {
+          throw new Error('should not fetch');
+        }
+      });
+    }
+    assert.equal(called, false);
   });
 });
 
