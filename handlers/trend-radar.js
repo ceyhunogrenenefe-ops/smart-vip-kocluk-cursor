@@ -6,7 +6,8 @@
  *
  * Şema yoksa sayı uydurulmaz, kayıt yazılmaz.
  * Resmi platform çağrısı yok. İşler cron'a bağlı değil.
- * OpenAI yalnız OPENAI_API_KEY doluysa çağrılır.
+ * OpenAI, uygulamanın sunucu anahtarını kullanır (resolveOpenAIKey).
+ * Tarayıcı anahtarı okunmaz. Şema yoksa çağrı yapılmaz.
  */
 import { requireAuthenticatedActor } from '../api/_lib/auth.js';
 import { actorRoleSet } from '../api/_lib/actor-roles.js';
