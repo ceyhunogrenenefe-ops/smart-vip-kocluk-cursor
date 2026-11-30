@@ -1,13 +1,18 @@
 import { FormEvent, useEffect, useState } from 'react';
 import {
+  analyzeTrendVideo,
+  fetchTrendAiStatus,
   fetchTrendDashboard,
   readJson,
   submitTrendIdea,
   toggleTrendFavorite,
   type TrendAccountSummary,
+  type TrendAnalysis,
+  type TrendContentConnection,
   type TrendDashboard,
   type TrendVideoCard
 } from './api';
+import ContentPanel from './ContentPanel';
 import { formatCount, formatWhen, platformLabel } from './format';
 import VideoCard from './VideoCard';
 
@@ -40,18 +45,28 @@ function VideoList({
   cards,
   empty,
   pendingId,
-  onFavorite
+  analyzeId,
+  onFavorite,
+  onAnalyze
 }: {
   cards: TrendVideoCard[];
   empty: string;
   pendingId: string | null;
+  analyzeId: string | null;
   onFavorite: (postId: string) => void;
+  onAnalyze: (postId: string) => void;
 }) {
   if (!cards.length) return <p className="text-sm text-slate-500">{empty}</p>;
   return (
     <div className="grid grid-cols-1 gap-3 md:grid-cols-2">
       {cards.map((card) => (
-        <VideoCard key={card.id} card={card} pending={pendingId === card.id} onFavorite={onFavorite} />
+        <VideoCard
+          key={card.id}
+          card={card}
+          pending={pendingId === card.id || analyzeId === card.id}
+          onFavorite={onFavorite}
+          onAnalyze={onAnalyze}
+        />
       ))}
     </div>
   );
@@ -66,6 +81,25 @@ export default function TeacherBoard() {
   const [ideaError, setIdeaError] = useState<string | null>(null);
   const [ideaOk, setIdeaOk] = useState<string | null>(null);
   const [reload, setReload] = useState(0);
+  const [connection, setConnection] = useState<TrendContentConnection | null>(null);
+  const [analysis, setAnalysis] = useState<TrendAnalysis | null>(null);
+  const [analyzeError, setAnalyzeError] = useState<string | null>(null);
+  const [analyzeId, setAnalyzeId] = useState<string | null>(null);
+
+  useEffect(() => {
+    let cancelled = false;
+    fetchTrendAiStatus()
+      .then(async (res) => {
+        const body = await readJson<TrendContentConnection>(res);
+        if (!cancelled && res.ok && body) setConnection(body);
+      })
+      .catch(() => {
+        if (!cancelled) setConnection(null);
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, []);
 
   useEffect(() => {
     let cancelled = false;
@@ -104,6 +138,38 @@ export default function TeacherBoard() {
       setError('Favori yazılamadı.');
     } finally {
       setPendingId(null);
+    }
+  }
+
+  async function onAnalyze(postId: string) {
+    setAnalyzeId(postId);
+    setAnalyzeError(null);
+    try {
+      const res = await analyzeTrendVideo(postId);
+      const body = await readJson<{
+        status?: string;
+        label?: string;
+        stored?: boolean;
+        message?: string;
+        analysis?: TrendAnalysis | null;
+      }>(res);
+      if (body?.status === 'pending' || body?.label === 'bağlantı bekleniyor') {
+        setAnalysis(null);
+        setAnalyzeError('Bağlantı bekleniyor. Fikir kaydedilmedi.');
+        return;
+      }
+      if (!res.ok || !body?.stored || !body.analysis) {
+        setAnalysis(null);
+        setAnalyzeError(body?.message || 'Fikir kaydedilmedi.');
+        return;
+      }
+      setAnalysis(body.analysis);
+      setReload((value) => value + 1);
+    } catch {
+      setAnalysis(null);
+      setAnalyzeError('Fikir kaydedilmedi.');
+    } finally {
+      setAnalyzeId(null);
     }
   }
 
@@ -146,6 +212,15 @@ export default function TeacherBoard() {
       {data?.reason === 'no_branches' ? (
         <Notice>Henüz branş atanmadı. Yönetici branş bağlayınca hesaplar burada görünür.</Notice>
       ) : null}
+
+      <ContentPanel
+        connection={connection}
+        schemaState={data?.schemaState}
+        pending={analyzeId != null}
+        error={analyzeError}
+        result={analysis}
+        saved={data?.analyses}
+      />
 
       {data?.branches && data.branches.length ? (
         <div className="flex gap-2 overflow-x-auto pb-1">
@@ -212,7 +287,9 @@ export default function TeacherBoard() {
               cards={sections.views100k}
               empty="100 bin görüntülemeye ulaşmış video yok."
               pendingId={pendingId}
+              analyzeId={analyzeId}
               onFavorite={onFavorite}
+              onAnalyze={onAnalyze}
             />
           </section>
 
@@ -221,7 +298,8 @@ export default function TeacherBoard() {
               <h2 className="text-base font-semibold text-black">Yükselen</h2>
               <p className="text-sm text-slate-500">İki ölçüm arasında görüntüleme artışı. Tek ölçüm buraya girmez.</p>
             </div>
-            <VideoList cards={sections.rising} empty="Yükselen video yok." pendingId={pendingId} onFavorite={onFavorite} />
+            <VideoList cards={sections.rising} empty="Yükselen video yok." pendingId={pendingId}
+              analyzeId={analyzeId} onFavorite={onFavorite} onAnalyze={onAnalyze} />
           </section>
 
           <section className="space-y-3">
@@ -233,7 +311,9 @@ export default function TeacherBoard() {
               cards={sections.mostViewed}
               empty="Ölçülmüş görüntümesi olan video yok."
               pendingId={pendingId}
+              analyzeId={analyzeId}
               onFavorite={onFavorite}
+              onAnalyze={onAnalyze}
             />
           </section>
 
@@ -242,14 +322,16 @@ export default function TeacherBoard() {
               <h2 className="text-base font-semibold text-black">Haftalık</h2>
               <p className="text-sm text-slate-500">Yayın tarihi son 7 gün. Tarihi olmayan video burada yok.</p>
             </div>
-            <VideoList cards={sections.weekly} empty="Bu hafta yayın tarihi olan video yok." pendingId={pendingId} onFavorite={onFavorite} />
+            <VideoList cards={sections.weekly} empty="Bu hafta yayın tarihi olan video yok." pendingId={pendingId}
+              analyzeId={analyzeId} onFavorite={onFavorite} onAnalyze={onAnalyze} />
           </section>
 
           <section className="space-y-3">
             <div>
               <h2 className="text-base font-semibold text-black">Favoriler</h2>
             </div>
-            <VideoList cards={sections.favorites} empty="Favori video yok." pendingId={pendingId} onFavorite={onFavorite} />
+            <VideoList cards={sections.favorites} empty="Favori video yok." pendingId={pendingId}
+              analyzeId={analyzeId} onFavorite={onFavorite} onAnalyze={onAnalyze} />
           </section>
 
           <section className="space-y-3">
