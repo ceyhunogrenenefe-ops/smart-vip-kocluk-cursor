@@ -150,6 +150,7 @@ export type TrendDashboard = {
   branch?: string;
   branches: TrendBranch[] | null;
   analyses?: TrendAnalysis[] | null;
+  cards?: TrendVideoCard[];
   sections: {
     followedAccounts: TrendAccountSummary[];
     newAccounts: TrendAccountSummary[];
@@ -266,6 +267,27 @@ export function saveTrendPreferences(preferences: TrendPreference[]) {
     method: 'POST',
     body: JSON.stringify({ preferences })
   });
+}
+
+export function fetchAdminSummary() {
+  return apiFetch('/api/trend-radar?op=admin-summary');
+}
+
+export async function downloadWeeklyReport(): Promise<{ ok: boolean; message?: string }> {
+  const res = await apiFetch('/api/trend-radar?op=weekly-report&format=csv');
+  const type = res.headers.get('content-type') || '';
+  if (!res.ok || !type.includes('text/csv')) {
+    const json = await res.json().catch(() => null);
+    return { ok: false, message: json?.message || 'Dosya üretilmedi.' };
+  }
+  const blob = await res.blob();
+  const url = URL.createObjectURL(blob);
+  const link = document.createElement('a');
+  link.href = url;
+  link.download = 'trend-radar-haftalik.csv';
+  link.click();
+  URL.revokeObjectURL(url);
+  return { ok: true };
 }
 
 export async function readJson<T>(res: Response): Promise<T | null> {
