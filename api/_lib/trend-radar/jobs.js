@@ -4,7 +4,8 @@
  * Bu dosya cron kurmaz. vercel.json crons listesine eklenmez.
  * Şema veya platform anahtarı yoksa kayıt yazmadan (şema yoksa) veya skip satırıyla (anahtar yoksa) çıkar.
  * Metrik uydurmaz. Aynı platform + external id ikinci kez eklenmez.
- * Resmi HTTP çağrısı yok; anahtar olsa da adaptör pending / fetch kapalı kalır.
+ * Instagram, token ve hazır şema varken bağlı hesabı okur. Diğer hesaplar skip edilir.
+ * TikTok ve YouTube anahtarı olsa da fetch kapalı kalır. Cron kurulmaz.
  */
 import { computeTrendScore } from './score.js';
 import { fetchOfficialSnapshot, inspectPlatform, PLATFORMS } from './platforms.js';
@@ -204,9 +205,19 @@ function skippedResult(reason) {
   };
 }
 
-async function runPlatformJob({ jobId, now, env, deps }) {
+function snapshotSkipReason(snap) {
+  if (!snap) return 'no_snapshot';
+  if (snap.status === 'configured_fetch_not_enabled') return 'fetch_not_enabled';
+  if (snap.status === 'schema_not_ready') return 'schema_not_ready';
+  if (snap.status === 'skipped') return snap.error || 'token_cannot_see_account';
+  if (snap.posts == null && snap.metrics == null && snap.account == null) return snap.error || 'no_snapshot';
+  return null;
+}
+
+async function runPlatformJob({ jobId, now, env, deps, accounts }) {
   const logs = [];
   let rowsWritten = 0;
+  let instagramCapability = null;
   const measuredAt = windowStartIso(jobId, now);
   for (const platform of PLATFORMS) {
     const idempotencyKey = jobIdempotencyKey(jobId, now, platform);
@@ -242,7 +253,10 @@ async function runPlatformJob({ jobId, now, env, deps }) {
     try {
       snap = deps.snapshot
         ? await deps.snapshot(platform, env)
-        : await fetchOfficialSnapshot(platform, env);
+        : await fetchOfficialSnapshot(platform, env, {
+            schemaReady: true,
+            accounts: platform === 'instagram' ? accounts : null
+          });
     } catch (error) {
       logs.push(
         await persistLog(deps, {
@@ -256,13 +270,15 @@ async function runPlatformJob({ jobId, now, env, deps }) {
       );
       continue;
     }
-    if (!snap || (snap.posts == null && snap.metrics == null && snap.account == null)) {
+    if (platform === 'instagram' && snap?.capability) instagramCapability = snap.capability;
+    const skipReason = snapshotSkipReason(snap);
+    if (skipReason) {
       logs.push(
         await persistLog(deps, {
           jobKind: jobId,
           platform,
           status: 'skipped',
-          error: snap?.status === 'configured_fetch_not_enabled' ? 'fetch_not_enabled' : 'no_snapshot',
+          error: skipReason,
           idempotencyKey,
           rowsWritten: 0
         })
@@ -284,6 +300,18 @@ async function runPlatformJob({ jobId, now, env, deps }) {
           rowsWritten: written.count
         })
       );
+      if (platform === 'instagram' && snap.skips?.length) {
+        logs.push(
+          await persistLog(deps, {
+            jobKind: jobId,
+            platform,
+            status: 'skipped',
+            error: 'token_cannot_see_account',
+            idempotencyKey: `${idempotencyKey}:unconnected`,
+            rowsWritten: 0
+          })
+        );
+      }
     } catch (error) {
       logs.push(
         await persistLog(deps, {
@@ -297,7 +325,9 @@ async function runPlatformJob({ jobId, now, env, deps }) {
       );
     }
   }
-  return finish(jobId, logs, rowsWritten);
+  const result = finish(jobId, logs, rowsWritten);
+  if (instagramCapability) result.instagramCapability = instagramCapability;
+  return result;
 }
 
 async function writeNewContent(deps, platform, snap, measuredAt) {
@@ -516,7 +546,14 @@ function finish(jobId, logs, rowsWritten) {
   };
 }
 
-export async function runTrendJob({ jobId, now = Date.now(), env = process.env, schemaReady = false, deps = null }) {
+export async function runTrendJob({
+  jobId,
+  now = Date.now(),
+  env = process.env,
+  schemaReady = false,
+  deps = null,
+  accounts = null
+}) {
   if (!JOB_INTENT[jobId]) {
     return { ok: false, status: 'error', reason: 'unknown_job', armed: false, cronArmed: CRON_ARMED, rowsWritten: 0, logs: [] };
   }
@@ -534,7 +571,7 @@ export async function runTrendJob({ jobId, now = Date.now(), env = process.env, 
   }
   try {
     if (jobId === 'new_content' || jobId === 'metric_refresh') {
-      return await runPlatformJob({ jobId, now, env, deps });
+      return await runPlatformJob({ jobId, now, env, deps, accounts });
     }
     if (jobId === 'trend_recompute') return await runTrendRecompute({ jobId, now, deps });
     return await runWeekly({ jobId, now, deps });
