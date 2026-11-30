@@ -13,6 +13,7 @@ export const routeLoaders = {
     import('../handlers/setup-edesis-exam-assignments-table.js'),
   'setup-crm-inbox-schema': () => import('../handlers/setup-crm-inbox-schema.js'),
   students: () => import('../handlers/students.js'),
+  'trend-radar': () => import('../handlers/trend-radar.js'),
   'student-activity': () => import('../handlers/student-activity.js'),
   'my-student': () => import('../handlers/my-student.js'),
   'my-profile': () => import('../handlers/my-profile.js'),

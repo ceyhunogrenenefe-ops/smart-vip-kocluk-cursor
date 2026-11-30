@@ -38,7 +38,8 @@ import {
   UserCheck,
   ShoppingBag,
   Store,
-  Puzzle
+  Puzzle,
+  Radar
 } from 'lucide-react';
 import type { UserRole } from '../../../types';
 
@@ -56,6 +57,12 @@ export const NAV_OZEL_DERS_TALEPLERI: FlatNavItem = {
   path: '/ozel-ders-talepleri',
   icon: GraduationCap,
   label: 'Özel ders talepleri'
+};
+
+export const NAV_TREND_RADAR: FlatNavItem = {
+  path: '/trend-radar',
+  icon: Radar,
+  label: 'Trend Radar'
 };
 
 /** Admin / süper admin — öğretmen vitrin profil onayları */
@@ -154,6 +161,7 @@ const PANEL_PATHS = new Set([
 
 const LESSON_PATHS = new Set([
   '/class-live-lessons',
+  '/trend-radar',
   '/ders-saatleri-yeni-donem',
   '/schedule-planner',
   '/canli-ozel-ders',
@@ -265,6 +273,7 @@ const LESSON_LABELS: Record<string, string> = {
   '/student-meetings': 'Online Görüşmeler',
   '/edu-panel': EDU_HOMEWORK_ANIMATIONS_LABEL,
   '/edu-derslerim': EDU_HOMEWORK_ANIMATIONS_LABEL,
+  '/trend-radar': 'Trend Radar',
   '/ai-agents': 'AI Koçlarım',
   '/ai-agents-admin': 'AI Ders Ajanları',
   '/exams': 'AI Denemelerim'
@@ -322,6 +331,7 @@ export function getFlatMenuForRoles(tags: UserRole[]): FlatNavItem[] {
       { path: '/schedule-planner', icon: CalendarDays, label: 'Ders Programı Planlayıcı' },
       { path: '/meetings', icon: Video, label: 'Online görüşmeler' },
       { path: '/edu-panel', icon: Presentation, label: EDU_HOMEWORK_ANIMATIONS_LABEL },
+      NAV_TREND_RADAR,
       STAFF_NAV_YARDIM,
       { path: '/ai-agents-admin', icon: Bot, label: 'AI Ders Ajanları' },
       { path: '/students', icon: GraduationCap, label: 'Öğrenciler' },
@@ -400,6 +410,7 @@ export function getFlatMenuForRoles(tags: UserRole[]): FlatNavItem[] {
     { path: '/schedule-planner', icon: CalendarDays, label: 'Ders Programı Planlayıcı' },
     { path: '/meetings', icon: Video, label: 'Online görüşmeler' },
     { path: '/edu-panel', icon: Presentation, label: EDU_HOMEWORK_ANIMATIONS_LABEL },
+    NAV_TREND_RADAR,
     STAFF_NAV_YARDIM,
     { path: '/ai-agents-admin', icon: Bot, label: 'AI Ders Ajanları' },
     { path: '/students', icon: GraduationCap, label: 'Öğrenciler' },
@@ -452,6 +463,7 @@ export function getFlatMenuForRoles(tags: UserRole[]): FlatNavItem[] {
     { path: '/teacher-solution-appointments', icon: Calendar, label: 'Bugünkü Randevular' },
     { path: '/toplantilarim', icon: ClipboardCheck, label: 'Toplantılarım' },
     { path: '/edu-panel', icon: Presentation, label: EDU_HOMEWORK_ANIMATIONS_LABEL },
+    NAV_TREND_RADAR,
     STAFF_NAV_YARDIM,
     { path: '/ai-agents-admin', icon: Bot, label: 'AI Ders Ajanları' },
     { path: '/soru-havuzu', icon: CircleHelp, label: 'Soru Havuzu' },
@@ -507,8 +519,9 @@ export function getFlatMenuForRoles(tags: UserRole[]): FlatNavItem[] {
   const chunks: FlatNavItem[][] = [];
   if (tags.includes('admin')) chunks.push(MENU_ADMIN);
   if (tags.includes('coach')) {
-    // Koc (ve koc+ogretmen): vitrin profili her zaman Koc Paneli altinda
-    chunks.push([MENU_COACH[0], NAV_TEACHER_VITRINE_PROFILE, NAV_TEACHER_AVAILABILITY, ...MENU_COACH.slice(1)]);
+    const coachHead = [MENU_COACH[0], NAV_TEACHER_VITRINE_PROFILE, NAV_TEACHER_AVAILABILITY];
+    if (tags.includes('teacher') && !tags.includes('admin')) coachHead.push(NAV_TREND_RADAR);
+    chunks.push([...coachHead, ...MENU_COACH.slice(1)]);
   }
   /** Koç paneli varken öğretmen paneli menüsü birleştirilmez */
   if (tags.includes('teacher') && !tags.includes('coach')) chunks.push(MENU_TEACHER);
