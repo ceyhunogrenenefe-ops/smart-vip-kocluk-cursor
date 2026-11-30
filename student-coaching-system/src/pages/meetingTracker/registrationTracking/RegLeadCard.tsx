@@ -1,4 +1,4 @@
-import { AlertTriangle, Clock, Flame, Snowflake, Sun, CheckCircle2, CreditCard, MessageCircle, Instagram, Facebook, Globe, Trash2 } from 'lucide-react';
+import { AlertTriangle, Clock, Flame, Snowflake, Sun, CheckCircle2, CreditCard, MessageCircle, Instagram, Facebook, Globe, Trash2, Megaphone, ExternalLink } from 'lucide-react';
 import type { RegCoach, RegLead } from '../../../lib/registrationTrackingApi';
 import {
   CARD_TONE_CLASS,
@@ -127,6 +127,39 @@ export default function RegLeadCard({
             {TEMPERATURE_LABELS[lead.temperature]}
           </span>
           <ChannelBadge channel={lead.last_inbound_channel} />
+          {lead.ad_source ? (
+            <span
+              className="inline-flex max-w-full items-center gap-0.5 rounded bg-violet-100 px-1.5 py-0.5 font-medium text-violet-800 dark:bg-violet-900/40 dark:text-violet-200"
+              title={lead.ad_source.title ? `Reklamdan geldi: ${lead.ad_source.title}` : 'Reklamdan geldi'}
+            >
+              <Megaphone className="h-3 w-3 shrink-0" />
+              <span className="truncate">{lead.ad_source.title ? `Reklam · ${lead.ad_source.title}` : 'Reklam'}</span>
+              {lead.ad_source.post_url ? (
+                // Kart bir <button> içinde: iç içe bağlantı yerine kartı açmayan simge
+                <span
+                  role="link"
+                  tabIndex={0}
+                  title="Reklam gönderisini aç"
+                  onClick={(e) => {
+                    e.stopPropagation();
+                    e.preventDefault();
+                    window.open(lead.ad_source?.post_url || '', '_blank', 'noopener,noreferrer');
+                  }}
+                  onKeyDown={(e) => {
+                    if (e.key === 'Enter' || e.key === ' ') {
+                      e.stopPropagation();
+                      e.preventDefault();
+                      window.open(lead.ad_source?.post_url || '', '_blank', 'noopener,noreferrer');
+                    }
+                  }}
+                  onPointerDown={(e) => e.stopPropagation()}
+                  className="ml-0.5 shrink-0 cursor-pointer rounded hover:text-violet-950"
+                >
+                  <ExternalLink className="h-3 w-3" />
+                </span>
+              ) : null}
+            </span>
+          ) : null}
           {lead.stage === 'payment_pending' && (
             <span className="inline-flex items-center gap-0.5 rounded bg-violet-100 px-1.5 py-0.5 text-violet-800">
               <CreditCard className="h-3 w-3" /> Ödeme

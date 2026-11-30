@@ -469,16 +469,24 @@ async function handleList(institutionId, filters, tags, actor) {
    * sayı düşmez. Okunamazsa kartlar yine gelir, yalnız vurgu olmaz.
    */
   const okunmamis = {};
+  /** Kartta "Reklam · başlık" rozeti: adayın sohbeti reklamdan geldiyse kısa reklam özeti. */
+  const reklam = {};
   try {
     const ids = (data || []).map((l) => l.id);
     for (let i = 0; i < ids.length; i += 200) {
       const { data: convs } = await supabaseAdmin
         .from('crm_conversations')
-        .select('lead_id, unread_count')
+        .select('lead_id, unread_count, ad_source_data, created_at')
         .in('lead_id', ids.slice(i, i + 200))
-        .gt('unread_count', 0);
+        .order('created_at', { ascending: true });
       for (const c of convs || []) {
-        okunmamis[c.lead_id] = (okunmamis[c.lead_id] || 0) + Number(c.unread_count || 0);
+        const n = Number(c.unread_count || 0);
+        if (n > 0) okunmamis[c.lead_id] = (okunmamis[c.lead_id] || 0) + n;
+        // İlk (en eski) reklamlı sohbet adayın geldiği reklamdır
+        if (!reklam[c.lead_id]) {
+          const ad = compactAdSource(c.ad_source_data);
+          if (ad) reklam[c.lead_id] = ad;
+        }
       }
     }
   } catch (e) {
@@ -486,7 +494,11 @@ async function handleList(institutionId, filters, tags, actor) {
   }
 
   return {
-    items: (data || []).map((l) => ({ ...sanitizeLeadForActor(l, tags), unread_count: okunmamis[l.id] || 0 })),
+    items: (data || []).map((l) => ({
+      ...sanitizeLeadForActor(l, tags),
+      unread_count: okunmamis[l.id] || 0,
+      ad_source: reklam[l.id] || null
+    })),
     total: count ?? 0,
     page,
     page_size: pageSize
@@ -1995,6 +2007,24 @@ async function handleBulkTemplateSend(body, institutionId, actor) {
     sent: results.filter((r) => r.ok).length,
     failed: results.filter((r) => !r.ok).length,
     results
+  };
+}
+
+
+/** Kart için kısa reklam özeti (yalnız reklamdan gelen sohbetler; uzun metinler gönderilmez). */
+function compactAdSource(d) {
+  if (!d || typeof d !== 'object') return null;
+  const ctx = d.ads_context_data && typeof d.ads_context_data === 'object' ? d.ads_context_data : {};
+  const adId = String(d.ad_id || d.source_id || '').trim();
+  const title = String(ctx.ad_title || d.headline || '').trim().slice(0, 120);
+  const isAd = String(d.source_type || '').startsWith('ad') || Boolean(adId) || Boolean(title);
+  if (!isAd) return null;
+  const url = String(d.source_url || '').trim();
+  return {
+    title: title || null,
+    ad_id: adId || null,
+    post_url: /^https?:\/\//i.test(url) ? url : null,
+    platform: String(d.source_platform || '').trim() || null
   };
 }
 

@@ -40,6 +40,8 @@ export type RegLead = {
   last_inbound_snippet?: string | null;
   /** Gelen kutusunda okunmamış mesaj sayısı (liste yanıtında) */
   unread_count?: number;
+  /** Aday reklamdan geldiyse kısa reklam özeti (pipeline kartı rozeti) */
+  ad_source?: { title: string | null; ad_id: string | null; post_url: string | null; platform: string | null } | null;
   last_inbound_at?: string | null;
   instagram_scoped_id?: string | null;
   /** FAZ 1: Instagram kullanıcı adı / profil fotoğrafı */
