@@ -42,6 +42,7 @@ type Props = {
   leadId: string | null;
   isManager: boolean;
   agents?: RegCoach[];
+  assigneeNames?: Record<string, string>;
   agentLoad?: Record<string, number>;
   onClose: () => void;
   onUpdated: () => void;
@@ -54,6 +55,7 @@ export default function RegLeadDrawer({
   leadId,
   isManager,
   agents,
+  assigneeNames,
   agentLoad,
   onClose,
   onUpdated,
@@ -161,6 +163,7 @@ export default function RegLeadDrawer({
             onSave={saveGeneral}
             isManager={isManager}
             agents={agents}
+            assigneeNames={assigneeNames}
             agentLoad={agentLoad}
           />
         )}
@@ -296,6 +299,7 @@ function GeneralForm({
   onSave,
   isManager,
   agents,
+  assigneeNames,
   agentLoad
 }: {
   lead: RegLeadDetail['lead'];
@@ -303,6 +307,7 @@ function GeneralForm({
   onSave: (p: Record<string, unknown>) => void;
   isManager: boolean;
   agents?: RegCoach[];
+  assigneeNames?: Record<string, string>;
   agentLoad?: Record<string, number>;
 }) {
   const [form, setForm] = useState({ ...lead });
@@ -390,6 +395,11 @@ function GeneralForm({
             onChange={(e) => setForm({ ...form, assigned_user_id: e.target.value || null })}
           >
             <option value="">Atanmamış</option>
+            {form.assigned_user_id && !agents.some((a) => a.id === form.assigned_user_id) ? (
+              <option value={form.assigned_user_id}>
+                {assigneeNames?.[form.assigned_user_id] || 'Mevcut atama'}
+              </option>
+            ) : null}
             {agents.map((a) => (
               <option key={a.id} value={a.id}>
                 {a.name}
