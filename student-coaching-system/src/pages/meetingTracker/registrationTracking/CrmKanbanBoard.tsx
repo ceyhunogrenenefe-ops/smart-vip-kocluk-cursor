@@ -34,6 +34,7 @@ type Props = {
   onOpen: (id: string) => void;
   onLeadsChange: (next: RegLead[]) => void;
   agents?: RegCoach[];
+  assigneeNames?: Record<string, string>;
   agentLoad?: Record<string, number>;
   canAssign?: boolean;
   canDelete?: boolean;
@@ -45,6 +46,7 @@ function DraggableCard({
   lead,
   onOpen,
   agents,
+  assigneeNames,
   agentLoad,
   canAssign,
   canDelete,
@@ -54,6 +56,7 @@ function DraggableCard({
   lead: RegLead;
   onOpen: (id: string) => void;
   agents?: RegCoach[];
+  assigneeNames?: Record<string, string>;
   agentLoad?: Record<string, number>;
   canAssign?: boolean;
   canDelete?: boolean;
@@ -81,7 +84,10 @@ function DraggableCard({
         canDelete={canDelete}
         onAssign={onAssign}
         onDelete={onDelete}
-        assigneeName={agents?.find((a) => a.id === lead.assigned_user_id)?.name}
+        assigneeName={
+          agents?.find((a) => a.id === lead.assigned_user_id)?.name ||
+          (lead.assigned_user_id ? assigneeNames?.[lead.assigned_user_id] : undefined)
+        }
       />
     </div>
   );
@@ -131,6 +137,7 @@ export default function CrmKanbanBoard({
   onOpen,
   onLeadsChange,
   agents,
+  assigneeNames,
   agentLoad,
   canAssign,
   canDelete,
@@ -249,6 +256,7 @@ export default function CrmKanbanBoard({
                   lead={l}
                   onOpen={onOpen}
                   agents={agents}
+                  assigneeNames={assigneeNames}
                   agentLoad={agentLoad}
                   canAssign={canAssign}
                   canDelete={canDelete}

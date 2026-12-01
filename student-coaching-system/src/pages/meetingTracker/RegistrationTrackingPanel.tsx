@@ -115,6 +115,7 @@ export default function RegistrationTrackingPanel({ isManager, canAssign, instit
     [rangePreset, dateFrom, dateTo]
   );
   const [coaches, setCoaches] = useState<RegCoach[]>([]);
+  const [coachesReady, setCoachesReady] = useState(false);
   const [agentLoads, setAgentLoads] = useState<RegAgentLoad[]>([]);
   const [filterPrefs, setFilterPrefs] = useState<CrmFilterPrefs>(() =>
     typeof window !== 'undefined' ? loadCrmFilterPrefs() : defaultCrmFilterPrefs()
@@ -249,12 +250,28 @@ export default function RegistrationTrackingPanel({ isManager, canAssign, instit
   }, [buildQuery, institutionId, isManager]);
 
   useEffect(() => {
+    let cancelled = false;
+    setCoachesReady(false);
     rtListCoaches()
-      .then((r) => setCoaches(r.data || []))
-      .catch(() => setCoaches([]));
+      .then((r) => {
+        if (!cancelled) setCoaches(r.data || []);
+      })
+      .catch(() => {
+        if (!cancelled) setCoaches([]);
+      })
+      .finally(() => {
+        if (!cancelled) setCoachesReady(true);
+      });
     rtStaffPerformance()
-      .then((r) => setAgentLoads(r.data?.agents || []))
-      .catch(() => setAgentLoads([]));
+      .then((r) => {
+        if (!cancelled) setAgentLoads(r.data?.agents || []);
+      })
+      .catch(() => {
+        if (!cancelled) setAgentLoads([]);
+      });
+    return () => {
+      cancelled = true;
+    };
   }, [institutionId]);
 
   const agentLoadMap = useMemo(() => {
@@ -264,6 +281,30 @@ export default function RegistrationTrackingPanel({ isManager, canAssign, instit
     }
     return m;
   }, [agentLoads]);
+
+  const activeCoachIds = useMemo(() => new Set(coaches.map((c) => c.id)), [coaches]);
+  const assigneeNames = useMemo(() => {
+    const m: Record<string, string> = {};
+    for (const a of agentLoads) {
+      if (a.id && a.name) m[a.id] = a.name;
+    }
+    for (const c of coaches) m[c.id] = c.name;
+    return m;
+  }, [agentLoads, coaches]);
+  /** Çipler yalnız etkin CRM temsilcisi + Atanmamış. Eski / CRM dışı kişi burada görünmez. */
+  const chipLoads = useMemo(() => {
+    if (!coachesReady) return [];
+    return agentLoads.filter((a) => a.id === '_unassigned' || activeCoachIds.has(a.id));
+  }, [agentLoads, activeCoachIds, coachesReady]);
+
+  useEffect(() => {
+    if (!coachesReady) return;
+    if (!coachId || coachId === '_unassigned' || (myUserId && coachId === myUserId)) return;
+    if (activeCoachIds.has(coachId)) return;
+    patchQuery((n) => {
+      n.delete('rt_coach');
+    });
+  }, [coachesReady, coachId, myUserId, activeCoachIds]);
 
   const assignLead = async (leadId: string, assignedUserId: string | null) => {
     const snapshot = leads;
@@ -551,9 +592,9 @@ export default function RegistrationTrackingPanel({ isManager, canAssign, instit
         </div>
       )}
 
-      {!loading && agentLoads.length > 0 && (
+      {!loading && chipLoads.length > 0 && (
         <div className="flex flex-wrap gap-1.5">
-          {agentLoads.slice(0, 12).map((a) => (
+          {chipLoads.slice(0, 12).map((a) => (
             <span
               key={a.id}
               className={`rounded-full px-2.5 py-1 text-[11px] font-medium ${
@@ -575,6 +616,7 @@ export default function RegistrationTrackingPanel({ isManager, canAssign, instit
           onOpen={openDrawer}
           onLeadsChange={setLeads}
           agents={coaches}
+          assigneeNames={assigneeNames}
           agentLoad={agentLoadMap}
           canAssign={canAssign}
           canDelete={isManager}
@@ -603,6 +645,7 @@ export default function RegistrationTrackingPanel({ isManager, canAssign, instit
           leadId={drawerId}
           isManager={isManager}
           agents={coaches}
+          assigneeNames={assigneeNames}
           agentLoad={agentLoadMap}
           onClose={closeDrawer}
           onUpdated={reload}

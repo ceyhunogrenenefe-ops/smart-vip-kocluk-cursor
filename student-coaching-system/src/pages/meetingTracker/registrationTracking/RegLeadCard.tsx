@@ -208,6 +208,9 @@ export default function RegLeadCard({
               onChange={(e) => onAssign(lead.id, e.target.value || null)}
             >
               <option value="">Temsilci ata</option>
+              {lead.assigned_user_id && !agents.some((a) => a.id === lead.assigned_user_id) ? (
+                <option value={lead.assigned_user_id}>{assigneeName || 'Mevcut atama'}</option>
+              ) : null}
               {agents.map((a) => (
                 <option key={a.id} value={a.id}>
                   {a.name}

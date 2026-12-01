@@ -40,6 +40,10 @@ import {
   handleOpsLeadDrilldown,
   handleSnoozeTask
 } from '../api/_lib/crm-ops-handlers.js';
+import {
+  selectActiveCrmRepresentatives,
+  softInstitutionMatch
+} from '../api/_lib/crm-active-representatives.js';
 
 const PLATFORM_PRIMARY_INSTITUTION_ID = '73323d75-eea1-4552-8bba-d50555423589';
 
@@ -90,23 +94,6 @@ function canAccessModule(tags) {
 
 function canDeleteLead(tags) {
   return isManager(tags) || tags.includes('crm_agent');
-}
-
-function userRoleTags(user) {
-  const tags = [String(user?.role || '').toLowerCase()];
-  if (Array.isArray(user?.roles)) {
-    for (const x of user.roles) {
-      const t = String(x || '').toLowerCase();
-      if (t) tags.push(t);
-    }
-  }
-  return tags;
-}
-
-function isAssignableRole(tags) {
-  return tags.some((t) =>
-    ['super_admin', 'admin', 'crm_agent', 'coach', 'teacher'].includes(t)
-  );
 }
 
 function canSeeFinancial(tags) {
@@ -663,38 +650,51 @@ async function lookupCoachByParentPhone(institutionId, phoneRaw) {
 }
 
 async function handleListCoaches(institutionId) {
-  const seen = new Map();
+  /**
+   * Temsilci / koç süzgeci yalnız CRM'de etkin temsilcileri listeler.
+   * Kaynak: crm_user_assignments.is_active ve crm_agent rolü + users.is_active.
+   * Koç tablosundaki herkes ve eski temsilciler buraya girmez.
+   */
+  let assignments = [];
   try {
-    let q = supabaseAdmin.from('coaches').select('id, name, email').order('name').limit(400);
-    if (institutionId) q = q.eq('institution_id', institutionId);
-    const { data, error } = await q;
-    if (!error) {
-      for (const c of data || []) {
-        const id = String(c.id);
-        seen.set(id, { id, name: c.name || 'Koç', email: c.email || null, kind: 'coach' });
-      }
-    }
-  } catch {
-    /* coaches tablosu yoksa users */
+    const { data, error } = await supabaseAdmin
+      .from('crm_user_assignments')
+      .select('user_id, institution_id, is_active')
+      .limit(500);
+    if (error) throw error;
+    assignments = data || [];
+  } catch (e) {
+    const msg = String(e?.message || e || '');
+    if (!/crm_user_assignments|does not exist|schema cache/i.test(msg)) throw e;
+    assignments = [];
   }
-  const { data: users } = await supabaseAdmin
+
+  const { data: staffRows, error: staffErr } = await supabaseAdmin
     .from('users')
-    .select('id, name, email, role, roles')
-    .eq('institution_id', institutionId)
-    .limit(400);
-  for (const u of users || []) {
-    const tags = userRoleTags(u);
-    if (!isAssignableRole(tags)) continue;
-    const id = String(u.id);
-    if (seen.has(id)) continue;
-    const kind = tags.includes('crm_agent')
-      ? 'crm_agent'
-      : tags.includes('admin') || tags.includes('super_admin')
-        ? 'admin'
-        : 'coach';
-    seen.set(id, { id, name: u.name || u.email || 'Ajan', email: u.email || null, kind });
+    .select('id, name, email, role, roles, institution_id, is_active')
+    .limit(500);
+  if (staffErr) throw staffErr;
+
+  const have = new Set((staffRows || []).map((u) => String(u.id)));
+  const missing = [];
+  for (const a of assignments) {
+    if (!a?.user_id || a.is_active === false) continue;
+    if (!softInstitutionMatch(a.institution_id, institutionId)) continue;
+    const id = String(a.user_id);
+    if (!have.has(id)) missing.push(id);
   }
-  return [...seen.values()].sort((a, b) => String(a.name).localeCompare(String(b.name), 'tr'));
+
+  let users = staffRows || [];
+  if (missing.length) {
+    const { data: extra, error: extraErr } = await supabaseAdmin
+      .from('users')
+      .select('id, name, email, role, roles, institution_id, is_active')
+      .in('id', [...new Set(missing)].slice(0, 200));
+    if (extraErr) throw extraErr;
+    users = users.concat(extra || []);
+  }
+
+  return selectActiveCrmRepresentatives({ users, assignments, institutionId });
 }
 
 async function handleCreateLead(body, institutionId, actor) {
