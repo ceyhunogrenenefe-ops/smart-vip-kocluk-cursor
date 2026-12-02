@@ -35,7 +35,8 @@ import {
   LGS8_ETUT_ZOOM_URL,
   LISE_YKS_ZOOM_URL,
   PRIMARY_4567_ZOOM_URL,
-  primary4567ZoomIfApplicable
+  primary4567ZoomIfApplicable,
+  isManualExternalMeetingLink
 } from './primary-4567-zoom.js';
 
 const VALID_STUDY_ROOMS = new Set(['class47', 'class56', 'class78', 'class911', 'yks']);
@@ -151,6 +152,8 @@ async function loadClassSession(id) {
 
 async function primary4567ZoomForClassSession(session) {
   if (!session?.class_id) return null;
+  // Elle girilmiş Zoom/Meet linki öncelikli; sabit linkle ezilmez.
+  if (isManualExternalMeetingLink(session.meeting_link)) return null;
   const { data } = await supabaseAdmin
     .from('classes')
     .select('name, class_level')

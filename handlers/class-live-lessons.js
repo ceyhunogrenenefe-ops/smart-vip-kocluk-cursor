@@ -112,7 +112,10 @@ import {
 import { listScheduledSessionBatchPeers } from '../api/_lib/class-session-batch-peers.js';
 import { ensureClassTeacherLink, getTeacherPanelClassIds } from '../api/_lib/teacher-class-scope.js';
 import { errorMessage } from '../api/_lib/error-msg.js';
-import { primary4567ZoomIfApplicable } from '../api/_lib/primary-4567-zoom.js';
+import {
+  primary4567ZoomIfApplicable,
+  isManualExternalMeetingLink
+} from '../api/_lib/primary-4567-zoom.js';
 import {
   applyLgs8DinSharedJoinContext,
   lgs8DinSharedMeetingFields,
@@ -157,7 +160,9 @@ async function resolveClassMeetingLinkFromRequest({
   dayOfWeek,
   startTime
 }) {
-  const zoom = primary4567ZoomIfApplicable({ subject, className, classLevel });
+  const zoom = isManualExternalMeetingLink(manualLink)
+    ? null
+    : primary4567ZoomIfApplicable({ subject, className, classLevel });
   if (zoom) {
     return {
       ok: true,
@@ -713,6 +718,8 @@ async function overlayPrimary4567ZoomOnMeetingRows(rows) {
     for (const c of data || []) classMap.set(String(c.id), c);
   }
   return rows.map((row) => {
+    // Panelden elle girilmiş Zoom/Meet linki varsa sabit linkle ezme.
+    if (isManualExternalMeetingLink(row?.meeting_link)) return row;
     const cls = classMap.get(String(row.class_id || ''));
     const zoom = primary4567ZoomIfApplicable({
       subject: row.subject || row.title,

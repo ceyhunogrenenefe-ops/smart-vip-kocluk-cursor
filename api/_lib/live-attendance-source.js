@@ -5,10 +5,12 @@
 
 import { isBbbJoinUrl, bbbFindRunningMeetingAttendees } from './bbb.js';
 import { collectBbbMeetingIdsForLiveSession } from './bbb-attendance.js';
-import { primary4567ZoomIfApplicable } from './primary-4567-zoom.js';
+import { primary4567ZoomIfApplicable, isManualExternalMeetingLink } from './primary-4567-zoom.js';
 import { parseZoomMeetingId, zoomLiveParticipants } from './zoom-meeting-participants.js';
 
 export function effectiveMeetingLink(session, classRow) {
+  const stored = String(session?.meeting_link || '').trim();
+  if (isManualExternalMeetingLink(stored)) return stored;
   const zoom = primary4567ZoomIfApplicable({
     subject: session?.subject,
     className: classRow?.name,
