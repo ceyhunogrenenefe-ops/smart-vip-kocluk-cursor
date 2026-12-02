@@ -1346,6 +1346,87 @@ export function instagramWindowClosedError(json, status) {
   return status === 400 && /outside.*(allowed|24).*window|24 ?hour|messaging window/i.test(msg);
 }
 
+const PRIVATE_REPLY_MAX_AGE_MS = 7 * 24 * 60 * 60 * 1000;
+
+/**
+ * Kişinin son 7 gündeki yorumları (en yeni önce). Yorum DM penceresi açmaz;
+ * bu yorumlara yalnız özel yanıt gönderilebilir.
+ * @returns {Promise<Array<{ commentId: string, createdAt: string }>>}
+ */
+export async function recentCommentsForContact(igScopedId, { now = Date.now(), limit = 5 } = {}) {
+  const contact = String(igScopedId || '').trim();
+  if (!contact) return [];
+  const { data: convs } = await supabaseAdmin
+    .from('crm_conversations')
+    .select('id')
+    .eq('contact_identifier', contact)
+    .in('channel', ['instagram', 'facebook'])
+    .limit(5);
+  const ids = (convs || []).map((c) => c.id).filter(Boolean);
+  if (!ids.length) return [];
+  const { data: rows } = await supabaseAdmin
+    .from('crm_messages')
+    .select('payload, created_at')
+    .in('conversation_id', ids)
+    .eq('message_type', 'comment')
+    .eq('sender_type', 'lead')
+    .gte('created_at', new Date(now - PRIVATE_REPLY_MAX_AGE_MS).toISOString())
+    .order('created_at', { ascending: false })
+    .limit(limit);
+  return commentIdsFromMessageRows(rows);
+}
+
+/** crm_messages yorum satırlarından benzersiz comment_id listesi (sıra korunur). */
+export function commentIdsFromMessageRows(rows) {
+  const out = [];
+  const seen = new Set();
+  for (const r of rows || []) {
+    const p = r?.payload && typeof r.payload === 'object' ? r.payload : {};
+    const id = String(p?.value?.id || p?.value?.comment_id || p?.comment_id || '').trim();
+    if (!id || seen.has(id)) continue;
+    seen.add(id);
+    out.push({ commentId: id, createdAt: r?.created_at || null });
+  }
+  return out;
+}
+
+/**
+ * Normal DM reddedildiğinde: kişinin son yorumlarına sırayla özel yanıt dener.
+ * Meta aynı yoruma ikinci özel yanıtı kendisi reddeder; bu yüzden ayrıca kilit
+ * gerekmez, reddedilen yorum atlanıp bir öncekine geçilir.
+ */
+async function sendViaRecentCommentPrivateReply({ igScopedId, text, override }) {
+  let comments = [];
+  try {
+    comments = await recentCommentsForContact(igScopedId);
+  } catch (e) {
+    return { ok: false, reason: 'comment_lookup_failed', error: e instanceof Error ? e.message : String(e) };
+  }
+  if (!comments.length) return { ok: false, reason: 'no_recent_comment' };
+  let lastError = null;
+  for (const c of comments) {
+    try {
+      const r = await sendInstagramPrivateReply({ commentId: c.commentId, text, override });
+      return { ok: true, messageId: r.messageId, raw: r.raw, commentId: c.commentId };
+    } catch (e) {
+      lastError = e?.meta?.error?.message || (e instanceof Error ? e.message : String(e));
+    }
+  }
+  return { ok: false, reason: 'private_reply_rejected', error: lastError, tried: comments.length };
+}
+
+/** Temsilcinin göreceği, gerçek nedene göre kısa hata metni. */
+export function instagramSendBlockedMessage(json, viaComment) {
+  const sub = Number(json?.error?.error_subcode);
+  if (sub === 2018300) {
+    return 'Instagram: bu konuşmayı şu an başka bir uygulama yönetiyor (ör. Kommo / Instagram gelen kutusu).';
+  }
+  if (viaComment?.reason === 'private_reply_rejected') {
+    return 'Instagram: bu kişi yalnızca yorum yaptı ve yoruma tek özel yanıt hakkı kullanıldı. Kişi DM ile cevap verince yazabilirsiniz.';
+  }
+  return 'Instagram 24 saatlik yanıt penceresi kapalı.';
+}
+
 /**
  * Instagram / Facebook DM.
  *
@@ -1397,16 +1478,34 @@ export async function sendCrmInstagramDm({ igScopedId, text, allowHumanAgentTag 
     json = await res.json().catch(() => ({}));
     if (!res.ok) {
       /**
-       * Kısa tut: ayrıntılı açıklama gelen kutusunda yazma alanının üstündeki
-       * şeritte zaten duruyor. Her denemede uzun bir uyarı göstermek gereksiz.
-       * Teşhis için tam Meta yanıtı sunucu günlüğüne ve err.raw'a yazılır.
+       * Kişi DM atmadı, yalnızca gönderi / Reels / reklam altına YORUM yaptıysa
+       * Meta normal DM'i (#10) reddeder: yorum DM penceresi açmaz. Bu kişiye
+       * yalnızca yoruma "özel yanıt" (recipient.comment_id) gidebilir — yorum
+       * başına tek mesaj, yorumdan sonra 7 gün içinde. Kişi o mesaja cevap
+       * verince normal 24 saatlik pencere açılır.
        */
-      console.warn('[instagram] pencere kapalı, HUMAN_AGENT da reddedildi:', {
+      const viaComment = await sendViaRecentCommentPrivateReply({
+        igScopedId,
+        text: body,
+        override: { token, pageId }
+      });
+      if (viaComment.ok) {
+        return {
+          messageId: viaComment.messageId,
+          raw: viaComment.raw,
+          tokenSource,
+          mode: 'private_reply',
+          commentId: viaComment.commentId
+        };
+      }
+      console.warn('[instagram] DM reddedildi (HUMAN_AGENT dahil), yorum özel yanıtı da yok:', {
         first: firstError || null,
         tagged: json?.error?.message || null,
-        code: json?.error?.code ?? null
+        code: json?.error?.code ?? null,
+        subcode: json?.error?.error_subcode ?? null,
+        comment_fallback: viaComment.reason
       });
-      const err = new Error('Instagram 24 saatlik yanıt penceresi kapalı.');
+      const err = new Error(instagramSendBlockedMessage(json, viaComment));
       err.code = 'IG_WINDOW';
       err.raw = json;
       throw err;
