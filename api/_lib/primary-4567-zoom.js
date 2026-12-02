@@ -145,3 +145,13 @@ export function primary4567ZoomIfApplicable({ subject, className, classLevel } =
   if (!isPrimary4567JoinSubject(subject)) return null;
   return PRIMARY_4567_ZOOM_URL;
 }
+
+/**
+ * Elle kaydedilmiş harici toplantı linki (Zoom/Meet/Teams…). Varsa sabit sınıf
+ * Zoom'u bunun üstüne yazılmaz: panelden güncellenen link geçerli olur.
+ */
+export function isManualExternalMeetingLink(link) {
+  const s = String(link ?? '').trim();
+  if (!s) return false;
+  return /zoom\.us|meet\.google|teams\.microsoft|webex\.com|whereby\.com/i.test(s);
+}

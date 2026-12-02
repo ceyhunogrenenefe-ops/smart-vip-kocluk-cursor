@@ -7,7 +7,8 @@ import {
   isPrimary4567Grade,
   isSeventhGrade,
   isPrimary4567JoinSubject,
-  primary4567ZoomIfApplicable
+  primary4567ZoomIfApplicable,
+  isManualExternalMeetingLink
 } from './primary-4567-zoom.js';
 import { linksForInstitution } from './academic-center-links-store.js';
 
@@ -195,4 +196,15 @@ describe('9-10-11 / YKS etüt ve deneme Zoom', () => {
     assert.equal(links.studyClasses.class911, LISE_YKS_ZOOM_URL);
     assert.equal(links.studyClasses.yks, LISE_YKS_ZOOM_URL);
   });
+});
+
+it('isManualExternalMeetingLink: elle girilen Zoom sabit linkle ezilmez', () => {
+  assert.equal(isManualExternalMeetingLink('https://us06web.zoom.us/j/6946337643?pwd=x'), true);
+  assert.equal(isManualExternalMeetingLink('https://meet.google.com/abc'), true);
+  assert.equal(isManualExternalMeetingLink('bbb:auto'), false);
+  assert.equal(isManualExternalMeetingLink(''), false);
+  assert.equal(
+    isManualExternalMeetingLink('https://ders.dersonlinevipkocluk.com/bigbluebutton/api/join?meetingID=1'),
+    false
+  );
 });
