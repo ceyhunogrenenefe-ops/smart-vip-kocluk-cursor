@@ -83,7 +83,8 @@ export async function tryCopyExternalMeetingFromRow(
   const zoom = primary4567ZoomIfApplicable({
     subject: opts?.title || row.subject || row.title,
     className: opts?.className || row.class_name,
-    classLevel: opts?.classLevel || row.class_level
+    classLevel: opts?.classLevel || row.class_level,
+    storedLink: row.meeting_link || row.join_link || row.meet_link || row.link_zoom
   });
   const url = String(
     zoom || row.meeting_link || row.join_link || row.meet_link || row.link_zoom || lessonJoinUrl(row) || ''

@@ -567,7 +567,8 @@ export default function ClassLiveLessons() {
       primary4567ZoomIfApplicable({
         subject: s.subject,
         className: [cls?.name, studentRow?.groupName, studentRow?.school].filter(Boolean).join(' '),
-        classLevel: cls?.class_level || studentRow?.classLevel
+        classLevel: cls?.class_level || studentRow?.classLevel,
+        storedLink: s.meeting_link || s.join_link
       }) || lessonJoinUrl(s);
     if (!url && !s.id) {
       setError('Toplantı bağlantısı yok.');
@@ -1035,7 +1036,8 @@ export default function ClassLiveLessons() {
         const forcedZoom = primary4567ZoomIfApplicable({
           subject: s.subject,
           className: selectedClass?.name,
-          classLevel: selectedClass?.class_level
+          classLevel: selectedClass?.class_level,
+          storedLink: s.meeting_link || s.join_link
         });
         if (forcedZoom) {
           await copyExternalMeetingShareText({
@@ -1090,7 +1092,8 @@ export default function ClassLiveLessons() {
           const matchForcedZoom = primary4567ZoomIfApplicable({
             subject: match.subject,
             className: selectedClass?.name,
-            classLevel: selectedClass?.class_level
+            classLevel: selectedClass?.class_level,
+            storedLink: match.meeting_link || match.join_link
           });
           if (matchForcedZoom) {
             await copyExternalMeetingShareText({
@@ -2768,7 +2771,8 @@ export default function ClassLiveLessons() {
                               primary4567ZoomIfApplicable({
                                 subject: s.subject,
                                 className: cls?.name,
-                                classLevel: cls?.class_level
+                                classLevel: cls?.class_level,
+                                storedLink: s.meeting_link || s.join_link
                               }) || String(s.join_link || s.meeting_link || '').trim();
                             const hasSessionLink = Boolean(sessionLink);
                             const canJoin = s.status === 'scheduled' && hasSessionLink;
@@ -2989,7 +2993,8 @@ export default function ClassLiveLessons() {
                               primary4567ZoomIfApplicable({
                                 subject: s.subject,
                                 className: selectedClass?.name,
-                                classLevel: selectedClass?.class_level
+                                classLevel: selectedClass?.class_level,
+                                storedLink: s.meeting_link || s.join_link
                               }) || String(s.join_link || s.meeting_link || '').trim();
                             return (
                               <div

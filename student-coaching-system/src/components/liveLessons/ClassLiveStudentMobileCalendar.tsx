@@ -168,7 +168,8 @@ export function ClassLiveStudentMobileCalendar({
               primary4567ZoomIfApplicable({
                 subject: s.subject,
                 className,
-                classLevel
+                classLevel,
+                storedLink: s.meeting_link || s.join_link
               }) || String(s.join_link || s.meeting_link || '').trim();
             const canJoin = s.status === 'scheduled' && Boolean(sessionLink);
             const canWatch = hasClassSessionRecordingAccess(s);

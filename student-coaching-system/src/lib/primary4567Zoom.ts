@@ -135,7 +135,10 @@ export function primary4567ZoomIfApplicable(opts?: {
   subject?: unknown;
   className?: unknown;
   classLevel?: unknown;
+  /** Oturumun kayıtlı linki: elle girilmiş Zoom/Meet ise sabit link uygulanmaz. */
+  storedLink?: unknown;
 }): string | null {
+  if (isManualExternalMeetingLink(opts?.storedLink)) return null;
   if (
     (isEtutJoinSubject(opts?.subject) || isDenemeJoinSubject(opts?.subject)) &&
     isLiseYksGrade(opts?.classLevel, opts?.className)
@@ -150,4 +153,11 @@ export function primary4567ZoomIfApplicable(opts?: {
   if (!isPrimary4567Grade(opts?.classLevel, opts?.className)) return null;
   if (!isPrimary4567JoinSubject(opts?.subject)) return null;
   return PRIMARY_4567_ZOOM_URL;
+}
+
+/** Elle kaydedilmiş harici toplantı linki (Zoom/Meet/Teams…) — sabit sınıf Zoom'undan önceliklidir. */
+export function isManualExternalMeetingLink(link: unknown): boolean {
+  const s = String(link ?? '').trim();
+  if (!s) return false;
+  return /zoom\.us|meet\.google|teams\.microsoft|webex\.com|whereby\.com/i.test(s);
 }
