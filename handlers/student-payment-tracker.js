@@ -9,6 +9,48 @@ import {
 import { supabaseAdmin } from '../api/_lib/supabase-admin.js';
 import { classLevelKey, matchesSearch } from '../api/_lib/turkish-search.js';
 import { extraItemsTotal, readExtraItems } from '../api/_lib/private-lesson-fee-extras.js';
+import {
+  monthBoundsYm,
+  scanDeclaredPrivateHoursByStudent,
+  scanPrivateLessonHoursByStudent
+} from '../api/_lib/private-lesson-fee-hours.js';
+
+/**
+ * Elle ders adedi girilmemiş özel ders satırları için, Özel ders ücretleri
+ * ekranıyla aynı kural: sistem ders kaydı, yoksa öğretmen beyanı.
+ * Dönüş: Map<"YYYY-MM|studentId", adet>
+ */
+async function loadAutoPrivateHours(feeRows, inst) {
+  const out = new Map();
+  const months = new Set();
+  for (const f of feeRows) {
+    if (f.hours_override != null) continue;
+    if (!f.student_id) continue;
+    const ym = String(f.period_ym || '');
+    if (/^\d{4}-\d{2}$/.test(ym)) months.add(ym);
+  }
+  await Promise.all(
+    [...months].map(async (ym) => {
+      const b = monthBoundsYm(ym);
+      if (!b) return;
+      const [sys, dec] = await Promise.all([
+        scanPrivateLessonHoursByStudent({ supabase: supabaseAdmin, from: b.from, to: b.to, institutionId: inst }).catch(
+          () => new Map()
+        ),
+        scanDeclaredPrivateHoursByStudent({ supabase: supabaseAdmin, from: b.from, to: b.to, institutionId: inst }).catch(
+          () => new Map()
+        )
+      ]);
+      const ids = new Set([...sys.keys(), ...dec.keys()]);
+      for (const sid of ids) {
+        const sh = Number(sys.get(sid)?.system_hours) || 0;
+        const dh = Number(dec.get(sid)?.declared_hours) || 0;
+        out.set(`${ym}|${sid}`, sh > 0 ? sh : dh);
+      }
+    })
+  );
+  return out;
+}
 
 /**
  * Özel ders ücretleri ekranında girilen aylık tahsilatlar ayrı tabloda durur
@@ -31,6 +73,7 @@ async function loadPrivateLessonFeeRows({ inst, dueFrom, dueTo, accountIds, acco
     throw error;
   }
   const allowed = accountIds ? new Set(accountIds.map(String)) : null;
+  const autoHours = await loadAutoPrivateHours(data || [], inst);
   const out = [];
   for (const f of data || []) {
     const accId = f.payment_account_id ? String(f.payment_account_id) : null;
@@ -39,7 +82,11 @@ async function loadPrivateLessonFeeRows({ inst, dueFrom, dueTo, accountIds, acco
       if (accId ? !allowed.has(accId) : accountType !== 'bank') continue;
     }
     const unit = Number(f.unit_price_tl) || 0;
-    const hours = f.hours_override != null ? Number(f.hours_override) || 0 : 0;
+    // Elle girilen adet > sistem ders kaydı > öğretmen beyanı (Özel ders ekranıyla aynı)
+    const hours =
+      f.hours_override != null
+        ? Number(f.hours_override) || 0
+        : Number(autoHours.get(`${String(f.period_ym || '')}|${String(f.student_id || '')}`)) || 0;
     const extras = extraItemsTotal(readExtraItems(f.extra_items));
     const collected = Number(f.amount_collected_tl) || 0;
     const total = Math.round(Math.max(hours * unit + extras, collected) * 100) / 100;
