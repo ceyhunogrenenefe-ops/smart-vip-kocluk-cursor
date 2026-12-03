@@ -7,6 +7,7 @@ import { supabaseAdmin } from './supabase-admin.js';
 import { getIstanbulDateString, addCalendarDaysYmd } from './istanbul-time.js';
 import { normalizePhoneToE164 } from './phone-whatsapp.js';
 import { sendPlainViaMessageService } from './message-service.js';
+import { studentRowIsInactive } from './student-messaging-mute.js';
 import { isMissingTableError } from './supabase-schema.js';
 import {
   linksForInstitution,
@@ -148,11 +149,15 @@ async function loadSlotLinks(classIds) {
 export async function resolveNotifyAudience(institutionId, targets, linksByRoom = {}) {
   const { data: allStudents, error } = await supabaseAdmin
     .from('students')
-    .select('id, name, class_level, phone, parent_phone')
+    .select('id, name, class_level, phone, parent_phone, enrollment_status, deleted_at')
     .eq('institution_id', institutionId)
     .limit(5000);
   if (error) throw error;
-  const byId = new Map((allStudents || []).map((s) => [String(s.id), s]));
+  // Pasif / silinmiş öğrenci hiçbir hedeften (sınıf, kademe, tek tek) kitleye girmez.
+  // Kuyrukta bekleyen satırları da processDenemeExamNotify "secimden_cikti" diye iptal eder.
+  const byId = new Map(
+    (allStudents || []).filter((s) => !studentRowIsInactive(s)).map((s) => [String(s.id), s])
+  );
   const picked = [];
 
   const classTargets = (targets || []).filter((t) => t.kind === 'class' && t.class_id);
@@ -310,11 +315,12 @@ async function loadResults(studentIds, exams) {
   return out;
 }
 
-async function defaultSend(phone, message) {
+async function defaultSend(phone, message, { allowInactiveRecipient = false } = {}) {
   return sendPlainViaMessageService({
     phone,
     message,
-    notificationType: 'deneme_exam_notify'
+    notificationType: 'deneme_exam_notify',
+    allowInactiveRecipient
   });
 }
 
@@ -512,7 +518,7 @@ export async function sendNotifyTest({ institutionId, step, phone, settings }) {
   const message = sampleNotifyMessage(settings, step);
   const to = normalizePhoneToE164(phone || settings.test_phone);
   if (!to) return { ok: false, error: 'test_phone_missing', message };
-  const sent = await defaultSend(to, message);
+  const sent = await defaultSend(to, message, { allowInactiveRecipient: true });
   await supabaseAdmin.from('deneme_exam_notify_sends').delete().match({
     institution_id: institutionId,
     exam_id: '__test__',

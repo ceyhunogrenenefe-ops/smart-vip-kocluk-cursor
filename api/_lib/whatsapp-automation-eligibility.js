@@ -2,6 +2,7 @@
  * Otomatik WhatsApp cron mesajları — öğrenci + kurum bayrakları.
  * Kolon yoksa (eski DB) varsayılan: gönderime izin ver.
  */
+import { studentRowIsInactive } from './student-messaging-mute.js';
 
 export async function loadInstitutionWhatsappAutomationMap(supabaseAdmin) {
   const map = new Map();
@@ -24,6 +25,8 @@ export async function loadInstitutionWhatsappAutomationMap(supabaseAdmin) {
 
 export function studentAllowsWhatsappAutomation(studentRow, institutionFlags) {
   if (!studentRow) return false;
+  // Pasif / silinmiş öğrenci (satırda enrollment_status / deleted_at seçildiyse)
+  if (studentRowIsInactive(studentRow)) return false;
   if (studentRow.whatsapp_automation_enabled === false) return false;
   const iid = String(studentRow.institution_id || '').trim();
   if (iid && institutionFlags instanceof Map && institutionFlags.has(iid)) {
