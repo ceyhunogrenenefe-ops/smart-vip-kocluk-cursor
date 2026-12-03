@@ -99,6 +99,20 @@ export async function sendNotification(opts) {
     return fail('UNKNOWN_NOTIFICATION_TYPE', 'unknown_notification_type', 'none');
   }
 
+  // Pasif / silinmiş öğrenciye otomatik mesaj gitmesin. Deneme bildirimi,
+  // randevu, ders hatırlatması gibi işler buraya doğrudan gelir; kontrol
+  // yalnızca üst sarmalayıcılarda olunca bu yollar atlanıyordu.
+  // Test gönderimi (ayar ekranındaki "test et") allowInactiveRecipient ile geçer.
+  if (!opts.allowInactiveRecipient) {
+    const { isAutomationMutedPhone } = await import('./student-messaging-mute.js');
+    if (await isAutomationMutedPhone(phone)) {
+      return {
+        ...fail('STUDENT_INACTIVE', 'Ogrenci pasif — otomatik mesaj gonderilmedi.', 'none'),
+        skipped: true
+      };
+    }
+  }
+
   const text =
     String(opts.plainText || '').trim() ||
     (templateRow?.content ? renderMessageTemplate(String(templateRow.content), vars).trim() : '');
@@ -342,12 +356,20 @@ export async function sendAutomationViaMessageService({
   });
 }
 
-export async function sendPlainViaMessageService({ phone, message, notificationType, coachId, coachUserId }) {
+export async function sendPlainViaMessageService({
+  phone,
+  message,
+  notificationType,
+  coachId,
+  coachUserId,
+  allowInactiveRecipient = false
+}) {
   return sendNotification({
     notificationType,
     phone,
     plainText: message,
     coachId,
-    coachUserId
+    coachUserId,
+    allowInactiveRecipient
   });
 }

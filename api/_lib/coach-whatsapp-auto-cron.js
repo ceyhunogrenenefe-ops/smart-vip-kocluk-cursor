@@ -154,7 +154,7 @@ export async function runCoachWhatsappAutoCron(opts = {}) {
 
     const { data: students, error: stErr } = await supabaseAdmin
       .from('students')
-      .select('id,name,phone,parent_phone,coach_id,institution_id,whatsapp_automation_enabled')
+      .select('id,name,phone,parent_phone,coach_id,institution_id,whatsapp_automation_enabled,enrollment_status,deleted_at')
       .eq('coach_id', schedule.coach_id);
 
     if (stErr) {

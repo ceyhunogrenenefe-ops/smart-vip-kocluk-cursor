@@ -55,6 +55,60 @@ function rowPhoneKeys(row) {
   return out;
 }
 
+/**
+ * Susturulacak numaralar (saf fonksiyon — test edilir).
+ *
+ * Bir numara SADECE pasif/silinmiş öğrencilere aitse susar. Aynı numara aktif
+ * bir öğrencide (kardeş) ya da aktif bir personelde (öğretmen, koç, yönetici —
+ * öğretmenin çocuğu ya da kendisi öğrenci kaydında olabiliyor) geçiyorsa susmaz.
+ */
+export function buildMutedPhoneKeys(students = [], activeStaff = []) {
+  const inactive = new Set();
+  const active = new Set();
+  for (const row of students || []) {
+    const target = studentRowIsInactive(row) ? inactive : active;
+    for (const key of rowPhoneKeys(row)) target.add(key);
+  }
+  for (const user of activeStaff || []) {
+    if (!user || user.is_active === false) continue;
+    const key = phoneKey(user.phone);
+    if (key) active.add(key);
+  }
+  for (const key of active) inactive.delete(key);
+  return inactive;
+}
+
+async function loadAllStudentsForMute() {
+  const all = [];
+  // Supabase tek seferde en fazla 1000 satır döndürür; sayfalayarak oku
+  for (let from = 0; from < 50000; from += 1000) {
+    const { data, error } = await supabaseAdmin
+      .from('students')
+      .select('id, enrollment_status, deleted_at, phone, parent_phone')
+      .order('id', { ascending: true })
+      .range(from, from + 999);
+    if (error) throw error;
+    all.push(...(data || []));
+    if (!data || data.length < 1000) break;
+  }
+  return all;
+}
+
+async function loadActiveStaffForMute() {
+  try {
+    const { data, error } = await supabaseAdmin
+      .from('users')
+      .select('id, role, is_active, phone')
+      .neq('role', 'student')
+      .limit(5000);
+    if (error) throw error;
+    return data || [];
+  } catch (e) {
+    console.warn('[student-mute] personel listesi okunamadı:', errorMessage(e));
+    return [];
+  }
+}
+
 let cache = { at: 0, muted: new Set() };
 const CACHE_MS = 60_000;
 
@@ -62,22 +116,10 @@ const CACHE_MS = 60_000;
 export async function loadMutedPhoneKeys({ force = false } = {}) {
   if (!force && Date.now() - cache.at < CACHE_MS) return cache.muted;
   try {
-    const { data, error } = await supabaseAdmin
-      .from('students')
-      .select('id, enrollment_status, deleted_at, phone, parent_phone');
-    if (error) throw error;
-
-    const inactive = new Set();
-    const active = new Set();
-    for (const row of data || []) {
-      const target = studentRowIsInactive(row) ? inactive : active;
-      for (const key of rowPhoneKeys(row)) target.add(key);
-    }
-    // Aktif bir öğrencide de geçen numara susturulmaz (kardeş)
-    for (const key of active) inactive.delete(key);
-
-    cache = { at: Date.now(), muted: inactive };
-    return inactive;
+    const [students, staff] = await Promise.all([loadAllStudentsForMute(), loadActiveStaffForMute()]);
+    const muted = buildMutedPhoneKeys(students, staff);
+    cache = { at: Date.now(), muted };
+    return muted;
   } catch (e) {
     console.warn('[student-mute] liste okunamadı:', errorMessage(e));
     // Okuyamazsak kimseyi susturma: mevcut davranış bozulmasın
