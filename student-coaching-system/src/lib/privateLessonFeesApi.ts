@@ -1,5 +1,5 @@
 import { apiFetch } from './session';
-import { formatLessonUnits } from './groupLessonPaymentUnits';
+import { formatLessonUnits, LESSON_DURATION_MINUTES } from './groupLessonPaymentUnits';
 
 export type PrivateLessonFeeStatus = 'unpaid' | 'partial' | 'paid';
 
@@ -232,14 +232,24 @@ export type PrivateLessonFeeLessonGroup = {
 const roundTl = (n: number) => Math.round((Number(n) || 0) * 100) / 100;
 const normKey = (s: string | null | undefined) => String(s || '').trim().toLocaleLowerCase('tr');
 
+/** Ders adedi → "4 saat" / "3 saat 20 dk" / "40 dk" (1 ders = 40 dk) */
+export function formatLessonDuration(units: number): string {
+  const dk = Math.round((Number(units) || 0) * LESSON_DURATION_MINUTES);
+  if (dk <= 0) return '0 dk';
+  const saat = Math.floor(dk / 60);
+  const kalan = dk % 60;
+  if (!saat) return `${kalan} dk`;
+  return kalan ? `${saat} saat ${kalan} dk` : `${saat} saat`;
+}
+
 /**
- * Özel dersleri öğretmen + branş bazında gruplar.
+ * Özel dersleri öğretmen + branş bazında gruplar; her öğretmenin o ay
+ * YAPTIĞI ders adedi (ders kaydı, yoksa beyan) her zaman yazılır.
  *
- * Ders adedi satırın kaynağına göre alınır (ders kaydı / beyan). Elle girilen
- * toplam adet öğretmen dağılımıyla tutmuyorsa:
- *  - tek öğretmen varsa toplam adet ona yazılır,
- *  - birden çok öğretmen varsa adlar listelenir, adet/tutar yalnız toplamda verilir
- *    (veliye uydurma bir dağılım gösterilmez).
+ * Öğretmen başına tutar yalnız öğretmen adetlerinin toplamı faturalanan
+ * toplam adetle tuttuğunda yazılır; elle düzeltilmiş ve tutmayan satırda
+ * öğretmen adetleri gösterilir, tutar yalnız toplam satırında kalır
+ * (veliye toplamı tutmayan kalemler gösterilmez).
  */
 export function buildPrivateLessonGroups(input: {
   teachers: PrivateLessonFeeTeacher[];
@@ -251,14 +261,22 @@ export function buildPrivateLessonGroups(input: {
   const unit = Number(input.unitPriceTl) || 0;
   if (totalUnits <= 0) return [];
   const teachers = input.teachers || [];
-  const pick = (t: PrivateLessonFeeTeacher, src: 'system' | 'declaration') =>
-    Number(src === 'declaration' ? t.declared_hours : t.hours) || 0;
-  const sumOf = (src: 'system' | 'declaration') => teachers.reduce((a, t) => a + pick(t, src), 0);
+  type Src = 'system' | 'declaration' | 'best';
+  const pick = (t: PrivateLessonFeeTeacher, src: Src) => {
+    const sys = Number(t.hours) || 0;
+    const dec = Number(t.declared_hours) || 0;
+    if (src === 'system') return sys;
+    if (src === 'declaration') return dec;
+    return sys > 0 ? sys : dec;
+  };
+  const sumOf = (src: Src) => teachers.reduce((a, t) => a + pick(t, src), 0);
 
-  // Hangi kaynak toplamla tutuyor?
-  const preferred: Array<'system' | 'declaration'> =
-    input.hoursSource === 'declaration' ? ['declaration', 'system'] : ['system', 'declaration'];
-  const source = preferred.find((src) => Math.abs(sumOf(src) - totalUnits) < 0.01);
+  // Toplamla tutan kaynak varsa o; yoksa her öğretmenin kendi kaydı (yoksa beyanı)
+  const preferred: Src[] =
+    input.hoursSource === 'declaration' ? ['declaration', 'system', 'best'] : ['system', 'declaration', 'best'];
+  const matching = preferred.find((src) => Math.abs(sumOf(src) - totalUnits) < 0.01);
+  const source: Src = matching || 'best';
+  const consistent = Boolean(matching);
 
   // Aynı öğretmen + aynı branş tek satır
   const merged = new Map<string, PrivateLessonFeeLessonGroup>();
@@ -274,21 +292,22 @@ export function buildPrivateLessonGroups(input: {
     order.push(k);
   };
 
-  if (source) {
-    for (const t of teachers) {
-      const u = pick(t, source);
-      if (u > 0) add(t.teacher_name, t.branch || null, u);
-    }
+  const active = teachers.filter((t) => pick(t, source) > 0);
+  if (active.length) {
+    for (const t of active) add(t.teacher_name, t.branch || null, pick(t, source));
+  } else if (teachers.length === 1) {
+    // Kayıt/beyan yok, tek öğretmen: faturalanan adet onundur
+    add(teachers[0].teacher_name, teachers[0].branch || null, totalUnits);
   } else {
-    const active = teachers.filter((t) => (Number(t.hours) || 0) > 0 || (Number(t.declared_hours) || 0) > 0);
-    const list = active.length ? active : teachers;
-    if (list.length === 1) add(list[0].teacher_name, list[0].branch || null, totalUnits);
-    else for (const t of list) add(t.teacher_name, t.branch || null, null);
+    for (const t of teachers) add(t.teacher_name, t.branch || null, null);
   }
+  const allKnown = order.every((k) => merged.get(k)!.units != null);
+  const sum = order.reduce((a, k) => a + (merged.get(k)!.units || 0), 0);
+  const priced = allKnown && (consistent || Math.abs(sum - totalUnits) < 0.01);
 
   return order.map((k) => {
     const g = merged.get(k)!;
-    return { ...g, amountTl: g.units != null ? roundTl(g.units * unit) : null };
+    return { ...g, amountTl: priced && g.units != null ? roundTl(g.units * unit) : null };
   });
 }
 
@@ -362,14 +381,17 @@ export function buildPrivateLessonFeeWhatsAppMessage(input: PrivateLessonFeeWhat
     const groups = input.lessonGroups || [];
     for (const g of groups) {
       const ad = g.branch ? `${g.teacherName} – ${g.branch}` : g.teacherName;
-      if (g.units != null && g.amountTl != null) {
-        out.push(`• ${ad}: ${formatLessonUnits(g.units)} ders – ${tl(g.amountTl)}`);
+      if (g.units != null) {
+        const sure = `${formatLessonUnits(g.units)} ders (${formatLessonDuration(g.units)})`;
+        out.push(g.amountTl != null ? `• ${ad}: ${sure} – ${tl(g.amountTl)}` : `• ${ad}: ${sure}`);
       } else {
         out.push(`• ${ad}`);
       }
     }
-    if (unitPrice > 0) out.push(`Ders birim ücreti: ${tl(unitPrice)}`);
-    out.push(`Özel ders toplamı: ${formatLessonUnits(units)} ders – ${tl(lessonTotal)}`);
+    if (unitPrice > 0) out.push(`Ders birim ücreti: ${tl(unitPrice)} (1 ders = ${LESSON_DURATION_MINUTES} dk)`);
+    out.push(
+      `Özel ders toplamı: ${formatLessonUnits(units)} ders (${formatLessonDuration(units)}) – ${tl(lessonTotal)}`
+    );
   }
 
   // 2) Ek ödemeler
