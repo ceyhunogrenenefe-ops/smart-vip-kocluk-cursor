@@ -1,5 +1,6 @@
 import React, { useCallback, useEffect, useMemo, useState } from 'react';
 import {
+  AlertTriangle,
   Building2,
   GraduationCap,
   Loader2,
@@ -27,6 +28,8 @@ import { classLevelKey, foldTr, matchesSearch } from '../../lib/turkishSearch';
 import { addPaymentToNotes, clearPaymentsInNotes, paymentLines } from '../../lib/privateLessonPaymentHistory';
 import {
   buildPrivateLessonFeeWhatsAppMessage,
+  buildPrivateLessonGroups,
+  formatPrivateLessonMonthLabel,
   deletePrivateLessonFee,
   fetchPrivateLessonFees,
   formatPaymentAccountLabel,
@@ -35,6 +38,7 @@ import {
   PRIVATE_LESSON_FEE_EXTRA_KINDS,
   upsertPrivateLessonFee,
   type PrivateLessonFeeExtraKind,
+  type PrivateLessonFeePastDebt,
   type PrivateLessonFeeRow,
   type PrivateLessonFeeStatus,
   type PrivateLessonFeeSummary
@@ -178,22 +182,47 @@ type WaPaymentModalState = {
   userEditedMessage: boolean;
 };
 
+/**
+ * Veli mesajı — tüm değerler ekrandaki satırdan (kaydedilmemiş düzenlemeler
+ * dahil) dinamik alınır. Geçmiş dönem borcu yalnız `pastDebts` verilirse,
+ * yani kullanıcı "mesaja dahil et" seçeneğini işaretlediyse eklenir.
+ */
 function buildWaMessageForRow(
   row: PrivateLessonFeeRow,
   draft: Draft,
   monthYm: string,
-  accounts: PaymentAccount[]
+  accounts: PaymentAccount[],
+  extraKinds: PrivateLessonFeeExtraKind[],
+  pastDebts: PrivateLessonFeePastDebt[]
 ) {
   const acc = paymentAccountFromDraft(draft, row, accounts);
+  const units = Number(draft.hours) || 0;
+  const unitPrice = Number(draft.unit_price_tl) || 0;
   return buildPrivateLessonFeeWhatsAppMessage({
     parentName: row.parent_name,
     studentName: row.student_name,
     periodYm: monthYm,
-    lessonHours: Number(draft.hours) || 0,
-    unitPriceTl: Number(draft.unit_price_tl) || 0,
+    lessonHours: units,
+    unitPriceTl: unitPrice,
+    lessonGroups: buildPrivateLessonGroups({
+      teachers: row.teachers || [],
+      hoursSource: row.hours_source,
+      totalUnits: units,
+      unitPriceTl: unitPrice
+    }),
+    extras: draft.extras.map((e) => ({
+      label: e.label || extraKinds.find((k) => k.id === e.kind)?.label || 'Ek ödeme',
+      quantity: Number(e.quantity) || 0,
+      unit: kalemBirimi(extraKinds, e.kind),
+      amountTl: kurusla((Number(e.quantity) || 0) * (Number(e.unit_price_tl) || 0))
+    })),
+    pastDebts: pastDebts.map((d) => ({ periodYm: d.period_ym, remainingTl: Number(d.remaining_tl) || 0 })),
+    collectedTl: Number(draft.amount_collected_tl) || 0,
     totalTl: liveTotal(draft),
     bankName: acc?.bank_name,
-    iban: acc?.iban
+    accountHolder: acc?.account_holder,
+    iban: acc?.iban,
+    accountLabel: acc?.label
   });
 }
 
@@ -241,6 +270,11 @@ export default function PrivateLessonFeesPanel() {
   const [extAccountId, setExtAccountId] = useState('');
   const [extStatus, setExtStatus] = useState<PrivateLessonFeeStatus>('unpaid');
   const [waModal, setWaModal] = useState<WaPaymentModalState | null>(null);
+  /**
+   * "Geçmiş dönem borcunu mesaja dahil et" — satır bazında, varsayılan KAPALI.
+   * Yalnız mesajı etkiler; hiçbir kayda yazılmaz.
+   */
+  const [includePastDebt, setIncludePastDebt] = useState<Record<string, boolean>>({});
   const [bankAccountsOpen, setBankAccountsOpen] = useState(false);
 
   const refreshBankAccounts = useCallback(async () => {
@@ -259,7 +293,14 @@ export default function PrivateLessonFeesPanel() {
       const months = month === ALL_MONTHS ? monthOptions() : [month];
       const [packs, accPack] = await Promise.all([
         Promise.all(
-          months.map((m) => fetchPrivateLessonFees({ month: m, institutionId: institutionId || undefined }))
+          months.map((m) =>
+            fetchPrivateLessonFees({
+              month: m,
+              institutionId: institutionId || undefined,
+              // Tek ayda borçlar sunucudan; "Tüm aylar"da zaten yüklü satırlardan çıkarılır
+              pastDebts: months.length === 1
+            })
+          )
         ),
         listPaymentAccounts(institutionId || undefined, 'bank').catch(() => ({ data: [] as PaymentAccount[] }))
       ]);
@@ -274,6 +315,7 @@ export default function PrivateLessonFeesPanel() {
           pk.rows.map((r) => ({
             ...r,
             period_ym: pk.month,
+            base_row_key: privateLessonFeeRowKey(r),
             row_key: multi ? `${pk.month}|${privateLessonFeeRowKey(r)}` : privateLessonFeeRowKey(r)
           }))
         ),
@@ -297,6 +339,7 @@ export default function PrivateLessonFeesPanel() {
       const next: Record<string, Draft> = {};
       for (const row of data.rows) next[privateLessonFeeRowKey(row)] = draftFromRow(row);
       setDrafts(next);
+      setIncludePastDebt({});
     } catch (e) {
       toast.error(e instanceof Error ? e.message : 'Liste yüklenemedi');
       setRows([]);
@@ -334,14 +377,67 @@ export default function PrivateLessonFeesPanel() {
     [rows, q, filterClass, filterStudent, filterStatus, drafts]
   );
 
+  /**
+   * Satırın önceki aylardan kalan borçları.
+   * Tek ay görünümünde sunucudan gelir; "Tüm aylar"da yüklü satırlardan, yalnız
+   * satırın ayından ÖNCEKİ aylar alınarak çıkarılır (aynı ay iki kez sayılmaz).
+   */
+  const pastDebtsFor = useCallback(
+    (row: PrivateLessonFeeRow): PrivateLessonFeePastDebt[] => {
+      if (Array.isArray(row.past_debts)) return row.past_debts;
+      if (!isAllMonths || !row.period_ym) return [];
+      const base = row.base_row_key || privateLessonFeeRowKey(row);
+      const seen = new Set<string>();
+      const out: PrivateLessonFeePastDebt[] = [];
+      for (const r of rows) {
+        const ym = r.period_ym || '';
+        if (!ym || ym >= row.period_ym || seen.has(ym)) continue;
+        if ((r.base_row_key || '') !== base) continue;
+        if (String(r.collection_status) === 'paid') continue;
+        const kalan = kurusla(Number(r.remaining_tl) || 0);
+        if (kalan <= 0) continue;
+        seen.add(ym);
+        out.push({
+          period_ym: ym,
+          total_tl: Number(r.total_tl) || 0,
+          collected_tl: Number(r.amount_collected_tl) || 0,
+          remaining_tl: kalan,
+          collection_status: String(r.collection_status || '')
+        });
+      }
+      return out.sort((a, b) => a.period_ym.localeCompare(b.period_ym));
+    },
+    [isAllMonths, rows]
+  );
+
+  /** Mesaja girecek geçmiş borçlar: yalnız kullanıcı işaretlediyse */
+  const selectedPastDebts = useCallback(
+    (row: PrivateLessonFeeRow) =>
+      includePastDebt[privateLessonFeeRowKey(row)] ? pastDebtsFor(row) : [],
+    [includePastDebt, pastDebtsFor]
+  );
+
   useEffect(() => {
     if (!waModal?.rowKey || waModal.userEditedMessage) return;
     const row = rows.find((r) => privateLessonFeeRowKey(r) === waModal.rowKey);
     const draft = drafts[waModal.rowKey];
     if (!row || !draft) return;
-    const next = buildWaMessageForRow(row, draft, row.period_ym || entryMonth, accounts);
+    const next = buildWaMessageForRow(
+      row,
+      draft,
+      row.period_ym || entryMonth,
+      accounts,
+      extraKinds,
+      selectedPastDebts(row)
+    );
     setWaModal((m) => (m && m.message !== next ? { ...m, message: next } : m));
-  }, [accounts, drafts, entryMonth, rows, waModal?.rowKey, waModal?.userEditedMessage]);
+  }, [accounts, drafts, entryMonth, extraKinds, rows, selectedPastDebts, waModal?.rowKey, waModal?.userEditedMessage]);
+
+  /** Onay kutusu değişince mesaj yeniden kurulur (elle düzenleme varsa da) */
+  const togglePastDebt = (key: string, value: boolean) => {
+    setIncludePastDebt((prev) => ({ ...prev, [key]: value }));
+    setWaModal((m) => (m && m.rowKey === key ? { ...m, userEditedMessage: false } : m));
+  };
 
   const patchDraft = (key: string, patch: Partial<Draft>) => {
     setDrafts((prev) => {
@@ -363,7 +459,14 @@ export default function PrivateLessonFeesPanel() {
       rowKey,
       rowLabel: row.student_name,
       phone,
-      message: buildWaMessageForRow(row, draft, row.period_ym || entryMonth, accounts),
+      message: buildWaMessageForRow(
+        row,
+        draft,
+        row.period_ym || entryMonth,
+        accounts,
+        extraKinds,
+        selectedPastDebts(row)
+      ),
       userEditedMessage: false
     });
   };
@@ -963,6 +1066,8 @@ export default function PrivateLessonFeesPanel() {
             const canDelete = Boolean(row.fee_row_id) || Boolean(row.is_external);
             const seciliBanka = paymentAccountFromDraft(draft, row, accounts);
             const seciliIban = formatIbanPreview(seciliBanka?.iban);
+            const pastDebts = pastDebtsFor(row);
+            const pastDebtSum = kurusla(pastDebts.reduce((a, d) => a + (Number(d.remaining_tl) || 0), 0));
             return (
               <div
                 key={key}
@@ -1196,6 +1301,34 @@ export default function PrivateLessonFeesPanel() {
                   </label>
                 </div>
 
+                {pastDebts.length ? (
+                  <div className="mt-3 rounded-xl border border-rose-300 bg-rose-50 p-2.5 text-rose-800 dark:border-rose-900 dark:bg-rose-950/40 dark:text-rose-200">
+                    <p className="flex items-start gap-1.5 text-xs font-semibold">
+                      <AlertTriangle className="mt-0.5 h-3.5 w-3.5 shrink-0" />
+                      <span>
+                        Geçmiş dönem borcu: {formatTryAmount(pastDebtSum)} ₺
+                        <span className="block font-normal">
+                          {pastDebts
+                            .map(
+                              (d) =>
+                                `${formatPrivateLessonMonthLabel(d.period_ym)} — ${formatTryAmount(d.remaining_tl)} ₺ kalan`
+                            )
+                            .join(' · ')}
+                        </span>
+                      </span>
+                    </p>
+                    <label className="mt-1.5 flex cursor-pointer items-center gap-1.5 text-[11px] font-medium">
+                      <input
+                        type="checkbox"
+                        checked={Boolean(includePastDebt[key])}
+                        onChange={(e) => togglePastDebt(key, e.target.checked)}
+                        className="h-3.5 w-3.5 rounded border-rose-300 text-rose-600"
+                      />
+                      Geçmiş dönem borcunu mesaja dahil et
+                    </label>
+                  </div>
+                ) : null}
+
                 {/*
                   Ders dışı kalemler: öğrenci yalnız özel ders almıyor; rehberlik,
                   deneme, kaynak gibi kalemler de aynı veli hesabına giriyor.
@@ -1222,7 +1355,7 @@ export default function PrivateLessonFeesPanel() {
 
                   {draft.extras.length === 0 ? (
                     <p className="mt-1 text-[11px] text-slate-400">
-                      Rehberlik, deneme, kaynak gibi ders dışı ücretleri buradan ekleyin.
+                      Grup dersi, deneme kulübü, eğitim koçluğu gibi ek ücretleri buradan ekleyin.
                     </p>
                   ) : (
                     <div className="mt-2 space-y-1.5">
@@ -1568,6 +1701,28 @@ export default function PrivateLessonFeesPanel() {
                   className="mt-1 w-full rounded-lg border border-slate-200 px-2.5 py-2 text-sm dark:border-slate-600 dark:bg-slate-950"
                 />
               </label>
+              {(() => {
+                const r = rows.find((x) => privateLessonFeeRowKey(x) === waModal.rowKey);
+                const borclar = r ? pastDebtsFor(r) : [];
+                if (!borclar.length) return null;
+                const toplam = kurusla(borclar.reduce((a, d) => a + (Number(d.remaining_tl) || 0), 0));
+                return (
+                  <label className="flex cursor-pointer items-start gap-2 rounded-lg border border-rose-300 bg-rose-50 px-2.5 py-2 text-xs font-medium text-rose-800 dark:border-rose-900 dark:bg-rose-950/40 dark:text-rose-200">
+                    <input
+                      type="checkbox"
+                      checked={Boolean(includePastDebt[waModal.rowKey])}
+                      onChange={(e) => togglePastDebt(waModal.rowKey, e.target.checked)}
+                      className="mt-0.5 h-3.5 w-3.5 rounded border-rose-300 text-rose-600"
+                    />
+                    <span>
+                      Geçmiş dönem borcunu mesaja dahil et ({formatTryAmount(toplam)} ₺)
+                      <span className="block font-normal">
+                        {borclar.map((d) => formatPrivateLessonMonthLabel(d.period_ym)).join(', ')}
+                      </span>
+                    </span>
+                  </label>
+                );
+              })()}
               <label className="block text-xs font-medium text-slate-600 dark:text-slate-300">
                 Mesaj (düzenleyebilirsiniz)
                 <textarea
@@ -1582,8 +1737,8 @@ export default function PrivateLessonFeesPanel() {
                 />
               </label>
               <p className="text-[11px] text-slate-500">
-                Banka hesabı satırda seçiliyse ad ve IBAN (hesap kartında kayıtlı) mesaja eklenir. IBAN&apos;ı üstteki
-                «Banka hesapları (IBAN)» ile bir kez girin; sonra her mesajda otomatik gelir.
+                Banka hesabı satırda seçiliyse banka, hesap sahibi ve IBAN mesaja eklenir; seçilmemişse banka bölümü
+                mesajda yer almaz. IBAN&apos;ı üstteki «Banka hesapları (IBAN)» ile bir kez girin.
               </p>
             </div>
             <div className="flex flex-wrap justify-end gap-2 border-t border-slate-200 px-4 py-3 dark:border-slate-700">

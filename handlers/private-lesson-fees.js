@@ -23,6 +23,7 @@ import {
   monthBoundsYm,
   scanDeclaredPrivateHoursByStudent,
   scanPrivateLessonHoursByStudent,
+  scanPrivateLessonUnitsByStudentMonth,
   unitsToMinutes
 } from '../api/_lib/private-lesson-fee-hours.js';
 import {
@@ -31,10 +32,22 @@ import {
   normalizeExtraItems,
   readExtraItems
 } from '../api/_lib/private-lesson-fee-extras.js';
+import {
+  collectPastDebts,
+  deriveFeeStatus,
+  FEE_STATUSES,
+  feeRowKey,
+  pastDebtTotal,
+  previousYm,
+  resolveFeeAmounts,
+  shiftYm
+} from '../api/_lib/private-lesson-fee-debts.js';
 
 const jsonError = (res, status, error, extra) => res.status(status).json({ error, ...extra });
 const YM_RE = /^\d{4}-\d{2}$/;
-const STATUSES = new Set(['unpaid', 'partial', 'paid']);
+const STATUSES = FEE_STATUSES;
+/** Geçmiş dönem borcu en fazla bu kadar ay geriye bakar */
+const PAST_DEBT_LOOKBACK_MONTHS = 12;
 const SQL_HINT = 'sql/2026-09-11-private-lesson-fees-external-bank.sql';
 const EXTRAS_SQL_HINT = 'sql/2026-10-07-private-lesson-fee-extra-items.sql';
 
@@ -60,21 +73,144 @@ function scopeInstitution(actor, roleSet, queryInst) {
   return actor.institution_id || null;
 }
 
-function deriveStatus(collected, total) {
-  const c = money(collected);
-  const t = money(total);
-  if (c <= 0) return 'unpaid';
-  if (t > 0 && c + 0.009 >= t) return 'paid';
-  return 'partial';
+const deriveStatus = deriveFeeStatus;
+const rowKey = feeRowKey;
+
+/**
+ * Öğretmen branşı — veli mesajında "Öğretmen – Branş" yazılabilsin diye.
+ * Öncelik: öğrenci–öğretmen paketindeki ders (student_teacher_lesson_quota.subject)
+ * > öğretmen vitrin profilindeki branş > soru-yardım profilindeki branşlar.
+ * Tablolardan biri yoksa sessizce atlanır; branş boş kalırsa mesajda yalnız ad yazar.
+ *
+ * @returns {Promise<{ pair: Map<string,string>, teacher: Map<string,string> }>}
+ *          pair: `${studentId}|${teacherId}` → branş, teacher: teacherId → branş
+ */
+async function loadTeacherBranches(studentIds, teacherIds) {
+  const pair = new Map();
+  const teacher = new Map();
+  const sids = [...new Set((studentIds || []).map((x) => String(x || '').trim()).filter(Boolean))];
+  const tids = [...new Set((teacherIds || []).map((x) => String(x || '').trim()).filter(Boolean))];
+  if (!tids.length) return { pair, teacher };
+  const clean = (v) => String(v || '').trim();
+
+  try {
+    if (sids.length) {
+      const { data, error } = await supabaseAdmin
+        .from('student_teacher_lesson_quota')
+        .select('student_id,teacher_id,subject')
+        .in('teacher_id', tids)
+        .in('student_id', sids)
+        .limit(8000);
+      if (!error) {
+        for (const r of data || []) {
+          const subject = clean(r.subject);
+          if (subject) pair.set(`${clean(r.student_id)}|${clean(r.teacher_id)}`, subject);
+        }
+      }
+    }
+  } catch (e) {
+    console.warn('[private-lesson-fees] paket branşı:', errorMessage(e));
+  }
+
+  try {
+    const { data, error } = await supabaseAdmin
+      .from('teacher_profiles')
+      .select('user_id,branch')
+      .in('user_id', tids);
+    if (!error) {
+      for (const r of data || []) {
+        const b = clean(r.branch);
+        if (b) teacher.set(clean(r.user_id), b);
+      }
+    }
+  } catch (e) {
+    console.warn('[private-lesson-fees] profil branşı:', errorMessage(e));
+  }
+
+  const missing = tids.filter((t) => !teacher.has(t));
+  if (missing.length) {
+    try {
+      const { data, error } = await supabaseAdmin
+        .from('question_help_teacher_profiles')
+        .select('user_id,branches')
+        .in('user_id', missing);
+      if (!error) {
+        for (const r of data || []) {
+          const list = Array.isArray(r.branches) ? r.branches.map(clean).filter(Boolean) : [];
+          if (list.length) teacher.set(clean(r.user_id), list.join(' / '));
+        }
+      }
+    } catch (e) {
+      console.warn('[private-lesson-fees] soru-yardım branşı:', errorMessage(e));
+    }
+  }
+  return { pair, teacher };
 }
 
-function rowKey(feeOrParts) {
-  const sid = String(feeOrParts.student_id || '').trim();
-  if (sid) return `s:${sid}`;
-  const name = String(feeOrParts.external_student_name || '').trim().toLocaleLowerCase('tr');
-  if (name) return `e:${name}`;
-  const id = String(feeOrParts.id || feeOrParts.fee_row_id || '').trim();
-  return id ? `id:${id}` : '';
+/**
+ * Önceki aylardan kalan borçlar — öğrenci anahtarı → borç listesi.
+ * Yalnızca okunur; hiçbir tabloya yazılmaz (borç o ayın kendi satırında kalır).
+ */
+async function loadPastDebts(institutionId, periodYm) {
+  const lastYm = previousYm(periodYm);
+  const firstYm = shiftYm(periodYm, PAST_DEBT_LOOKBACK_MONTHS);
+  if (!lastYm || !firstYm) return new Map();
+
+  let q = supabaseAdmin
+    .from('private_lesson_monthly_fees')
+    .select('*')
+    .gte('period_ym', firstYm)
+    .lte('period_ym', lastYm)
+    .limit(10000);
+  if (institutionId) {
+    q = q.or(`institution_id.eq.${institutionId},institution_id.is.null`);
+  }
+  const { data: feeRows, error } = await q;
+  if (error) {
+    if (feesSchemaMissing(error)) return new Map();
+    throw error;
+  }
+  if (!feeRows?.length) return new Map();
+
+  // Ders adedi yalnız elle girilmemiş sistem öğrencileri için taranır
+  const needUnits = feeRows.filter(
+    (f) => String(f.student_id || '').trim() && f.hours_override == null
+  );
+  const lastBounds = monthBoundsYm(lastYm);
+  const from = `${firstYm}-01`;
+  const to = lastBounds.to;
+
+  const systemUnits = new Map();
+  const declaredUnits = new Map();
+  if (needUnits.length) {
+    const [sys, declared] = await Promise.all([
+      scanPrivateLessonUnitsByStudentMonth({
+        supabase: supabaseAdmin,
+        from,
+        to,
+        institutionId,
+        studentIds: needUnits.map((f) => f.student_id)
+      }),
+      scanDeclaredPrivateHoursByStudent({ supabase: supabaseAdmin, from, to, institutionId })
+    ]);
+    for (const [k, v] of sys) systemUnits.set(k, v);
+    for (const [sid, info] of declared) {
+      for (const line of info.lines || []) {
+        const ym = String(line.period_month || '').slice(0, 7);
+        if (!/^\d{4}-\d{2}$/.test(ym)) continue;
+        const k = `${sid}|${ym}`;
+        declaredUnits.set(k, roundUnits((declaredUnits.get(k) || 0) + (Number(line.units) || 0)));
+      }
+    }
+  }
+
+  return collectPastDebts({
+    feeRows,
+    currentYm: periodYm,
+    institutionId,
+    systemUnits,
+    declaredUnits
+  });
 }
 
 async function loadFeeRows(institutionId, periodYm) {
@@ -183,38 +319,35 @@ function buildRow({
   studentMap,
   studentContactMap,
   teacherMap,
-  accountMap
+  accountMap,
+  branches,
+  pastDebts
 }) {
-  // Hepsi ders adedi cinsinden
-  const systemHours = roundUnits(hoursInfo?.system_hours || 0);
-  const declaredHours = roundUnits(declaredInfo?.declared_hours || 0);
-  const hoursOverride =
-    fee?.hours_override != null && Number.isFinite(Number(fee.hours_override))
-      ? money(fee.hours_override)
-      : null;
   /**
-   * Saat önceliği: elle girilen > sistem ders kaydı > öğretmen beyanı.
-   *
-   * Ders kaydı sisteme girilmemiş olabiliyor; o durumda öğretmenin aylık
-   * beyanındaki özel ders adedi kullanılır. Böylece veli ücreti hesaplanabilir.
-   * İkisi de varsa sistem kaydı esastır ve fark ekranda görünür.
+   * Hepsi ders adedi cinsinden. Saat önceliği: elle girilen > sistem ders
+   * kaydı > öğretmen beyanı. Ders dışı kalemler (rehberlik, deneme, grup
+   * dersi…) aynı veli hesabına girer; satır toplamı ders + kalemdir.
+   * Hesap geçmiş dönem borcuyla aynı fonksiyondan gelir (tutarlılık için).
    */
-  const hours = hoursOverride != null ? hoursOverride : systemHours > 0 ? systemHours : declaredHours;
-  const unitPrice = fee ? money(fee.unit_price_tl) : 0;
-  const lessonTotal = money(hours * unitPrice);
-  /**
-   * Ders dışı kalemler (rehberlik, deneme, kaynak…) ayrı tutulur ama aynı
-   * veli hesabına girer; satır toplamı ikisinin toplamıdır.
-   */
-  const extras = readExtraItems(fee?.extra_items);
-  const extrasTotal = extraItemsTotal(extras);
-  const total = money(lessonTotal + extrasTotal);
-  const collected = fee ? money(fee.amount_collected_tl) : 0;
-  const status =
-    fee?.collection_status && STATUSES.has(String(fee.collection_status))
-      ? String(fee.collection_status)
-      : deriveStatus(collected, total);
-  const remaining = money(Math.max(0, total - collected));
+  const {
+    systemHours,
+    declaredHours,
+    hoursOverride,
+    hours,
+    hoursSource,
+    unitPrice,
+    lessonTotal,
+    extras,
+    extrasTotal,
+    total,
+    collected,
+    status,
+    remaining
+  } = resolveFeeAmounts({
+    fee,
+    systemUnits: hoursInfo?.system_hours || 0,
+    declaredUnits: declaredInfo?.declared_hours || 0
+  });
   const accountId = fee?.payment_account_id ? String(fee.payment_account_id) : null;
   const account = accountId ? accountMap.get(accountId) || null : null;
 
@@ -228,7 +361,10 @@ function buildRow({
       teacher_id: tid,
       teacher_name: teacherMap.get(tid) || tid,
       hours: roundUnits(hoursInfo?.teachers?.get(tid)?.hours || 0),
-      declared_hours: roundUnits(declaredInfo?.teachers?.get(tid)?.hours || 0)
+      declared_hours: roundUnits(declaredInfo?.teachers?.get(tid)?.hours || 0),
+      // Veli mesajında "Öğretmen – Branş" satırı için
+      branch:
+        (studentId && branches?.pair.get(`${studentId}|${tid}`)) || branches?.teacher.get(tid) || null
     }))
     .sort((a, b) => a.teacher_name.localeCompare(b.teacher_name, 'tr'));
 
@@ -270,7 +406,7 @@ function buildRow({
       teacher_name: l.teacher_id ? teacherMap.get(String(l.teacher_id)) || l.teacher_id : null
     })),
     // Kaynak: saat nereden geldi — ekranda açıkça yazılsın
-    hours_source: hoursOverride != null ? 'manual' : systemHours > 0 ? 'system' : declaredHours > 0 ? 'declaration' : 'none',
+    hours_source: hoursSource,
     hours_override: hoursOverride,
     units_override: hoursOverride,
     hours,
@@ -289,7 +425,15 @@ function buildRow({
     payment_account_id: accountId,
     payment_account: account,
     notes: fee?.notes || null,
-    fee_row_id: fee?.id || null
+    fee_row_id: fee?.id || null,
+    /**
+     * Önceki aylardan ödenmemiş / eksik ödenmiş tutarlar. Bu ayın toplamına
+     * EKLENMEZ (mükerrer borç olmasın); yalnız ekranda uyarı ve isteğe bağlı
+     * olarak veli mesajında ayrı kalem olur.
+     */
+    ...(pastDebts
+      ? { past_debts: pastDebts, past_debt_total_tl: pastDebtTotal(pastDebts) }
+      : {})
   };
 }
 
@@ -306,7 +450,10 @@ async function handleList(req, res, actor, roleSet) {
   const bounds = monthBoundsYm(periodYm);
   if (!bounds) return jsonError(res, 400, 'invalid_month');
 
-  const [hoursMap, declaredMap, assignments, feePack] = await Promise.all([
+  // Geçmiş dönem borcu yalnız istenirse hesaplanır ("Tüm aylar" görünümü istemez)
+  const wantPastDebts = /^(1|true|yes)$/i.test(String(req.query?.past_debts || ''));
+
+  const [hoursMap, declaredMap, assignments, feePack, pastDebtMap] = await Promise.all([
     scanPrivateLessonHoursByStudent({
       supabase: supabaseAdmin,
       from: bounds.from,
@@ -321,7 +468,14 @@ async function handleList(req, res, actor, roleSet) {
       institutionId: inst
     }),
     loadAssignedPrivateStudents(inst),
-    loadFeeRows(inst, periodYm)
+    loadFeeRows(inst, periodYm),
+    wantPastDebts
+      ? loadPastDebts(inst, periodYm).catch((e) => {
+          // Borç hesabı ana listeyi bozmasın
+          console.warn('[private-lesson-fees] geçmiş borç:', errorMessage(e));
+          return null;
+        })
+      : Promise.resolve(null)
   ]);
 
   const feeByKey = new Map();
@@ -357,10 +511,12 @@ async function handleList(req, res, actor, roleSet) {
   }
 
   const accountIds = feePack.rows.map((r) => r.payment_account_id).filter(Boolean);
-  const [{ studentMap, studentContactMap, teacherMap }, accountMap] = await Promise.all([
+  const [{ studentMap, studentContactMap, teacherMap }, accountMap, branches] = await Promise.all([
     loadNames([...systemStudentIds], [...teacherIds]),
-    loadPaymentAccountMap(accountIds)
+    loadPaymentAccountMap(accountIds),
+    loadTeacherBranches([...systemStudentIds], [...teacherIds])
   ]);
+  const debtsFor = (key) => (pastDebtMap ? pastDebtMap.get(key) || [] : undefined);
 
   const rows = [];
   let sumSystemHours = 0;
@@ -386,7 +542,9 @@ async function handleList(req, res, actor, roleSet) {
       studentMap,
       studentContactMap,
       teacherMap,
-      accountMap
+      accountMap,
+      branches,
+      pastDebts: debtsFor(key)
     });
     sumSystemHours = roundUnits(sumSystemHours + built.system_hours);
     sumHours = roundUnits(sumHours + built.hours);
@@ -415,7 +573,9 @@ async function handleList(req, res, actor, roleSet) {
       studentMap,
       studentContactMap,
       teacherMap,
-      accountMap
+      accountMap,
+      branches,
+      pastDebts: debtsFor(key)
     });
     sumSystemHours = roundUnits(sumSystemHours + built.system_hours);
     sumHours = roundUnits(sumHours + built.hours);
