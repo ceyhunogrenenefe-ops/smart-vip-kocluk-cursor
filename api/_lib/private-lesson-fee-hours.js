@@ -180,3 +180,52 @@ export async function scanDeclaredPrivateHoursByStudent({ supabase, from, to, in
   }
   return out;
 }
+
+/**
+ * Geçmiş dönem borcu için: öğrenci + ay başına tamamlanan özel ders adedi.
+ * Birden çok ay tarandığı için sayfalı okunur (tek sorgu 1000 satırda kesilmesin).
+ *
+ * @returns {Promise<Map<string, number>>} `${studentId}|${YYYY-MM}` → ders adedi
+ */
+export async function scanPrivateLessonUnitsByStudentMonth({
+  supabase,
+  from,
+  to,
+  institutionId,
+  studentIds
+}) {
+  const out = new Map();
+  const ids = [...new Set((studentIds || []).map((x) => String(x || '').trim()).filter(Boolean))];
+  if (!ids.length) return out;
+  const PAGE = 1000;
+  // URL boyu taşmasın diye öğrenci kimlikleri parça parça sorgulanır
+  for (let i = 0; i < ids.length; i += 150) {
+    const chunk = ids.slice(i, i + 150);
+    for (let offset = 0; offset < 50000; offset += PAGE) {
+      let q = supabase
+        .from('teacher_lessons')
+        .select('id,student_id,duration_minutes,start_time,end_time,lesson_date')
+        .eq('status', 'completed')
+        .gte('lesson_date', from)
+        .lte('lesson_date', to)
+        .in('student_id', chunk)
+        .order('id', { ascending: true })
+        .range(offset, offset + PAGE - 1);
+      if (institutionId) q = q.eq('institution_id', institutionId);
+      const { data, error } = await q;
+      if (error) {
+        if (/teacher_lessons|does not exist|schema cache|PGRST205/i.test(errorMessage(error))) return out;
+        throw error;
+      }
+      for (const row of data || []) {
+        const sid = String(row.student_id || '').trim();
+        const ym = String(row.lesson_date || '').slice(0, 7);
+        if (!sid || !/^\d{4}-\d{2}$/.test(ym)) continue;
+        const k = `${sid}|${ym}`;
+        out.set(k, roundUnits((out.get(k) || 0) + privateLessonUnitsFromRow(row)));
+      }
+      if (!data || data.length < PAGE) break;
+    }
+  }
+  return out;
+}

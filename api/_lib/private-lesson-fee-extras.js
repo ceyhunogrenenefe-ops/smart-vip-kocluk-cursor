@@ -18,6 +18,9 @@ export const EXTRA_ITEM_KINDS = [
   { id: 'etut', label: 'Etüt', unit: 'saat' },
   { id: 'yazili', label: 'Yazılıya Hazırlık', unit: 'saat' },
   { id: 'kayit', label: 'Kayıt / Hizmet Bedeli', unit: 'adet' },
+  { id: 'grup_dersi', label: 'Grup Dersi', unit: 'ders' },
+  { id: 'deneme_kulubu', label: 'Deneme Kulübü', unit: 'ay' },
+  { id: 'egitim_koclugu', label: 'Eğitim Koçluğu', unit: 'ay' },
   { id: 'other', label: 'Diğer', unit: 'adet' }
 ];
 

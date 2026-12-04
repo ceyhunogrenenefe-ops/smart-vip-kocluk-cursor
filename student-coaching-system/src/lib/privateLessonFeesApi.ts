@@ -16,6 +16,17 @@ export type PrivateLessonFeeTeacher = {
   hours: number;
   /** Öğretmenin aylık beyanında bildirdiği ders adedi */
   declared_hours?: number;
+  /** Öğretmenin bu öğrencideki branşı (paket dersi veya profil branşı) */
+  branch?: string | null;
+};
+
+/** Önceki aydan kalan (ödenmemiş / eksik ödenmiş) tutar */
+export type PrivateLessonFeePastDebt = {
+  period_ym: string;
+  total_tl: number;
+  collected_tl: number;
+  remaining_tl: number;
+  collection_status?: string;
 };
 
 /**
@@ -75,6 +86,9 @@ export const PRIVATE_LESSON_FEE_EXTRA_KINDS: PrivateLessonFeeExtraKind[] = [
   { id: 'etut', label: 'Etüt', unit: 'saat' },
   { id: 'yazili', label: 'Yazılıya Hazırlık', unit: 'saat' },
   { id: 'kayit', label: 'Kayıt / Hizmet Bedeli', unit: 'adet' },
+  { id: 'grup_dersi', label: 'Grup Dersi', unit: 'ders' },
+  { id: 'deneme_kulubu', label: 'Deneme Kulübü', unit: 'ay' },
+  { id: 'egitim_koclugu', label: 'Eğitim Koçluğu', unit: 'ay' },
   { id: 'other', label: 'Diğer', unit: 'adet' }
 ];
 
@@ -134,6 +148,14 @@ export type PrivateLessonFeeRow = {
   fee_row_id?: string | null;
   /** Satırın ait olduğu ay (YYYY-MM) — "Tüm aylar" görünümünde her satır kendi ayını taşır */
   period_ym?: string;
+  /** Ay öneki olmayan öğrenci anahtarı ("Tüm aylar"da aylar arası eşleştirme için) */
+  base_row_key?: string;
+  /**
+   * Önceki aylardan kalan borçlar. Bu ayın toplamına dahil DEĞİLDİR;
+   * yalnız seçilirse veli mesajında ayrı kalem olur.
+   */
+  past_debts?: PrivateLessonFeePastDebt[];
+  past_debt_total_tl?: number;
 };
 
 export type PrivateLessonFeeSummary = {
@@ -197,45 +219,202 @@ export function formatPrivateLessonMonthLabel(periodYm: string): string {
   return new Date(y, mo - 1, 1).toLocaleDateString('tr-TR', { month: 'long', year: 'numeric' });
 }
 
+/** Veli mesajındaki tek "Öğretmen – Branş" satırı */
+export type PrivateLessonFeeLessonGroup = {
+  teacherName: string;
+  branch?: string | null;
+  /** Ders adedi; bilinmiyorsa null (yalnız ad yazılır) */
+  units: number | null;
+  /** Bu öğretmen-branş grubunun ders ücreti; bilinmiyorsa null */
+  amountTl: number | null;
+};
+
+const roundTl = (n: number) => Math.round((Number(n) || 0) * 100) / 100;
+const normKey = (s: string | null | undefined) => String(s || '').trim().toLocaleLowerCase('tr');
+
+/**
+ * Özel dersleri öğretmen + branş bazında gruplar.
+ *
+ * Ders adedi satırın kaynağına göre alınır (ders kaydı / beyan). Elle girilen
+ * toplam adet öğretmen dağılımıyla tutmuyorsa:
+ *  - tek öğretmen varsa toplam adet ona yazılır,
+ *  - birden çok öğretmen varsa adlar listelenir, adet/tutar yalnız toplamda verilir
+ *    (veliye uydurma bir dağılım gösterilmez).
+ */
+export function buildPrivateLessonGroups(input: {
+  teachers: PrivateLessonFeeTeacher[];
+  hoursSource?: PrivateLessonFeeRow['hours_source'];
+  totalUnits: number;
+  unitPriceTl: number;
+}): PrivateLessonFeeLessonGroup[] {
+  const totalUnits = Number(input.totalUnits) || 0;
+  const unit = Number(input.unitPriceTl) || 0;
+  if (totalUnits <= 0) return [];
+  const teachers = input.teachers || [];
+  const pick = (t: PrivateLessonFeeTeacher, src: 'system' | 'declaration') =>
+    Number(src === 'declaration' ? t.declared_hours : t.hours) || 0;
+  const sumOf = (src: 'system' | 'declaration') => teachers.reduce((a, t) => a + pick(t, src), 0);
+
+  // Hangi kaynak toplamla tutuyor?
+  const preferred: Array<'system' | 'declaration'> =
+    input.hoursSource === 'declaration' ? ['declaration', 'system'] : ['system', 'declaration'];
+  const source = preferred.find((src) => Math.abs(sumOf(src) - totalUnits) < 0.01);
+
+  // Aynı öğretmen + aynı branş tek satır
+  const merged = new Map<string, PrivateLessonFeeLessonGroup>();
+  const order: string[] = [];
+  const add = (name: string, branch: string | null, units: number | null) => {
+    const k = `${normKey(name)}|${normKey(branch)}`;
+    const cur = merged.get(k);
+    if (cur) {
+      if (cur.units != null && units != null) cur.units += units;
+      return;
+    }
+    merged.set(k, { teacherName: name, branch, units, amountTl: null });
+    order.push(k);
+  };
+
+  if (source) {
+    for (const t of teachers) {
+      const u = pick(t, source);
+      if (u > 0) add(t.teacher_name, t.branch || null, u);
+    }
+  } else {
+    const active = teachers.filter((t) => (Number(t.hours) || 0) > 0 || (Number(t.declared_hours) || 0) > 0);
+    const list = active.length ? active : teachers;
+    if (list.length === 1) add(list[0].teacher_name, list[0].branch || null, totalUnits);
+    else for (const t of list) add(t.teacher_name, t.branch || null, null);
+  }
+
+  return order.map((k) => {
+    const g = merged.get(k)!;
+    return { ...g, amountTl: g.units != null ? roundTl(g.units * unit) : null };
+  });
+}
+
 export type PrivateLessonFeeWhatsAppInput = {
   parentName?: string | null;
   studentName?: string | null;
   periodYm: string;
+  /** Toplam ders adedi */
   lessonHours: number;
   unitPriceTl: number;
-  totalTl: number;
+  /** Öğretmen – branş grupları; boşsa toplam satırı yazılır */
+  lessonGroups?: PrivateLessonFeeLessonGroup[];
+  /** Ek ödemeler (grup dersi, deneme kulübü, eğitim koçluğu…) */
+  extras?: Array<{ label: string; quantity?: number; unit?: string | null; amountTl: number }>;
+  /** Yalnız kullanıcı seçtiyse gönderilir */
+  pastDebts?: Array<{ periodYm: string; remainingTl: number }>;
+  /** Bu dönem için yapılmış ödeme */
+  collectedTl?: number;
+  /** Eski çağrılar için: ders + ek kalem toplamı (verilmezse hesaplanır) */
+  totalTl?: number;
   bankName?: string | null;
+  accountHolder?: string | null;
   iban?: string | null;
+  /** Hesap etiketi — banka adı yoksa gösterilir */
+  accountLabel?: string | null;
 };
 
-/** Veliye gönderilecek özel ders tahsilat mesajı (WhatsApp). */
+const tl = (n: number) => `${roundTl(n).toLocaleString('tr-TR', { maximumFractionDigits: 2 })} TL`;
+
+function formatIbanForMessage(iban?: string | null) {
+  const s = String(iban || '').replace(/\s+/g, '').toUpperCase();
+  return s ? s.replace(/(.{4})/g, '$1 ').trim() : '';
+}
+
+/**
+ * Veliye gönderilecek ödeme mesajı (WhatsApp).
+ * Sıra: özel ders ayrıntıları → ek ödemeler → seçilen geçmiş dönem borçları →
+ * ödeme özeti → banka bilgileri. Boş bölüm yazılmaz.
+ */
 export function buildPrivateLessonFeeWhatsAppMessage(input: PrivateLessonFeeWhatsAppInput): string {
-  const veli = String(input.parentName || input.studentName || 'Veli').trim();
+  const veli = String(input.parentName || '').trim();
+  const ogrenci = String(input.studentName || '').trim();
   const ay = formatPrivateLessonMonthLabel(input.periodYm);
-  const birim = Number(input.unitPriceTl) || 0;
-  const toplam = Number(input.totalTl) || 0;
-  const lines = [
-    `Sayın ${veli},`,
-    '',
-    `${ay} ayına ait özel ders ödeme bilgileriniz:`,
-    `- Toplam Ders: ${formatLessonUnits(input.lessonHours)}`,
-    `- Birim Ücret: ${birim.toLocaleString('tr-TR')} TL`,
-    `- Toplam Ödeme: ${toplam.toLocaleString('tr-TR')} TL`
-  ];
-  const bank = String(input.bankName || '').trim();
-  const iban = String(input.iban || '').trim();
-  if (bank || iban) {
-    lines.push('', 'Ödeme Bilgileri:');
-    if (bank) lines.push(`Banka: ${bank}`);
-    if (iban) lines.push(`IBAN: ${iban}`);
-    lines.push('', 'Ödemenizi belirtilen hesaba gerçekleştirebilirsiniz.');
-  } else {
-    lines.push(
-      '',
-      'Ödeme için banka hesabı bilgisi seçilmedi — lütfen hesabı listeden seçin veya mesaja elle ekleyin.'
-    );
+  const units = Number(input.lessonHours) || 0;
+  const unitPrice = Number(input.unitPriceTl) || 0;
+  const lessonTotal = roundTl(units * unitPrice);
+  const extras = (input.extras || []).filter((e) => roundTl(e.amountTl) > 0);
+  const extrasTotal = roundTl(extras.reduce((a, e) => a + (Number(e.amountTl) || 0), 0));
+  const periodTotal =
+    input.totalTl != null && Number.isFinite(Number(input.totalTl))
+      ? roundTl(Number(input.totalTl))
+      : roundTl(lessonTotal + extrasTotal);
+  const debts = (input.pastDebts || []).filter((d) => roundTl(d.remainingTl) > 0);
+  const debtTotal = roundTl(debts.reduce((a, d) => a + (Number(d.remainingTl) || 0), 0));
+  const collected = roundTl(Math.max(0, Number(input.collectedTl) || 0));
+  const periodRemaining = roundTl(Math.max(0, periodTotal - collected));
+  const grandRemaining = roundTl(periodRemaining + debtTotal);
+
+  const out: string[] = [];
+  out.push(veli ? `Sayın ${veli},` : 'Sayın Velimiz,');
+  out.push('');
+  out.push(
+    ogrenci
+      ? `${ogrenci} adlı öğrencimizin ${ay} dönemine ait ödeme bilgileri aşağıda bilgilerinize sunulmuştur.`
+      : `${ay} dönemine ait ödeme bilgileri aşağıda bilgilerinize sunulmuştur.`
+  );
+
+  // 1) Özel ders ayrıntıları
+  if (units > 0) {
+    out.push('', '*Özel Ders Ayrıntıları*');
+    const groups = input.lessonGroups || [];
+    for (const g of groups) {
+      const ad = g.branch ? `${g.teacherName} – ${g.branch}` : g.teacherName;
+      if (g.units != null && g.amountTl != null) {
+        out.push(`• ${ad}: ${formatLessonUnits(g.units)} ders – ${tl(g.amountTl)}`);
+      } else {
+        out.push(`• ${ad}`);
+      }
+    }
+    if (unitPrice > 0) out.push(`Ders birim ücreti: ${tl(unitPrice)}`);
+    out.push(`Özel ders toplamı: ${formatLessonUnits(units)} ders – ${tl(lessonTotal)}`);
   }
-  return lines.join('\n');
+
+  // 2) Ek ödemeler
+  if (extras.length) {
+    out.push('', '*Ek Ödemeler*');
+    for (const e of extras) {
+      const q = Number(e.quantity) || 0;
+      const adet = q > 0 && q !== 1 ? ` (${formatLessonUnits(q)} ${String(e.unit || 'adet').trim()})` : '';
+      out.push(`• ${String(e.label || 'Ek ödeme').trim()}${adet}: ${tl(e.amountTl)}`);
+    }
+    if (extras.length > 1) out.push(`Ek ödemeler toplamı: ${tl(extrasTotal)}`);
+  }
+
+  // 3) Geçmiş dönem borçları (yalnız seçildiyse gelir)
+  if (debts.length) {
+    out.push('', '*Geçmiş Dönem Borçları*');
+    for (const d of debts) {
+      out.push(`• ${formatPrivateLessonMonthLabel(d.periodYm)} kalan borç: ${tl(d.remainingTl)}`);
+    }
+  }
+
+  // 4) Ödeme özeti
+  out.push('', '*Ödeme Özeti*');
+  if (collected <= 0 && !debts.length) {
+    out.push(`Ödenecek toplam tutar: *${tl(periodTotal)}*`);
+  } else {
+    out.push(`${ay} dönemi toplamı: ${tl(periodTotal)}`);
+    if (collected > 0) out.push(`Yapılan ödeme: ${tl(collected)}`);
+    if (debts.length) out.push(`Geçmiş dönem borcu: ${tl(debtTotal)}`);
+    out.push(`Kalan ödeme tutarı: *${tl(grandRemaining)}*`);
+  }
+
+  // 5) Banka bilgileri — hesap seçilmemişse bölüm hiç yazılmaz
+  const bank = String(input.bankName || '').trim() || String(input.accountLabel || '').trim();
+  const holder = String(input.accountHolder || '').trim();
+  const iban = formatIbanForMessage(input.iban);
+  if (bank || holder || iban) {
+    out.push('', '*Banka Bilgileri*');
+    if (bank) out.push(`Banka: ${bank}`);
+    if (holder) out.push(`Hesap sahibi: ${holder}`);
+    if (iban) out.push(`IBAN: ${iban}`);
+  }
+
+  out.push('', 'Bilgilerinize sunar, iyi günler dileriz.');
+  return out.join('\n');
 }
 
 async function parseJson(res: Response) {
@@ -245,9 +424,12 @@ async function parseJson(res: Response) {
 export async function fetchPrivateLessonFees(params: {
   month: string;
   institutionId?: string;
+  /** Önceki aylardan kalan borçlar da gelsin (tek ay görünümü) */
+  pastDebts?: boolean;
 }): Promise<PrivateLessonFeesResponse> {
   const qs = new URLSearchParams({ month: params.month });
   if (params.institutionId) qs.set('institution_id', params.institutionId);
+  if (params.pastDebts) qs.set('past_debts', '1');
   const res = await apiFetch(`/api/private-lesson-fees?${qs}`);
   const j = await parseJson(res);
   if (!res.ok) throw new Error(String(j.error || 'Özel ders ücretleri yüklenemedi'));
@@ -261,7 +443,8 @@ export async function fetchPrivateLessonFees(params: {
       row_key: privateLessonFeeRowKey(r),
       student_id: r.student_id ? String(r.student_id) : null,
       is_external: Boolean(r.is_external || (!r.student_id && r.external_student_name)),
-      extra_items: Array.isArray(r.extra_items) ? r.extra_items : []
+      extra_items: Array.isArray(r.extra_items) ? r.extra_items : [],
+      ...(Array.isArray(r.past_debts) ? { past_debts: r.past_debts } : {})
     })),
     summary: (j.summary || {
       student_count: 0,
