@@ -117,6 +117,31 @@ export async function scanPrivateLessonHoursByStudent({ supabase, from, to, inst
  *
  * @returns {Promise<Map<string, { declared_hours: number, teachers: Map<string, {teacher_id:string, hours:number}> }>>}
  */
+/**
+ * Beyan satırındaki gün listesi → { 'YYYY-MM-DD': adet } (yalnız geçerli tarih ve
+ * pozitif adet). Gün işaretlenmemiş eski beyanlarda null döner.
+ */
+export function normalizeDeclarationDays(raw) {
+  if (!raw || typeof raw !== 'object' || Array.isArray(raw)) return null;
+  const out = {};
+  for (const [k, v] of Object.entries(raw)) {
+    const tarih = String(k).slice(0, 10);
+    const adet = Number(v);
+    if (!/^\d{4}-\d{2}-\d{2}$/.test(tarih) || !Number.isFinite(adet) || adet <= 0) continue;
+    out[tarih] = roundUnits((out[tarih] || 0) + adet);
+  }
+  return Object.keys(out).length ? out : null;
+}
+
+/** Aynı öğretmenin birden çok beyan satırındaki günleri birleştirir */
+export function mergeDeclarationDays(a, b) {
+  if (!a) return b ? { ...b } : null;
+  if (!b) return a;
+  const out = { ...a };
+  for (const [k, v] of Object.entries(b)) out[k] = roundUnits((out[k] || 0) + v);
+  return out;
+}
+
 export async function scanDeclaredPrivateHoursByStudent({ supabase, from, to, institutionId }) {
   const out = new Map();
   try {
@@ -142,7 +167,7 @@ export async function scanDeclaredPrivateHoursByStudent({ supabase, from, to, in
     const byDecl = new Map((decls || []).map((d) => [String(d.id), d]));
     const { data: lines } = await supabase
       .from('teacher_declaration_lines')
-      .select('declaration_id, kind, student_id, quantity, note')
+      .select('declaration_id, kind, student_id, quantity, note, days')
       .in('declaration_id', [...byDecl.keys()])
       .eq('kind', 'private')
       .limit(5000);
@@ -155,6 +180,8 @@ export async function scanDeclaredPrivateHoursByStudent({ supabase, from, to, in
       // Beyan zaten ders adedi; çevrilmez
       const units = roundUnits(adet);
       const tid = String(byDecl.get(String(l.declaration_id))?.teacher_id || '').trim();
+      // Öğretmenin takvimden işaretlediği ders günleri: { 'YYYY-MM-DD': adet }
+      const days = normalizeDeclarationDays(l.days);
 
       if (!out.has(sid)) out.set(sid, { declared_hours: 0, teachers: new Map(), lines: [] });
       const cur = out.get(sid);
@@ -165,12 +192,14 @@ export async function scanDeclaredPrivateHoursByStudent({ supabase, from, to, in
         units,
         duration_minutes: unitsToMinutes(units),
         hours: units,
-        note: l.note || null
+        note: l.note || null,
+        days
       });
       cur.declared_hours = roundUnits(cur.declared_hours + units);
       if (tid) {
-        const t = cur.teachers.get(tid) || { teacher_id: tid, hours: 0 };
+        const t = cur.teachers.get(tid) || { teacher_id: tid, hours: 0, days: null };
         t.hours = roundUnits(t.hours + units);
+        t.days = mergeDeclarationDays(t.days, days);
         cur.teachers.set(tid, t);
       }
     }

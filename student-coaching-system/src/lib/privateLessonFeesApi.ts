@@ -18,6 +18,8 @@ export type PrivateLessonFeeTeacher = {
   declared_hours?: number;
   /** Öğretmenin bu öğrencideki branşı (paket dersi veya profil branşı) */
   branch?: string | null;
+  /** Beyanda takvimden işaretlenen ders günleri: { 'YYYY-MM-DD': ders adedi } */
+  declared_days?: Record<string, number> | null;
 };
 
 /** Önceki aydan kalan (ödenmemiş / eksik ödenmiş) tutar */
@@ -56,6 +58,8 @@ export type PrivateLessonFeeDeclaredLine = {
   duration_minutes?: number | null;
   hours: number;
   note?: string | null;
+  /** Takvimden işaretlenen günler: { 'YYYY-MM-DD': ders adedi } */
+  days?: Record<string, number> | null;
 };
 
 /** Ders dışı ücret kalemi — rehberlik, deneme, kaynak vb. */
@@ -227,7 +231,51 @@ export type PrivateLessonFeeLessonGroup = {
   units: number | null;
   /** Bu öğretmen-branş grubunun ders ücreti; bilinmiyorsa null */
   amountTl: number | null;
+  /**
+   * Beyandaki ders günleri. Yalnız günlerin ders toplamı bu satırın adediyle
+   * tuttuğunda dolu gelir (veliye çelişkili bilgi gitmesin).
+   */
+  days?: Record<string, number> | null;
 };
+
+const AY_ADLARI = [
+  'Ocak', 'Şubat', 'Mart', 'Nisan', 'Mayıs', 'Haziran',
+  'Temmuz', 'Ağustos', 'Eylül', 'Ekim', 'Kasım', 'Aralık'
+];
+
+/** Gün listesinin ders toplamı */
+export function lessonDaysTotal(days?: Record<string, number> | null): number {
+  if (!days) return 0;
+  return Object.values(days).reduce((a, v) => a + (Number(v) || 0), 0);
+}
+
+/**
+ * { '2026-12-03': 1, '2026-12-10': 2 } → "3, 10 (2 ders) Aralık".
+ * Birden çok ay varsa aylar noktalı virgülle ayrılır.
+ */
+export function formatLessonDays(days?: Record<string, number> | null): string {
+  if (!days) return '';
+  const byMonth = new Map<string, string[]>();
+  for (const tarih of Object.keys(days).sort()) {
+    const m = /^(\d{4})-(\d{2})-(\d{2})$/.exec(tarih);
+    const adet = Number(days[tarih]) || 0;
+    if (!m || adet <= 0) continue;
+    const ay = `${m[1]}-${m[2]}`;
+    const gun = String(Number(m[3]));
+    if (!byMonth.has(ay)) byMonth.set(ay, []);
+    byMonth.get(ay)!.push(adet === 1 ? gun : `${gun} (${formatLessonUnits(adet)} ders)`);
+  }
+  return [...byMonth.entries()]
+    .map(([ay, gunler]) => `${gunler.join(', ')} ${AY_ADLARI[Number(ay.slice(5)) - 1] || ''}`.trim())
+    .join('; ');
+}
+
+function mergeDays(a: Record<string, number> | null, b?: Record<string, number> | null) {
+  if (!b || !Object.keys(b).length) return a;
+  const out = { ...(a || {}) };
+  for (const [k, v] of Object.entries(b)) out[k] = (out[k] || 0) + (Number(v) || 0);
+  return out;
+}
 
 const roundTl = (n: number) => Math.round((Number(n) || 0) * 100) / 100;
 const normKey = (s: string | null | undefined) => String(s || '').trim().toLocaleLowerCase('tr');
@@ -281,25 +329,31 @@ export function buildPrivateLessonGroups(input: {
   // Aynı öğretmen + aynı branş tek satır
   const merged = new Map<string, PrivateLessonFeeLessonGroup>();
   const order: string[] = [];
-  const add = (name: string, branch: string | null, units: number | null) => {
+  const add = (
+    name: string,
+    branch: string | null,
+    units: number | null,
+    days?: Record<string, number> | null
+  ) => {
     const k = `${normKey(name)}|${normKey(branch)}`;
     const cur = merged.get(k);
     if (cur) {
       if (cur.units != null && units != null) cur.units += units;
+      cur.days = mergeDays(cur.days || null, days);
       return;
     }
-    merged.set(k, { teacherName: name, branch, units, amountTl: null });
+    merged.set(k, { teacherName: name, branch, units, amountTl: null, days: mergeDays(null, days) });
     order.push(k);
   };
 
   const active = teachers.filter((t) => pick(t, source) > 0);
   if (active.length) {
-    for (const t of active) add(t.teacher_name, t.branch || null, pick(t, source));
+    for (const t of active) add(t.teacher_name, t.branch || null, pick(t, source), t.declared_days);
   } else if (teachers.length === 1) {
     // Kayıt/beyan yok, tek öğretmen: faturalanan adet onundur
-    add(teachers[0].teacher_name, teachers[0].branch || null, totalUnits);
+    add(teachers[0].teacher_name, teachers[0].branch || null, totalUnits, teachers[0].declared_days);
   } else {
-    for (const t of teachers) add(t.teacher_name, t.branch || null, null);
+    for (const t of teachers) add(t.teacher_name, t.branch || null, null, t.declared_days);
   }
   const allKnown = order.every((k) => merged.get(k)!.units != null);
   const sum = order.reduce((a, k) => a + (merged.get(k)!.units || 0), 0);
@@ -307,7 +361,13 @@ export function buildPrivateLessonGroups(input: {
 
   return order.map((k) => {
     const g = merged.get(k)!;
-    return { ...g, amountTl: priced && g.units != null ? roundTl(g.units * unit) : null };
+    // Gün listesi yalnız ders adediyle tutuyorsa mesaja girer
+    const daysOk = g.days && g.units != null && Math.abs(lessonDaysTotal(g.days) - g.units) < 0.01;
+    return {
+      ...g,
+      days: daysOk ? g.days : null,
+      amountTl: priced && g.units != null ? roundTl(g.units * unit) : null
+    };
   });
 }
 
@@ -384,6 +444,8 @@ export function buildPrivateLessonFeeWhatsAppMessage(input: PrivateLessonFeeWhat
       if (g.units != null) {
         const sure = `${formatLessonUnits(g.units)} ders (${formatLessonDuration(g.units)})`;
         out.push(g.amountTl != null ? `• ${ad}: ${sure} – ${tl(g.amountTl)}` : `• ${ad}: ${sure}`);
+        const gunler = formatLessonDays(g.days);
+        if (gunler) out.push(`   Ders günleri: ${gunler}`);
       } else {
         out.push(`• ${ad}`);
       }

@@ -362,6 +362,8 @@ function buildRow({
       teacher_name: teacherMap.get(tid) || tid,
       hours: roundUnits(hoursInfo?.teachers?.get(tid)?.hours || 0),
       declared_hours: roundUnits(declaredInfo?.teachers?.get(tid)?.hours || 0),
+      // Beyanda işaretlenen ders günleri ({ 'YYYY-MM-DD': adet }); yoksa null
+      declared_days: declaredInfo?.teachers?.get(tid)?.days || null,
       // Veli mesajında "Öğretmen – Branş" satırı için
       branch:
         (studentId && branches?.pair.get(`${studentId}|${tid}`)) || branches?.teacher.get(tid) || null
