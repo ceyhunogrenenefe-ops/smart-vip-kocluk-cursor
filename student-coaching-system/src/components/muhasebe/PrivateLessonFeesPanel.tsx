@@ -30,6 +30,8 @@ import {
   buildPrivateLessonFeeWhatsAppMessage,
   buildPrivateLessonGroups,
   formatPrivateLessonMonthLabel,
+  formatLessonDays,
+  lessonDaysTotal,
   deletePrivateLessonFee,
   fetchPrivateLessonFees,
   formatPaymentAccountLabel,
@@ -1529,6 +1531,11 @@ export default function PrivateLessonFeesPanel() {
                                     {l.note ? (
                                       <span className="block text-[10px] text-slate-400">{l.note}</span>
                                     ) : null}
+                                    {formatLessonDays(l.days) ? (
+                                      <span className="block text-[10px] text-emerald-700 dark:text-emerald-400">
+                                        Günler: {formatLessonDays(l.days)}
+                                      </span>
+                                    ) : null}
                                   </td>
                                   <td className="py-0.5 text-right font-semibold tabular-nums">
                                     {formatLessonUnits(l.units ?? l.quantity)}
@@ -1566,6 +1573,15 @@ export default function PrivateLessonFeesPanel() {
                               >
                                 {t.teacher_name}: kayıt {formatTryAmount(t.hours)} · beyan{' '}
                                 {formatTryAmount(t.declared_hours || 0)}
+                                {formatLessonDays(t.declared_days) ? (
+                                  <span className="block text-[10px] opacity-80">
+                                    Beyan günleri: {formatLessonDays(t.declared_days)}
+                                    {Math.abs(lessonDaysTotal(t.declared_days) - Number(t.hours || 0)) > 0.01 &&
+                                    Number(t.hours || 0) > 0
+                                      ? ' (kayıtla tutmuyor; mesaja eklenmez)'
+                                      : ''}
+                                  </span>
+                                ) : null}
                               </span>
                             );
                           })}

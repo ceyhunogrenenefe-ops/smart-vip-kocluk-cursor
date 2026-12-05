@@ -55,3 +55,17 @@ test('ücret ders adedi üzerinden çıkar', () => {
   const units = privateLessonUnitsFromRow({ duration_minutes: 80 });
   assert.equal(units * 950, 1900);
 });
+
+test('beyan günleri: geçersiz tarih/adet atılır, satırlar birleştirilir', async () => {
+  const { normalizeDeclarationDays, mergeDeclarationDays } = await import('./private-lesson-fee-hours.js');
+  assert.equal(normalizeDeclarationDays(null), null);
+  assert.equal(normalizeDeclarationDays([1, 2]), null);
+  assert.deepEqual(normalizeDeclarationDays({ '2026-12-03': 1, '2026-12-05': 0, x: 2, '2026-12-10': '2' }), {
+    '2026-12-03': 1,
+    '2026-12-10': 2
+  });
+  assert.deepEqual(mergeDeclarationDays({ '2026-12-03': 1 }, { '2026-12-03': 1, '2026-12-04': 1 }), {
+    '2026-12-03': 2,
+    '2026-12-04': 1
+  });
+});
