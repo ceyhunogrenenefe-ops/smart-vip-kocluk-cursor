@@ -582,3 +582,43 @@ test('telefon: numarasını gizleyen WhatsApp kişisinden numara bir kez istenir
   assert.match(ctx, /yalnız bir kez iste/);
   assert.doesNotMatch(ctx, /telefon numarası isteme/);
 });
+
+import { isWithinAnyShift } from './crm-ai-assistant-core.js';
+
+// Production vardiyaları (Aralık 2026): Cmt 09-22, Paz 10-22, hafta içi 09-22
+const SHIFTS = [
+  { day_of_week: 5, start_time: '19:00:00', end_time: '22:00:00', is_active: true },
+  { day_of_week: 6, start_time: '09:00:00', end_time: '14:00:00', is_active: true },
+  { day_of_week: 6, start_time: '14:00:00', end_time: '19:00:00', is_active: true },
+  { day_of_week: 7, start_time: '10:00:00', end_time: '19:00:00', is_active: true },
+  { day_of_week: 1, start_time: '22:00:00', end_time: '02:00:00', is_active: true },
+  { day_of_week: 3, start_time: '09:00:00', end_time: '12:00:00', is_active: false }
+];
+// İstanbul = UTC+3
+const istAt = (iso) => Date.parse(`${iso}+03:00`);
+
+test('isWithinAnyShift: vardiya saatini İstanbul saatiyle bulur', () => {
+  assert.equal(isWithinAnyShift(SHIFTS, istAt('2026-12-05T16:46:00')), true); // Cmt 16:46
+  assert.equal(isWithinAnyShift(SHIFTS, istAt('2026-12-05T08:59:00')), false); // Cmt 08:59
+  assert.equal(isWithinAnyShift(SHIFTS, istAt('2026-12-05T19:00:00')), false); // bitiş dahil değil
+  assert.equal(isWithinAnyShift(SHIFTS, istAt('2026-12-06T09:30:00')), false); // Paz 09:30
+  assert.equal(isWithinAnyShift(SHIFTS, istAt('2026-12-06T10:00:00')), true); // Paz 10:00
+  assert.equal(isWithinAnyShift(SHIFTS, istAt('2026-12-04T20:15:00')), true); // Cuma akşam
+  assert.equal(isWithinAnyShift(SHIFTS, istAt('2026-12-02T10:00:00')), false); // pasif vardiya
+  assert.equal(isWithinAnyShift(SHIFTS, istAt('2026-12-07T23:00:00')), true); // gece yarısını geçen
+  assert.equal(isWithinAnyShift(SHIFTS, istAt('2026-12-08T01:30:00')), true); // ertesi gün devamı
+  assert.equal(isWithinAnyShift(SHIFTS, istAt('2026-12-08T02:00:00')), false);
+  assert.equal(isWithinAnyShift(null), false);
+});
+
+test('decideRun: vardiyada asistan susar, ayar kapalıysa yazar', () => {
+  const all = { 1: [{ start: '00:00', end: '24:00' }], 2: [{ start: '00:00', end: '24:00' }], 3: [{ start: '00:00', end: '24:00' }], 4: [{ start: '00:00', end: '24:00' }], 5: [{ start: '00:00', end: '24:00' }], 6: [{ start: '00:00', end: '24:00' }], 7: [{ start: '00:00', end: '24:00' }] };
+  const conv = { id: 'c1', channel: 'whatsapp', contact_identifier: '905551112233' };
+  const now = istAt('2026-12-05T16:46:00');
+  const s = { is_active: true, schedule: all, max_bot_replies: 15 };
+  assert.equal(decideRun({ settings: s, conversation: conv, now, onShift: true }).reason, 'agents_on_shift');
+  assert.equal(decideRun({ settings: { ...s, pause_during_shifts: true }, conversation: conv, now, onShift: true }).reason, 'agents_on_shift');
+  assert.equal(decideRun({ settings: { ...s, pause_during_shifts: false }, conversation: conv, now, onShift: true }).run, true);
+  assert.equal(decideRun({ settings: s, conversation: conv, now, onShift: false }).run, true);
+  assert.equal(decideRun({ settings: s, conversation: conv, now }).run, true);
+});

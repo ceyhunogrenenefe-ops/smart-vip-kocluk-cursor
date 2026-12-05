@@ -23,6 +23,7 @@ import { useAuth } from '../../context/AuthContext';
 import { userRoleTags } from '../../config/rolePermissions';
 import CrmTeacherApplicationBar from '../../components/crm/CrmTeacherApplicationBar';
 import CrmAiConversationBar from '../../components/crm/CrmAiConversationBar';
+import CrmAiMasterSwitch from '../../components/crm/CrmAiMasterSwitch';
 import CrmAdSourceCard, { CrmAdChip } from '../../components/crm/CrmAdSourceCard';
 import {
   crmAddNote,
@@ -840,6 +841,7 @@ export default function CrmInboxPage() {
         className={`${selectedId ? 'hidden lg:flex' : 'flex'} w-full max-w-none flex-col border-r border-slate-200 bg-slate-50/80 lg:w-80 lg:max-w-sm`}
       >
         <div className="space-y-2 border-b border-slate-200 p-3">
+          <CrmAiMasterSwitch />
           <div className="grid grid-cols-3 gap-1 rounded-lg bg-slate-200/70 p-1 text-xs font-semibold">
             {(
               [

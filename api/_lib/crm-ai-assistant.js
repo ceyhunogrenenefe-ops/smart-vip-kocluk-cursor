@@ -45,6 +45,7 @@ import {
   CHEAP_MODEL,
   computeFreeSlots,
   isNoiseInbound,
+  isWithinAnyShift,
   matchQuickAnswer,
   pickReplyModel,
   systemBlocksForCache,
@@ -148,6 +149,7 @@ export function defaultSettings(institutionId) {
     channel_whatsapp: true,
     channel_instagram: true,
     primary_ig_only: true,
+    pause_during_shifts: true,
     schedule: normalizeSchedule(DEFAULT_SCHEDULE),
     model: DEFAULT_MODEL,
     effort: 'low',
@@ -190,7 +192,7 @@ function clampInt(v, min, max, dflt) {
 /** Panelden gelen ayarları doğrular. Hatalıysa Error fırlatır. */
 export function sanitizeSettingsPatch(patch = {}, { platform = true } = {}) {
   const row = {};
-  for (const k of ['is_active', 'channel_whatsapp', 'channel_instagram', 'primary_ig_only']) {
+  for (const k of ['is_active', 'channel_whatsapp', 'channel_instagram', 'primary_ig_only', 'pause_during_shifts']) {
     if (k in patch) row[k] = patch[k] === true;
   }
   if ('schedule' in patch) row.schedule = normalizeSchedule(patch.schedule);
@@ -245,7 +247,12 @@ export async function saveSettings(institutionId, patch = {}, actorId = null) {
     if (!kvkk) throw new Error('Asistanı açmak için kurumunuzun KVKK aydınlatma metni bağlantısını girin');
     if (!sites?.length) throw new Error('Asistanı açmak için kurumunuzun site adreslerini girin (bilgi tabanı bunlardan oluşur)');
   }
-  const { error } = await supabaseAdmin.from(SETTINGS_TABLE).upsert(row, { onConflict: 'institution_id' });
+  let { error } = await supabaseAdmin.from(SETTINGS_TABLE).upsert(row, { onConflict: 'institution_id' });
+  if (error && 'pause_during_shifts' in row && /pause_during_shifts/i.test(String(error.message || ''))) {
+    // Sütun henüz yok (sql/2026-12-05-crm-ai-pause-during-shifts.sql): varsayılan "vardiyada sus" geçerli kalır
+    const { pause_during_shifts: _omit, ...rest } = row;
+    ({ error } = await supabaseAdmin.from(SETTINGS_TABLE).upsert(rest, { onConflict: 'institution_id' }));
+  }
   if (error) {
     if (tableMissing(error)) throw new Error('Tablolar yok — sql/2026-11-19-crm-ai-sales-assistant.sql dosyasını çalıştırın');
     throw error;
@@ -340,7 +347,8 @@ export async function onInboundMessage({ conversation, body, messageType = null,
     if (settings.table_missing || settings.is_active !== true) return { queued: false, owns: false, reason: 'module_disabled' };
     const session = await getSession(conversation.id);
     const now = Date.now();
-    const decision = decideRun({ settings, conversation, session, now, lastInboundAt: new Date(now).toISOString() });
+    const onShift = await agentsOnShift(settings, now);
+    const decision = decideRun({ settings, conversation, session, now, lastInboundAt: new Date(now).toISOString(), onShift });
     /**
      * Yorum / takip butonu: cevabı yorum otomasyonu verir. Asistan yazmaz;
      * ama asistan bu sohbetin sahibiyse Otomatik Karşılama da araya girmesin.
@@ -348,7 +356,7 @@ export async function onInboundMessage({ conversation, body, messageType = null,
     const nonChat = nonChatInboundReason({ messageType, quickReplyPayload });
     if (nonChat) return { queued: false, owns: decision.run || Boolean(session), reason: nonChat };
     if (!decision.run) {
-      if (session && decision.reason !== 'outside_schedule') {
+      if (session && !['outside_schedule', 'agents_on_shift'].includes(decision.reason)) {
         await logEvent({ institutionId: settings.institution_id, conversationId: conversation.id, leadId: conversation.lead_id, event: 'skipped', detail: { reason: decision.reason } });
       }
       return { queued: false, owns: Boolean(session), reason: decision.reason };
@@ -521,7 +529,15 @@ export async function processConversation(conversationId, { expectedPendingAt = 
       await release();
       return { ran: false, reason: 'no_pending_customer_message' };
     }
-    const decision = decideRun({ settings, conversation, session, now: Date.now(), lastInboundAt: last.created_at });
+    const runNow = Date.now();
+    const decision = decideRun({
+      settings,
+      conversation,
+      session,
+      now: runNow,
+      lastInboundAt: last.created_at,
+      onShift: await agentsOnShift(settings, runNow)
+    });
     if (!decision.run) {
       await release();
       await logEvent({ institutionId: inst, conversationId, leadId: conversation.lead_id, event: 'skipped', detail: { reason: decision.reason } });
@@ -748,6 +764,33 @@ export function sanitizeQuickAnswer(input = {}) {
 /* ------------------------------------------------------------------ */
 /* Araçlar                                                             */
 /* ------------------------------------------------------------------ */
+
+/**
+ * Şu an temsilci vardiyası var mı? (crm_agent_shifts — Vardiya ekranı)
+ * Ayar kapalıysa sorgu yapılmaz. Okunamazsa false: asistanın eski davranışı korunur.
+ */
+const shiftCache = new Map();
+export async function agentsOnShift(settings, now = Date.now()) {
+  if (settings?.pause_during_shifts === false) return false;
+  const inst = settings?.institution_id;
+  try {
+    let hit = shiftCache.get(inst);
+    if (!hit || now - hit.at > 60_000) {
+      const { data, error } = await supabaseAdmin
+        .from('crm_agent_shifts')
+        .select('user_id, day_of_week, start_time, end_time, is_active')
+        .or(`institution_id.eq.${inst},institution_id.is.null`)
+        .eq('is_active', true);
+      if (error) throw error;
+      hit = { at: now, shifts: data || [] };
+      shiftCache.set(inst, hit);
+    }
+    return isWithinAnyShift(hit.shifts, now);
+  } catch (e) {
+    console.warn('[ai-assistant] vardiya okunamadı:', errorMessage(e));
+    return false;
+  }
+}
 
 async function loadSlotInputs(settings) {
   const inst = settings.institution_id;

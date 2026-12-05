@@ -292,6 +292,12 @@ export default function CrmAiAssistantPanel() {
                 label={isPlatform ? 'Yalnız ana Instagram hesabı (@onlinevipdershane)' : 'Yalnız kurumun ana Instagram hesabı'}
                 hint="Ek bağlı hesaplara (ör. @onlinevipdersvekocluk) gelen DM'lere bot yazmaz."
               />
+              <Toggle
+                checked={form.pause_during_shifts !== false}
+                onChange={(v) => patch({ pause_during_shifts: v })}
+                label="Temsilci vardiyasındayken sus"
+                hint="Vardiya ekranında o saatte çalışan bir temsilci varsa bot yazmaz; çalışma saatleri tablosu açık olsa bile."
+              />
             </div>
             <div className="space-y-2 rounded-xl border border-slate-200 bg-white p-3">
               <label className="block text-xs font-semibold text-slate-600">
