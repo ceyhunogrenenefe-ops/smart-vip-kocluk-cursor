@@ -90,9 +90,17 @@ export default async function handler(req, res) {
     if (op === 'settings') {
       const core = await import('../api/_lib/crm-ai-assistant-core.js');
       const data = await ai.getSettings(inst);
+      const inSchedule = core.isWithinSchedule(data.schedule);
+      const onShift = await ai.agentsOnShift(data);
       return res.status(200).json({
         data,
         claude_configured: ai.isClaudeConfigured(),
+        // Şu an gerçekten yanıt verir mi? (gelen kutusundaki düğme gösterir)
+        status_now: {
+          in_schedule: inSchedule,
+          on_shift: onShift,
+          replying: data.is_active === true && inSchedule && !(data.pause_during_shifts !== false && onShift)
+        },
         defaults: {
           site_urls: core.DEFAULT_SITE_URLS,
           kvkk_url: core.DEFAULT_KVKK_URL,

@@ -12,6 +12,8 @@ export type AiAssistantSettings = {
   channel_whatsapp: boolean;
   channel_instagram: boolean;
   primary_ig_only: boolean;
+  /** Temsilci vardiyasındayken (Vardiya ekranı) asistan susar */
+  pause_during_shifts: boolean;
   schedule: AiSchedule;
   model: string;
   effort: string;
@@ -32,6 +34,7 @@ export type AiAssistantSettings = {
 export type AiSettingsResponse = {
   data: AiAssistantSettings;
   claude_configured: boolean;
+  status_now?: { in_schedule: boolean; on_shift: boolean; replying: boolean };
   defaults: {
     site_urls: string[];
     kvkk_url: string;

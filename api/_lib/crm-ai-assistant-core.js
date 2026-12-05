@@ -209,6 +209,28 @@ export function isWithinSchedule(schedule, now = Date.now()) {
   return sch[prevDay(day)].some((r) => toMinutes(r.end) <= toMinutes(r.start) && covers(r, day, true));
 }
 
+/**
+ * Şu an en az bir temsilcinin etkin vardiyası var mı? (crm_agent_shifts)
+ * day_of_week 1 = Pazartesi … 7 = Pazar; bitiş başlangıçtan küçükse gece yarısını geçer.
+ */
+export function isWithinAnyShift(shifts, now = Date.now()) {
+  const { day, minute } = istanbulParts(now);
+  for (const s of Array.isArray(shifts) ? shifts : []) {
+    if (!s || s.is_active === false) continue;
+    const st = toMinutes(s.start_time);
+    const en = toMinutes(s.end_time);
+    if (st == null || en == null || st === en) continue;
+    const d = Number(s.day_of_week);
+    if (en > st) {
+      if (d === day && minute >= st && minute < en) return true;
+    } else {
+      if (d === day && minute >= st) return true;
+      if (d === prevDay(day) && minute < en) return true;
+    }
+  }
+  return false;
+}
+
 /** Meta 24 saat penceresi: son müşteri mesajından bu yana 24 saat (güvenlik payıyla) geçmedi mi? */
 export function isWithinMessagingWindow(lastInboundAt, now = Date.now(), marginMinutes = 30) {
   const t = Date.parse(String(lastInboundAt || ''));
@@ -1263,7 +1285,7 @@ export function nonChatInboundReason({ messageType, quickReplyPayload } = {}) {
  * Gelen mesaja asistan cevap vermeli mi?
  * @returns {{run:boolean, reason:string}}
  */
-export function decideRun({ settings, conversation, session, now = Date.now(), lastInboundAt = null }) {
+export function decideRun({ settings, conversation, session, now = Date.now(), lastInboundAt = null, onShift = false }) {
   if (!settings || settings.is_active !== true) return { run: false, reason: 'module_disabled' };
   if (!conversation?.id) return { run: false, reason: 'no_conversation' };
   if (conversation.is_internal) return { run: false, reason: 'internal_contact' };
@@ -1283,6 +1305,8 @@ export function decideRun({ settings, conversation, session, now = Date.now(), l
     return { run: false, reason: 'max_replies' };
   }
   if (!isWithinSchedule(settings.schedule, now)) return { run: false, reason: 'outside_schedule' };
+  // Temsilci vardiyadayken müşteriye ekip yanıt verir; asistan susar
+  if (settings.pause_during_shifts !== false && onShift) return { run: false, reason: 'agents_on_shift' };
   if (lastInboundAt && !isWithinMessagingWindow(lastInboundAt, now)) return { run: false, reason: 'window_closed' };
   return { run: true, reason: 'ok' };
 }
