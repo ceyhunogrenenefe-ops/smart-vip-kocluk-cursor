@@ -905,10 +905,12 @@ async function bookCallback(ctx, b) {
 
   ctx.collected = mergeCollected(ctx.collected, b);
   const leadId = ctx.lead?.id || null;
+  // Öğrenci adı artık sorulmuyor; başlıklarda yoksa veli adı kullanılır.
+  const who = b.student_name || (b.parent_name ? `Veli ${b.parent_name}` : 'Aday');
   const label = slotLabel(b.start_iso);
   const lines = [
     `Kaynak: AI satış asistanı (${conversation.channel})`,
-    `Öğrenci: ${b.student_name} · ${b.grade} · Hedef: ${b.target}`,
+    `Öğrenci: ${b.student_name || '—'} · ${b.grade} · Hedef: ${b.target}`,
     `Aranacak: ${displayTrPhone(b.parent_phone || b.phone)}${b.parent_name ? ` (veli ${b.parent_name})` : ''}`,
     b.is_minor ? 'Öğrenci 18 yaşından küçük — görüşme veliyle yapılmalı.' : '',
     b.parent_phone && b.phone && b.parent_phone !== b.phone ? `Öğrenci tel: ${displayTrPhone(b.phone)}` : '',
@@ -922,7 +924,7 @@ async function bookCallback(ctx, b) {
       lead_id: leadId,
       institution_id: settings.institution_id,
       assigned_to: consultant,
-      title: `AI randevu – ${b.student_name} (${b.grade}, ${b.target}) – ${label}`.slice(0, 300),
+      title: `AI randevu – ${who} (${b.grade}, ${b.target}) – ${label}`.slice(0, 300),
       description: lines.join('\n'),
       task_type: 'call_parent',
       priority: 'high',
@@ -955,7 +957,7 @@ async function bookCallback(ctx, b) {
 
   await notifyUsers([consultant], {
     title: `📞 AI randevu: ${label}`,
-    body: `${b.student_name} (${b.grade}, ${b.target}) — ${displayTrPhone(b.parent_phone || b.phone)}`,
+    body: `${who} (${b.grade}, ${b.target}) — ${displayTrPhone(b.parent_phone || b.phone)}`,
     conversation,
     institutionId: settings.institution_id
   });

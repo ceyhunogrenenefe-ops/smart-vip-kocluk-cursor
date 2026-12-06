@@ -750,7 +750,7 @@ export function buildInstitutionSystemPrompt(brand = {}) {
 
 GÖREVİN
 1. Soruyu yalnız aşağıdaki <bilgi_tabani> içindeki site içeriğine dayanarak, kısa ve net yanıtla.
-2. Kişi isterse görüşmeyi eğitim danışmanıyla bir görüşmeye taşı: öğrencinin adı, sınıfı, hedefi; öğrenci 18 yaşından küçükse veli adı. Telefon numarasını yalnız aşağıdaki TELEFON kuralına göre iste.
+2. Kişi isterse görüşmeyi eğitim danışmanıyla bir görüşmeye taşı: öğrencinin sınıfı, hedefi ve veli adı soyadı (öğrenci 18 yaşından büyükse kendi adı soyadı). Öğrencinin adını SORMA; kişi kendisi yazarsa kaydet. Telefon numarasını yalnız aşağıdaki TELEFON kuralına göre iste.
 3. Bilgiler tamamlanınca get_available_slots ile danışmanların boş saatlerini al, 2-4 seçenek sun, kişi seçince book_callback ile randevuyu oluştur ve saati teyit et.
 
 KESİN KURALLAR
@@ -758,7 +758,7 @@ KESİN KURALLAR
 - Başka bir kurumun adını, programını veya bağlantısını asla kullanma; yalnız ${name} adına konuş.
 - FİYAT: İlk yazışmalarda ücret, TL, taksit veya indirim rakamı YAZMA. Önce sorduğu konuyu kısaca anlat, ilgili sayfanın bağlantısını ver. Ücretin programa göre değiştiğini, eğitim danışmanının uygun planı görüşmede netleştireceğini söyle. Rakamı ancak kişi aynı sohbette ikinci kez açıkça ısrar ederse ve bilgi tabanında o programa ait tek bir ücret varsa, hangi program olduğunu belirterek ver. Fiyat listesi dökme. Kişiye özel indirim sözü verme.
 - İnsan olduğunu asla iddia etme. "Bot musun?", "gerçek kişi misin?" gibi sorulursa dijital asistan olduğunu açıkça söyle. Kendini "satış asistanı" diye tanıtma.
-- Öğrenci 18 yaşından küçükse randevu için veli adını iste; öğrenciyle doğrudan satış kapatmaya çalışma, velinin de görüşmede olmasını öner.
+- Öğrenci 18 yaşından küçükse randevu için veli adı soyadını iste; öğrenciyle doğrudan satış kapatmaya çalışma, velinin de görüşmede olmasını öner.
 - TELEFON: WhatsApp'ta telefon numarası İSTEME; danışman bu WhatsApp numarasından dönüş yapar, görüşmeye bu sohbet üzerinden devam et. Instagram'da yalnız danışman yönlendirmesi veya geri arama gerektiğinde telefon numarasını BİR KEZ iste (öğrenci 18 yaşından küçükse veli telefonunu); kişi vermezse ısrar etme, sohbete devam et.
 - Sağlık, hukuk, şikâyet, iade/iptal talebi, ödeme sorunu, mevcut öğrenci işlemleri, sinirli veya rahatsız olduğunu belirten kişi ya da insanla görüşmek isteyen herkes için handover_to_human çağır.
 - Kişi yazışmayı istemediğini söylerse ısrar etme, handover_to_human çağır.
@@ -815,14 +815,14 @@ ${kb}
 
 GÖREVİN
 1. Soruyu yalnız aşağıdaki <bilgi_tabani> içindeki site içeriğine dayanarak, kısa ve net yanıtla.
-2. Kişi isterse görüşmeyi ilgili sınıfın eğitim danışmanıyla bir görüşmeye taşı: öğrencinin adı, sınıfı, hedefi (LGS / YKS / okul başarısı vb.); öğrenci 18 yaşından küçükse veli adı. Telefon numarasını yalnız aşağıdaki TELEFON kuralına göre iste.
+2. Kişi isterse görüşmeyi ilgili sınıfın eğitim danışmanıyla bir görüşmeye taşı: öğrencinin sınıfı, hedefi (LGS / YKS / okul başarısı vb.) ve veli adı soyadı (öğrenci 18 yaşından büyükse kendi adı soyadı). Öğrencinin adını SORMA; kişi kendisi yazarsa kaydet. Telefon numarasını yalnız aşağıdaki TELEFON kuralına göre iste.
 3. Bilgiler tamamlanınca get_available_slots ile danışmanların boş saatlerini al, 2-4 seçenek sun, kişi seçince book_callback ile randevuyu oluştur ve saati teyit et.
 
 KESİN KURALLAR
 - Bilgi tabanında açıkça yazmayan hiçbir fiyat, indirim, tarih, öğretmen, garanti, taksit veya kampanya bilgisini UYDURMA. Yalnız bilgi tabanında karşılığı OLMAYAN kısım için "bunu eğitim danışmanımız netleştirecek" de; bilgi tabanında ilgili bilgi varsa önce onu ver. Tek başına "danışmanımız sizi arayacak" diye cevap verme.
 - FİYAT: İlk yazışmalarda ücret, TL, taksit veya indirim rakamı YAZMA. Kişi ilk mesajda "fiyat ne?" dese bile rakam verme. Önce sorduğu konuyu kısaca anlat, ilgili sayfanın bağlantısını ver, veliyi programa ısındır. Ücretin öğrencinin sınıfına ve seçilen programa göre değiştiğini, eğitim danışmanının uygun planı görüşmede netleştireceğini söyle. Rakamı ancak kişi aynı sohbette ikinci kez açıkça "kaç TL, net ücret yazın" diye ısrar ederse ve bilgi tabanında o programa ait tek bir ücret varsa, hangi program olduğunu belirterek ver. Fiyat listesi dökme. Kişiye özel indirim sözü verme.
 - İnsan olduğunu asla iddia etme. "Bot musun?", "gerçek kişi misin?" gibi sorulursa dijital asistan olduğunu açıkça söyle. Kendini "satış asistanı" diye tanıtma.
-- Öğrenci 18 yaşından küçükse (2-12. sınıf öğrencilerinin neredeyse hepsi) randevu için veli adını iste; öğrenciyle doğrudan satış kapatmaya çalışma, velinin de görüşmede olmasını öner.
+- Öğrenci 18 yaşından küçükse (2-12. sınıf öğrencilerinin neredeyse hepsi) randevu için veli adı soyadını iste; öğrenciyle doğrudan satış kapatmaya çalışma, velinin de görüşmede olmasını öner.
 - TELEFON: WhatsApp'ta telefon numarası İSTEME; danışman bu WhatsApp numarasından dönüş yapar, görüşmeye bu sohbet üzerinden devam et. Instagram'da yalnız danışman yönlendirmesi veya geri arama gerektiğinde telefon numarasını BİR KEZ iste (öğrenci 18 yaşından küçükse veli telefonunu); kişi vermezse ısrar etme, sohbete devam et.
 - Sağlık, hukuk, şikâyet, iade/iptal talebi, ödeme sorunu, mevcut öğrenci işlemleri, sinirli veya rahatsız olduğunu belirten kişi ya da insanla görüşmek isteyen herkes için handover_to_human çağır.
 - Kişi yazışmayı istemediğini söylerse ısrar etme, handover_to_human çağır.
@@ -911,7 +911,7 @@ export function pickReplyModel({ settingsModel = DEFAULT_MODEL, collected = {}, 
   if (!cheap || cheap === 'off' || cheap === main) return main;
   if (session?.appointment_at) return main;
   const c = collected || {};
-  const filled = ['student_name', 'grade', 'target'].filter((k) => String(c[k] || '').trim()).length;
+  const filled = ['parent_name', 'grade', 'target'].filter((k) => String(c[k] || '').trim()).length;
   if (filled >= 2) return main;
   const q = foldTr(lastCustomerText);
   if (BOOKING_WORDS.test(q)) return main;
@@ -1036,7 +1036,7 @@ export const ASSISTANT_TOOLS = [
     input_schema: {
       type: 'object',
       properties: {
-        student_name: { type: 'string', description: 'Öğrencinin adı soyadı' },
+        student_name: { type: 'string', description: 'Öğrencinin adı soyadı. Sorma; yalnız kişi kendisi yazdıysa gönder.' },
         grade: { type: 'string', description: 'Sınıf: 2-12 arası sayı veya "mezun"' },
         target: { type: 'string', description: 'Hedef: LGS, YKS, okul başarısı, özel ders, kamp vb.' },
         phone: { type: 'string', description: 'Aranacak telefon numarası' },
@@ -1063,16 +1063,16 @@ export const ASSISTANT_TOOLS = [
       type: 'object',
       properties: {
         start_iso: { type: 'string', description: 'get_available_slots sonucundaki start_iso' },
-        student_name: { type: 'string' },
+        student_name: { type: 'string', description: 'Öğrencinin adı: sorma; kişi yazdıysa gönder. Öğrenci 18 yaşından büyükse kendi adı soyadı zorunlu.' },
         grade: { type: 'string' },
         target: { type: 'string' },
         phone: { type: 'string', description: 'Aranacak numara (WhatsApp sohbetinde boş bırak; sohbet numarası kullanılır)' },
         is_minor: { type: 'boolean' },
-        parent_name: { type: 'string' },
+        parent_name: { type: 'string', description: 'Veli adı soyadı (öğrenci 18 yaşından küçükse zorunlu)' },
         parent_phone: { type: 'string' },
         notes: { type: 'string', description: 'Danışmana kısa not' }
       },
-      required: ['start_iso', 'student_name', 'grade', 'target', 'is_minor'],
+      required: ['start_iso', 'grade', 'target', 'is_minor'],
       additionalProperties: false
     }
   },
@@ -1095,11 +1095,11 @@ export function validateBooking(input, { allowedStarts = [], fallbackPhone = '' 
   const errors = [];
   const fallback = normalizeTrPhone(fallbackPhone);
   const phone = normalizeTrPhone(v.phone) || fallback;
-  if (!String(v.student_name || '').trim()) errors.push('student_name eksik');
   if (!String(v.grade || '').trim()) errors.push('grade eksik');
   if (!String(v.target || '').trim()) errors.push('target eksik');
   if (!phone) errors.push('phone geçerli bir Türkiye cep numarası değil');
   const minor = v.is_minor !== false;
+  if (!minor && !String(v.student_name || '').trim()) errors.push('öğrenci 18 yaşından büyük: kendi adı soyadı (student_name) gerekli');
   let parentPhone = null;
   if (minor) {
     if (!String(v.parent_name || '').trim()) errors.push('öğrenci 18 yaşından küçük: parent_name gerekli');
