@@ -327,6 +327,8 @@ export type CrmOpsTask = {
   lead_name: string;
   lead_phone?: string | null;
   lead_stage?: string | null;
+  /** AI asistanın oluşturduğu randevu */
+  is_ai?: boolean;
 };
 
 export function rtOpsDashboard(query: Record<string, string> = {}) {
