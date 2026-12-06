@@ -141,6 +141,19 @@ test('randevu doğrulama: 18 yaş altı için veli zorunlu, saat listede olmalı
   assert.equal(validateBooking(base, { allowedStarts }).ok, false);
 });
 
+test('randevu: öğrenci adı sorulmaz; veli adı yeterli, yetişkin öğrencide kendi adı gerekir', () => {
+  const allowedStarts = ['2026-11-20T10:00:00+03:00'];
+  const base = { start_iso: allowedStarts[0], grade: '8', target: 'LGS', phone: '0532 111 22 33' };
+  const parentOnly = validateBooking({ ...base, is_minor: true, parent_name: 'Ayşe Yılmaz' }, { allowedStarts });
+  assert.equal(parentOnly.ok, true);
+  assert.equal(parentOnly.value.student_name, '');
+  const adultNoName = validateBooking({ ...base, grade: 'mezun', is_minor: false }, { allowedStarts });
+  assert.equal(adultNoName.ok, false);
+  assert.ok(adultNoName.errors.some((e) => e.includes('student_name')));
+  const tool = ASSISTANT_TOOLS.find((t) => t.name === 'book_callback');
+  assert.ok(!tool.input_schema.required.includes('student_name'));
+});
+
 test('toplanan bilgiler birleşir, telefon normalize edilir', () => {
   const a = mergeCollected({}, { student_name: 'Ali', phone: '0532 111 22 33', grade: '' });
   const b = mergeCollected(a, { grade: '8', is_minor: true, phone: 'yok' });
