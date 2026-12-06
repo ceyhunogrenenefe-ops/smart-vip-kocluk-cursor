@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useMemo, useState } from 'react';
 import { useNavigate, useSearchParams } from 'react-router-dom';
-import { Bell, Bot, CheckCircle2, Clock, Loader2, Phone } from 'lucide-react';
+import { Bell, Bot, CheckCircle2, Clock, Loader2, Phone, Search, X } from 'lucide-react';
 import { toast } from 'sonner';
 import {
   rtCompleteTask,
@@ -31,6 +31,29 @@ function fmt(iso?: string | null) {
   }
 }
 
+/** Arama için sadeleştirir: küçük harf, Türkçe harfler düz (Şule → sule). */
+function foldSearch(value?: string | null) {
+  return String(value || '')
+    .toLocaleLowerCase('tr')
+    .replace(/ı/g, 'i')
+    .normalize('NFD')
+    .replace(/[\u0300-\u036f]/g, '')
+    .replace(/\s+/g, ' ')
+    .trim();
+}
+
+function taskMatches(t: CrmOpsTask, needle: string) {
+  if (!needle) return true;
+  const hay = foldSearch(`${t.lead_name} ${t.title} ${t.description || ''}`);
+  if (needle.split(' ').every((w) => hay.includes(w))) return true;
+  const digits = needle.replace(/\D/g, '');
+  if (digits.length >= 3) {
+    const phone = String(t.lead_phone || '').replace(/\D/g, '');
+    if (phone.includes(digits) || phone.includes(digits.replace(/^0/, ''))) return true;
+  }
+  return false;
+}
+
 const TASK_PRESETS: CrmTimePreset[] = ['today', 'yesterday', 'last_7_days', 'this_week', 'this_month', 'custom'];
 const TASK_BUCKETS = ['all', 'pending', 'overdue', 'done'] as const;
 type TaskBucket = (typeof TASK_BUCKETS)[number];
@@ -49,6 +72,8 @@ export default function CrmTasksPage() {
   const bucketRaw = params.get('bucket');
   const bucket: TaskBucket = TASK_BUCKETS.includes(bucketRaw as TaskBucket) ? (bucketRaw as TaskBucket) : 'all';
   const onlyAi = params.get('source') === 'ai';
+  const [search, setSearch] = useState('');
+  const needle = foldSearch(search);
   const writeFilters = (
     next: Partial<{ preset: CrmTimePreset; from: string; to: string; agentId: string; bucket: TaskBucket; onlyAi: boolean }>
   ) => {
@@ -130,6 +155,7 @@ export default function CrmTasksPage() {
 
   const visible = items.filter((t) => {
     if (onlyAi && !t.is_ai) return false;
+    if (!taskMatches(t, needle)) return false;
     if (bucket === 'done') return t.status === 'completed';
     if (bucket === 'overdue') return t.status === 'overdue';
     if (bucket === 'pending') return t.status === 'pending' || t.status === 'in_progress';
@@ -168,6 +194,28 @@ export default function CrmTasksPage() {
         onTo={setTo}
         onAgent={setAgentId}
       />
+
+      <div className="relative max-w-md">
+        <Search className="pointer-events-none absolute left-3 top-1/2 h-4 w-4 -translate-y-1/2 text-slate-400" />
+        <input
+          type="search"
+          value={search}
+          onChange={(e) => setSearch(e.target.value)}
+          placeholder="İsim veya telefon ara…"
+          aria-label="Görevlerde isim veya telefon ara"
+          className="w-full rounded-xl border border-slate-200 bg-white py-2 pl-9 pr-9 text-sm outline-none focus:border-slate-400 focus:ring-2 focus:ring-slate-100"
+        />
+        {search ? (
+          <button
+            type="button"
+            onClick={() => setSearch('')}
+            aria-label="Aramayı temizle"
+            className="absolute right-2 top-1/2 -translate-y-1/2 rounded-md p-1 text-slate-400 hover:bg-slate-100 hover:text-slate-600"
+          >
+            <X className="h-3.5 w-3.5" />
+          </button>
+        ) : null}
+      </div>
 
       <div className="flex flex-wrap gap-1.5">
         {(
@@ -287,7 +335,11 @@ export default function CrmTasksPage() {
           ))}
           {!visible.length && (
             <p className="py-10 text-center text-sm text-slate-500">
-              {onlyAi ? 'Bu filtrede AI asistanın oluşturduğu randevu yok.' : 'Bu filtrede görev yok.'}
+              {needle
+                ? `"${search.trim()}" ile eşleşen görev yok.`
+                : onlyAi
+                  ? 'Bu filtrede AI asistanın oluşturduğu randevu yok.'
+                  : 'Bu filtrede görev yok.'}
             </p>
           )}
         </div>
