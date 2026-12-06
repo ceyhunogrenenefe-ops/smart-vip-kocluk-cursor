@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useMemo, useState } from 'react';
 import { useNavigate, useSearchParams } from 'react-router-dom';
-import { Bell, CheckCircle2, Clock, Loader2, Phone } from 'lucide-react';
+import { Bell, Bot, CheckCircle2, Clock, Loader2, Phone } from 'lucide-react';
 import { toast } from 'sonner';
 import {
   rtCompleteTask,
@@ -48,14 +48,16 @@ export default function CrmTasksPage() {
   const agentId = params.get('agent') || '';
   const bucketRaw = params.get('bucket');
   const bucket: TaskBucket = TASK_BUCKETS.includes(bucketRaw as TaskBucket) ? (bucketRaw as TaskBucket) : 'all';
+  const onlyAi = params.get('source') === 'ai';
   const writeFilters = (
-    next: Partial<{ preset: CrmTimePreset; from: string; to: string; agentId: string; bucket: TaskBucket }>
+    next: Partial<{ preset: CrmTimePreset; from: string; to: string; agentId: string; bucket: TaskBucket; onlyAi: boolean }>
   ) => {
     const presetNext = next.preset ?? preset;
     const fromNext = next.from ?? from;
     const toNext = next.to ?? to;
     const agentNext = next.agentId !== undefined ? next.agentId : agentId;
     const bucketNext = next.bucket ?? bucket;
+    const aiNext = next.onlyAi ?? onlyAi;
     setParams(
       (p) => {
         const n = new URLSearchParams(p);
@@ -71,6 +73,8 @@ export default function CrmTasksPage() {
         else n.delete('agent');
         if (bucketNext === 'all') n.delete('bucket');
         else n.set('bucket', bucketNext);
+        if (aiNext) n.set('source', 'ai');
+        else n.delete('source');
         return n;
       },
       { replace: true }
@@ -81,6 +85,7 @@ export default function CrmTasksPage() {
   const setTo = (value: string) => writeFilters({ preset: 'custom', to: value });
   const setAgentId = (value: string) => writeFilters({ agentId: value });
   const setBucket = (value: TaskBucket) => writeFilters({ bucket: value });
+  const setOnlyAi = (value: boolean) => writeFilters({ onlyAi: value });
   const [items, setItems] = useState<CrmOpsTask[]>([]);
   const [coaches, setCoaches] = useState<RegCoach[]>(CRM_OPS_DEMO_COACHES);
   const [demo, setDemo] = useState(false);
@@ -93,8 +98,9 @@ export default function CrmTasksPage() {
       q.date_to = to;
     }
     if (agentId) q.assigned_user_id = agentId;
+    if (onlyAi) q.source = 'ai';
     return q;
-  }, [preset, from, to, agentId, bucket]);
+  }, [preset, from, to, agentId, bucket, onlyAi]);
 
   const load = useCallback(async () => {
     setLoading(true);
@@ -104,23 +110,26 @@ export default function CrmTasksPage() {
         rtListCoaches().catch(() => ({ data: [] as RegCoach[] }))
       ]);
       const live = res.data?.items || [];
-      setDemo(!live.length);
-      setItems(live.length ? live : CRM_OPS_DEMO_TASKS);
+      // AI süzgecinde boş liste gerçek sonuçtur; örnek liste gösterme
+      const useDemo = !live.length && !onlyAi;
+      setDemo(useDemo);
+      setItems(useDemo ? CRM_OPS_DEMO_TASKS : live);
       setCoaches(coachRes.data?.length ? coachRes.data : CRM_OPS_DEMO_COACHES);
     } catch {
-      setDemo(true);
-      setItems(CRM_OPS_DEMO_TASKS);
+      setDemo(!onlyAi);
+      setItems(onlyAi ? [] : CRM_OPS_DEMO_TASKS);
       setCoaches(CRM_OPS_DEMO_COACHES);
     } finally {
       setLoading(false);
     }
-  }, [query]);
+  }, [query, onlyAi]);
 
   useEffect(() => {
     void load();
   }, [load]);
 
   const visible = items.filter((t) => {
+    if (onlyAi && !t.is_ai) return false;
     if (bucket === 'done') return t.status === 'completed';
     if (bucket === 'overdue') return t.status === 'overdue';
     if (bucket === 'pending') return t.status === 'pending' || t.status === 'in_progress';
@@ -180,6 +189,17 @@ export default function CrmTasksPage() {
             {label}
           </button>
         ))}
+        <span className="mx-1 w-px self-stretch bg-slate-200" aria-hidden="true" />
+        <button
+          type="button"
+          onClick={() => setOnlyAi(!onlyAi)}
+          aria-pressed={onlyAi}
+          className={`inline-flex items-center gap-1 rounded-lg px-3 py-1.5 text-xs font-semibold ${
+            onlyAi ? 'bg-violet-600 text-white' : 'bg-white text-violet-700 ring-1 ring-violet-200'
+          }`}
+        >
+          <Bot className="h-3.5 w-3.5" /> AI asistan randevuları
+        </button>
       </div>
 
       {demo && (
@@ -207,7 +227,14 @@ export default function CrmTasksPage() {
             >
               <div className="flex flex-wrap items-start justify-between gap-3">
                 <div>
-                  <p className="text-sm font-semibold text-slate-900">{t.lead_name}</p>
+                  <p className="flex flex-wrap items-center gap-1.5 text-sm font-semibold text-slate-900">
+                    {t.lead_name}
+                    {t.is_ai ? (
+                      <span className="inline-flex items-center gap-0.5 rounded-full bg-violet-50 px-1.5 py-0.5 text-[10px] font-semibold text-violet-700 ring-1 ring-violet-200">
+                        <Bot className="h-3 w-3" /> AI randevu
+                      </span>
+                    ) : null}
+                  </p>
                   <p className="text-xs text-slate-500">{t.lead_phone || 'Telefon yok'}</p>
                   <p className="mt-1 text-sm text-slate-700">{t.title}</p>
                   {t.description ? <p className="mt-0.5 text-xs text-slate-500">{t.description}</p> : null}
@@ -258,7 +285,11 @@ export default function CrmTasksPage() {
               </div>
             </div>
           ))}
-          {!visible.length && <p className="py-10 text-center text-sm text-slate-500">Bu filtrede görev yok.</p>}
+          {!visible.length && (
+            <p className="py-10 text-center text-sm text-slate-500">
+              {onlyAi ? 'Bu filtrede AI asistanın oluşturduğu randevu yok.' : 'Bu filtrede görev yok.'}
+            </p>
+          )}
         </div>
       )}
     </div>

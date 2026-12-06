@@ -327,27 +327,33 @@ export async function handleListOpsTasks(institutionId, filters = {}) {
   const { start, end } = boundsFromRange(range.from, range.to);
   const assignee = String(filters.assigned_user_id || filters.agent_id || '').trim();
   const bucket = String(filters.bucket || 'all'); // pending | overdue | done | all
+  // source=ai → yalnız AI asistanın oluşturduğu randevular (deduplication_key 'ai-callback:' önekli)
+  const onlyAi = String(filters.source || '') === 'ai';
 
   let q = supabaseAdmin
     .from('registration_tasks')
     .select(
-      'id, lead_id, assigned_to, title, description, task_type, priority, status, due_at, completed_at, created_at, registration_leads(id, first_name, last_name, full_name, phone, normalized_phone, stage, primary_status)'
+      'id, lead_id, assigned_to, title, description, task_type, priority, status, due_at, completed_at, created_at, deduplication_key, registration_leads(id, first_name, last_name, full_name, phone, normalized_phone, stage, primary_status)'
     )
     .eq('institution_id', institutionId)
     // Yeni tarihten eskiye
     .order('due_at', { ascending: false, nullsFirst: false })
     .limit(400);
   if (assignee) q = q.eq('assigned_to', assignee);
+  if (onlyAi) q = q.like('deduplication_key', `${AI_TASK_KEY_PREFIX}%`);
 
   const { data, error } = await q;
   if (error) {
     if (/registration_leads|embed|relationship/i.test(error.message || '')) {
-      const { data: flat, error: e2 } = await supabaseAdmin
+      let fq = supabaseAdmin
         .from('registration_tasks')
         .select('*')
         .eq('institution_id', institutionId)
         .order('due_at', { ascending: false, nullsFirst: false })
         .limit(400);
+      if (assignee) fq = fq.eq('assigned_to', assignee);
+      if (onlyAi) fq = fq.like('deduplication_key', `${AI_TASK_KEY_PREFIX}%`);
+      const { data: flat, error: e2 } = await fq;
       if (e2) throw e2;
       return { items: await hydrateTasks(flat || [], institutionId, bucket, start, end), range };
     }
@@ -380,6 +386,8 @@ async function hydrateTasks(rows, institutionId, bucket, start, end) {
     .filter((t) => filterTaskBucket(t, bucket, start, end, now));
 }
 
+const AI_TASK_KEY_PREFIX = 'ai-callback:';
+
 function mapTaskRow(t, now) {
   const lead = t.registration_leads || {};
   const due = t.due_at ? new Date(t.due_at).getTime() : null;
@@ -396,6 +404,7 @@ function mapTaskRow(t, now) {
     due_at: t.due_at,
     completed_at: t.completed_at,
     created_at: t.created_at,
+    is_ai: String(t.deduplication_key || '').startsWith(AI_TASK_KEY_PREFIX),
     lead_name: lead.full_name || [lead.first_name, lead.last_name].filter(Boolean).join(' ') || 'Lead',
     lead_phone: lead.phone || lead.normalized_phone || null,
     lead_stage: lead.stage || null
