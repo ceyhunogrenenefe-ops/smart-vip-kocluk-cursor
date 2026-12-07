@@ -94,6 +94,7 @@ import {
   EDESIS_AUTO_ENROLL_INSTITUTION_ID
 } from '../api/_lib/edesis-auto-enroll.js';
 import { buildStudentSyncReport } from '../api/_lib/edesis-student-sync-report.js';
+import { findOtherStudentWithEdesisId } from '../api/_lib/edesis-link-guard.js';
 import {
   recordSubmissionStart,
   recordSubmissionOutcome,
@@ -622,6 +623,8 @@ async function assertStudentAccess(actor, tags, studentId) {
 
 async function persistEdesisLink(platformStudentId, edesisStudentId) {
   if (!platformStudentId || !edesisStudentId) return false;
+  // Otomatik (ad/e-posta) eşleşme başka öğrencinin Edesis kaydını asla devralmaz
+  if (await findOtherStudentWithEdesisId(edesisStudentId, platformStudentId)) return false;
   const { error } = await supabaseAdmin
     .from('students')
     .update({ edesis_ogrenci_id: String(edesisStudentId).trim() })
@@ -1917,6 +1920,15 @@ export default async function handler(req, res) {
       }
 
       await assertStudentAccess(actor, tags, platformStudentId);
+      const force = /^(1|true)$/i.test(String(req.query?.force ?? body.force ?? ''));
+      const other = await findOtherStudentWithEdesisId(edesisStudentId, platformStudentId);
+      if (other && !force) {
+        return res.status(409).json({
+          error: 'edesis_id_linked_to_other_student',
+          otherStudent: other,
+          hint: `Bu Edesis kaydı zaten ${other.name} öğrencisine bağlı. Aynı çocuksa önce diğer kaydın bağlantısını kaldırın.`
+        });
+      }
       const { error: upErr } = await supabaseAdmin
         .from('students')
         .update({ edesis_ogrenci_id: edesisStudentId })
