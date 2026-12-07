@@ -2,8 +2,34 @@ import { apiFetch } from './session';
 import {
   assignBbbWaitingPopup,
   openBbbWaitingPopup,
+  paintTrialAlertPopup,
   showBbbWaitingPopupError
 } from './bbbWaitingPopup';
+
+/** Öğretmen uyarısı ekranda okunabilsin diye bekleme süresi (sn) */
+export const TRIAL_ALERT_SECONDS = 15;
+
+/**
+ * Grup dersine katılacak deneme dersi öğrencilerinin adları (öğretmen/yönetici için).
+ * Hata ya da gecikmede boş liste döner; derse katılımı asla engellemez.
+ */
+export async function fetchClassTrialStudentNames(
+  id: string,
+  kind: 'session' | 'slot' = 'session',
+  timeoutMs = 4000
+): Promise<string[]> {
+  const qs = new URLSearchParams({ scope: 'trial-students', id, kind });
+  const req = apiFetch(`/api/class-live-lessons?${qs}`)
+    .then((r) => (r.ok ? r.json() : null))
+    .then((j) =>
+      (Array.isArray(j?.data) ? j.data : [])
+        .map((x: { student_name?: string }) => String(x?.student_name || '').trim())
+        .filter(Boolean)
+    )
+    .catch(() => [] as string[]);
+  const timeout = new Promise<string[]>((resolve) => setTimeout(() => resolve([]), timeoutMs));
+  return Promise.race([req, timeout]);
+}
 import { isMobileOrTabletViewport } from './viewportUtils';
 import { startEtutSession, todayYmd, type EtutSessionSource } from './etutSession';
 
@@ -44,6 +70,8 @@ export async function openBbbJoin(
   options?: {
     kind?: 'session' | 'slot';
     sameTab?: boolean;
+    /** Öğretmen/yönetici: deneme dersi öğrencisi varsa bekleme ekranında uyar */
+    teacherTrialAlert?: boolean;
     etut?: {
       studentId: string;
       subject?: string;
@@ -78,9 +106,25 @@ export async function openBbbJoin(
   const waitingCopy = api === 'class-live-lessons' ? GROUP_LESSON_JOIN_WAITING : LESSON_JOIN_WAITING;
   const popup = openBbbWaitingPopup(waitingCopy);
   try {
-    const url = await fetchBbbJoinUrl(api, id, options);
+    const wantTrial = api === 'class-live-lessons' && Boolean(options?.teacherTrialAlert);
+    const [url, trialNames] = await Promise.all([
+      fetchBbbJoinUrl(api, id, options),
+      wantTrial ? fetchClassTrialStudentNames(id, options?.kind === 'slot' ? 'slot' : 'session') : Promise.resolve([] as string[])
+    ]);
     if (options?.sameTab) {
       window.location.assign(url);
+      return;
+    }
+    // Deneme öğrencisi varsa: büyük uyarı + «Derse gir» / geri sayım, sonra derse geç
+    if (
+      trialNames.length &&
+      paintTrialAlertPopup(popup, {
+        names: trialNames,
+        url,
+        seconds: TRIAL_ALERT_SECONDS,
+        note: waitingCopy.subtitle || undefined
+      })
+    ) {
       return;
     }
     assignBbbWaitingPopup(popup, url);

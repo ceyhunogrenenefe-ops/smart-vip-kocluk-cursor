@@ -7,6 +7,113 @@ type WaitingCopy = {
   error?: string;
 };
 
+/** Öğretmen bekleme ekranı: derse katılacak deneme dersi öğrencileri */
+export type TrialAlertCopy = {
+  names: string[];
+  url: string;
+  seconds: number;
+  /** «Nerede Kaldım?» hatırlatması gibi ek not */
+  note?: string;
+};
+
+function esc(v: string): string {
+  return String(v || '')
+    .replace(/&/g, '&amp;')
+    .replace(/</g, '&lt;')
+    .replace(/>/g, '&gt;')
+    .replace(/"/g, '&quot;')
+    .replace(/'/g, '&#39;');
+}
+
+/**
+ * Deneme dersi uyarısı — büyük punto, dikkat çeken renkler.
+ * Öğretmen «Derse gir»e basar ya da geri sayım bitince derse geçilir.
+ */
+export function trialAlertHtml({ names, url, seconds, note }: TrialAlertCopy): string {
+  const safeUrl = JSON.stringify(String(url || ''));
+  const items = names.map((n) => `<li>${esc(n)}</li>`).join('');
+  return `<!DOCTYPE html>
+<html lang="tr">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover" />
+  <title>Deneme dersi öğrencisi var</title>
+  <style>
+    * { box-sizing: border-box; }
+    body {
+      margin: 0; min-height: 100vh; min-height: 100dvh;
+      display: flex; align-items: center; justify-content: center;
+      padding: max(16px, env(safe-area-inset-top)) 16px max(16px, env(safe-area-inset-bottom));
+      font-family: system-ui, -apple-system, "Segoe UI", Roboto, sans-serif;
+      background: linear-gradient(160deg, #fff7ed 0%, #fef3c7 50%, #fee2e2 100%);
+      color: #0f172a;
+    }
+    .card {
+      width: min(600px, 100%); background: #fff; border-radius: 22px;
+      border: 4px solid #f59e0b; box-shadow: 0 18px 50px rgba(180, 83, 9, 0.25);
+      overflow: hidden; text-align: center;
+    }
+    .head {
+      background: linear-gradient(90deg, #ea580c, #dc2626); color: #fff;
+      padding: 22px 20px; font-size: clamp(1.5rem, 6vw, 2.1rem); font-weight: 900;
+      letter-spacing: .02em; line-height: 1.2;
+    }
+    .head small { display: block; margin-top: 6px; font-size: clamp(.95rem, 3.8vw, 1.1rem); font-weight: 600; opacity: .95; }
+    .body { padding: 22px 22px 26px; }
+    .lead { margin: 0 0 14px; font-size: clamp(1.05rem, 4.2vw, 1.25rem); font-weight: 700; color: #9a3412; }
+    ul { list-style: none; margin: 0 0 18px; padding: 0; display: grid; gap: 10px; }
+    li {
+      background: #fef3c7; border: 2px solid #fbbf24; border-radius: 14px;
+      padding: 12px 14px; font-size: clamp(1.25rem, 5.5vw, 1.6rem); font-weight: 800; color: #7c2d12;
+    }
+    li::before { content: "🧪 "; }
+    .info { margin: 0 0 18px; font-size: clamp(.98rem, 3.8vw, 1.08rem); line-height: 1.55; color: #334155; }
+    .info b { color: #b91c1c; }
+    .note {
+      margin: 0 0 18px; padding: 10px 12px; border-radius: 12px; background: #f1f5f9;
+      font-size: .95rem; line-height: 1.5; color: #475569; text-align: left;
+    }
+    .go {
+      display: inline-block; min-width: 240px; padding: 16px 26px; border-radius: 14px;
+      background: #059669; color: #fff; font-size: clamp(1.15rem, 4.8vw, 1.35rem); font-weight: 800;
+      text-decoration: none; box-shadow: 0 8px 20px rgba(5, 150, 105, .35);
+    }
+    .go:hover { background: #047857; }
+    .count { margin-top: 12px; font-size: 1rem; color: #64748b; }
+  </style>
+</head>
+<body>
+  <div class="card" role="alertdialog" aria-labelledby="t">
+    <div class="head" id="t">⚠️ DENEME DERSİ ÖĞRENCİSİ VAR<small>${names.length} öğrenci bu derse deneme amaçlı katılıyor</small></div>
+    <div class="body">
+      <p class="lead">Derse katılacak deneme öğrencileri:</p>
+      <ul>${items}</ul>
+      <p class="info">Lütfen bu öğrencileri derste <b>karşılayın ve ilgilenin</b>. Yoklamada <b>«Deneme dersi»</b> olarak görünürler; katılım durumu <b>koça ve yöneticilere</b> rapor edilir.</p>
+      ${note ? `<p class="note">${esc(note)}</p>` : ''}
+      <a class="go" id="go" href="#">Derse gir</a>
+      <div class="count" id="count">${seconds} sn sonra derse otomatik geçilecek</div>
+    </div>
+  </div>
+  <script>
+    (function () {
+      var url = ${safeUrl};
+      var left = ${Math.max(1, Math.round(seconds))};
+      var go = document.getElementById('go');
+      var count = document.getElementById('count');
+      function enter() { if (url) location.replace(url); }
+      go.setAttribute('href', url);
+      go.addEventListener('click', function (e) { e.preventDefault(); enter(); });
+      var t = setInterval(function () {
+        left -= 1;
+        if (left <= 0) { clearInterval(t); count.textContent = 'Derse geçiliyor…'; enter(); return; }
+        count.textContent = left + ' sn sonra derse otomatik geçilecek';
+      }, 1000);
+    })();
+  </script>
+</body>
+</html>`;
+}
+
 function waitingHtml({ title, subtitle, error }: WaitingCopy): string {
   const heading = error ? 'Bağlantı kurulamadı' : title || DEFAULT_TITLE;
   const body = error
@@ -114,6 +221,19 @@ export function paintBbbWaitingPopup(popup: Window, copy?: WaitingCopy): void {
     popup.document.close();
   } catch {
     /* popup erişilemezse yok say */
+  }
+}
+
+/** Deneme dersi uyarısını bekleme sekmesinde gösterir; sekme yoksa false döner. */
+export function paintTrialAlertPopup(popup: Window | null | undefined, copy: TrialAlertCopy): boolean {
+  if (!popup || popup.closed) return false;
+  try {
+    popup.document.open();
+    popup.document.write(trialAlertHtml(copy));
+    popup.document.close();
+    return true;
+  } catch {
+    return false;
   }
 }
 

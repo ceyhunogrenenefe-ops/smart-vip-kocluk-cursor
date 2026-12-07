@@ -614,7 +614,7 @@ export default function ClassLiveLessons() {
         }
       }
       if (shouldUsePanelBbbJoin(s, url)) {
-        await openBbbJoin('class-live-lessons', joinId, { kind, etut: etutCtx });
+        await openBbbJoin('class-live-lessons', joinId, { kind, etut: etutCtx, teacherTrialAlert: !isStudentView });
         return;
       }
       if (url && isExternalMeetingPlatform(url)) {
@@ -623,7 +623,7 @@ export default function ClassLiveLessons() {
         return;
       }
       if (needsBbbJoinFlow(url)) {
-        await openBbbJoin('class-live-lessons', joinId, { kind, etut: etutCtx });
+        await openBbbJoin('class-live-lessons', joinId, { kind, etut: etutCtx, teacherTrialAlert: !isStudentView });
       } else if (url) {
         if (etutCtx) startEtutSession(etutCtx);
         window.open(url, '_blank', 'noopener,noreferrer');
