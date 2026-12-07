@@ -171,7 +171,16 @@ export async function ensureEdesisStudentProfile(edesisStudentId, { classLevel =
     return { ok: false, changed: false, fixes: [], error: 'edesis_student_not_found' };
   }
 
-  const roles = Array.isArray(forEdit?.userInfo?.assignedRoleNames) ? forEdit.userInfo.assignedRoleNames : [];
+  // Öğrenci formu rol atanmamış olsa da "Ogrenci" gösterir; gerçek rolü kullanıcı kaydından oku.
+  let roles = Array.isArray(forEdit?.userInfo?.assignedRoleNames) ? forEdit.userInfo.assignedRoleNames : [];
+  const userId = og.userId ?? forEdit?.userInfo?.user?.id;
+  if (userId) {
+    const ur = await edesisAbpRequest(`/api/services/app/User/GetUserForEdit?Id=${encodeURIComponent(userId)}`);
+    const uBody = ur.ok ? unwrapAbp(ur.json) : null;
+    if (uBody && Array.isArray(uBody.roles)) {
+      roles = uBody.roles.filter((r) => r?.isAssigned).map((r) => String(r.roleName || r.roleDisplayName || '')).filter(Boolean);
+    }
+  }
   const before = {
     bolumId: og.bolumId ?? null,
     bolumName: forEdit?.ogrenciInfo?.bolumName || null,
