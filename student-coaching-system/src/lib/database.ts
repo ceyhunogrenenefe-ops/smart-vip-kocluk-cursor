@@ -539,9 +539,17 @@ class DatabaseService {
   }
 
   // Öğrenci sil
-  async deleteStudent(id: string): Promise<void> {
-    await this.apiJson<{ ok: boolean }>(`/api/students?id=${encodeURIComponent(id)}`, { method: 'DELETE' });
+  async deleteStudent(
+    id: string,
+    opts: { hard?: boolean } = {}
+  ): Promise<{ ok: boolean; edesis?: { ok?: boolean; deleted?: boolean; skipped?: string; error?: string } }> {
+    const q = opts.hard ? '&hard=1' : '';
+    const r = await this.apiJson<{
+      ok: boolean;
+      edesis?: { ok?: boolean; deleted?: boolean; skipped?: string; error?: string };
+    }>(`/api/students?id=${encodeURIComponent(id)}${q}`, { method: 'DELETE' });
     this.invalidateSessionCache('students');
+    return r;
   }
 
   // ========== KOÇLAR ==========

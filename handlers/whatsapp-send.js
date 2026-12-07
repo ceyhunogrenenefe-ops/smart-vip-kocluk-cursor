@@ -1,3 +1,4 @@
+import { runAsManualSend } from '../api/_lib/messaging-send-context.js';
 import { requireAuthenticatedActor } from '../api/_lib/auth.js';
 import { enrichStudentActor } from '../api/_lib/enrich-student-actor.js';
 import { getTwilioEnvStatus, sendMeetingWhatsApp, normalizePhoneToE164 } from '../api/_lib/whatsapp-twilio.js';
@@ -13,7 +14,7 @@ import { getGatewaySessionStatus, sendGatewayTextMessage } from '../api/_lib/wha
 import { supabaseAdmin } from '../api/_lib/supabase-admin.js';
 import { getIstanbulDateString } from '../api/_lib/istanbul-time.js';
 
-export default async function handler(req, res) {
+async function handlerInner(req, res) {
   let actor;
   try {
     actor = requireAuthenticatedActor(req);
@@ -164,4 +165,10 @@ export default async function handler(req, res) {
     }
     return res.status(500).json({ ok: false, error: errMsg, channel: useMeta ? 'meta_cloud_api' : 'twilio' });
   }
+}
+
+
+/** Elle gönderim: arşiv/pasif susturması elle yazılan mesajları engellemez. */
+export default function handler(req, res) {
+  return runAsManualSend(() => handlerInner(req, res));
 }

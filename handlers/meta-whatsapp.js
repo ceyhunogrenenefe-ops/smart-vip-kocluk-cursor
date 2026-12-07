@@ -1,3 +1,4 @@
+import { runAsManualSend } from '../api/_lib/messaging-send-context.js';
 import { requireAuthenticatedActor } from '../api/_lib/auth.js';
 import { enrichStudentActor } from '../api/_lib/enrich-student-actor.js';
 import { insertWhatsAppAutomationLog } from '../api/_lib/message-log.js';
@@ -27,7 +28,7 @@ function parseBody(req) {
   return raw && typeof raw === 'object' ? raw : {};
 }
 
-export default async function handler(req, res) {
+async function handlerInner(req, res) {
   let actor;
   try {
     actor = requireAuthenticatedActor(req);
@@ -239,4 +240,10 @@ export default async function handler(req, res) {
   }
 
   return res.status(405).json({ error: 'Method not allowed' });
+}
+
+
+/** Elle gönderim: arşiv/pasif susturması elle yazılan mesajları engellemez. */
+export default function handler(req, res) {
+  return runAsManualSend(() => handlerInner(req, res));
 }

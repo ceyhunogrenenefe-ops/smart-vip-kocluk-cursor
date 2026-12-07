@@ -35,6 +35,16 @@ export function studentRowIsInactive(row) {
   return INACTIVE_ENROLLMENT_STATUSES.has(st);
 }
 
+/**
+ * Otomatik mesaj almamalı mı? Pasif/arşiv öğrenci ya da aktif olup
+ * "WhatsApp otomasyonu" kapatılmış öğrenci (whatsapp_automation_enabled = false).
+ */
+export function studentRowIsMessagingMuted(row) {
+  if (!row) return false;
+  if (studentRowIsInactive(row)) return true;
+  return row.whatsapp_automation_enabled === false;
+}
+
 /** Karşılaştırma için numara anahtarı; normalize edilemezse ham rakamlar. */
 export function phoneKey(value) {
   const e164 = normalizePhoneToE164(value);
@@ -66,7 +76,7 @@ export function buildMutedPhoneKeys(students = [], activeStaff = []) {
   const inactive = new Set();
   const active = new Set();
   for (const row of students || []) {
-    const target = studentRowIsInactive(row) ? inactive : active;
+    const target = studentRowIsMessagingMuted(row) ? inactive : active;
     for (const key of rowPhoneKeys(row)) target.add(key);
   }
   for (const user of activeStaff || []) {
@@ -84,7 +94,7 @@ async function loadAllStudentsForMute() {
   for (let from = 0; from < 50000; from += 1000) {
     const { data, error } = await supabaseAdmin
       .from('students')
-      .select('id, enrollment_status, deleted_at, phone, parent_phone')
+      .select('id, enrollment_status, deleted_at, whatsapp_automation_enabled, phone, parent_phone')
       .order('id', { ascending: true })
       .range(from, from + 999);
     if (error) throw error;
@@ -142,11 +152,11 @@ export async function isStudentInactive(studentId) {
   try {
     const { data, error } = await supabaseAdmin
       .from('students')
-      .select('id, enrollment_status, deleted_at')
+      .select('id, enrollment_status, deleted_at, whatsapp_automation_enabled')
       .eq('id', id)
       .maybeSingle();
     if (error || !data) return false;
-    return studentRowIsInactive(data);
+    return studentRowIsMessagingMuted(data);
   } catch {
     return false;
   }

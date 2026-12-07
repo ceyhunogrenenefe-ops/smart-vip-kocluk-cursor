@@ -6,6 +6,7 @@ import { signAuthToken } from './auth.js';
 import { normalizePhoneToE164 } from './phone-whatsapp.js';
 import { resolveGatewayUpstream, probeGatewayHealth } from './gateway-upstream.js';
 import { isSelfRecipient, SELF_RECIPIENT_GATEWAY_HINT } from './gateway-self-recipient.js';
+import { recipientBlockedForAutomation, MUTED_RESULT } from './messaging-send-context.js';
 
 function gatewayApiKey() {
   return String(
@@ -440,6 +441,7 @@ export async function sendGatewayTextMessage({
   sessionCandidates,
   allowSharedFallback = false
 }) {
+  if (await recipientBlockedForAutomation(phone)) return { ...MUTED_RESULT, channel: 'gateway' };
   const actorSid = String(sessionId || '').trim();
   const candidates = [
     ...(Array.isArray(sessionCandidates) ? sessionCandidates : []),
@@ -601,6 +603,7 @@ export async function sendGatewayDocumentMessage({
   sessionCandidates,
   allowSharedFallback = false
 }) {
+  if (await recipientBlockedForAutomation(phone)) return { ...MUTED_RESULT, channel: 'gateway' };
   const actorSid = String(sessionId || '').trim();
   const candidates = [...(Array.isArray(sessionCandidates) ? sessionCandidates : []), actorSid];
   const e164 = normalizePhoneToE164(phone);

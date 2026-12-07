@@ -1,3 +1,4 @@
+import { runAsManualSend } from '../api/_lib/messaging-send-context.js';
 /**
  * CRM Unified Inbox API — /api/crm-inbox?op=...
  */
@@ -121,7 +122,7 @@ async function assertConversationAccess(conversation, actor, roleSet, institutio
   return String(conversation.institution_id || '') === String(institutionId);
 }
 
-export default async function handler(req, res) {
+async function handlerInner(req, res) {
   let actor;
   try {
     actor = requireAuthenticatedActor(req);
@@ -1798,4 +1799,10 @@ export default async function handler(req, res) {
     console.error('[crm-inbox]', e);
     return res.status(500).json({ error: e instanceof Error ? e.message : 'server_error' });
   }
+}
+
+
+/** Elle gönderim: arşiv/pasif susturması elle yazılan mesajları engellemez. */
+export default function handler(req, res) {
+  return runAsManualSend(() => handlerInner(req, res));
 }
