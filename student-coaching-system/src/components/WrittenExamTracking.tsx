@@ -90,6 +90,63 @@ export default function WrittenExamTracking() {
     return students;
   }, [user, students]);
 
+  // Tüm öğrenciler tablosu (öğrenci seçilmeden)
+  const [overviewSearch, setOverviewSearch] = useState('');
+  const [overviewClass, setOverviewClass] = useState('all');
+  const [overviewFill, setOverviewFill] = useState<'all' | 'filled' | 'empty'>('all');
+  const activeStudents = useMemo(
+    () => availableStudents.filter((s) => !s.deletedAt && s.enrollmentStatus !== 'withdrawn'),
+    [availableStudents]
+  );
+  const overviewClassOptions = useMemo(() => {
+    const set = new Set(activeStudents.map((s) => String(s.classLevel ?? '').trim()).filter(Boolean));
+    return [...set].sort((a, b) => {
+      const na = /^\d+$/.test(a), nb = /^\d+$/.test(b);
+      if (na && nb) return Number(a) - Number(b);
+      if (na !== nb) return na ? -1 : 1;
+      return a.localeCompare(b, 'tr');
+    });
+  }, [activeStudents]);
+  const overviewRows = useMemo(() => {
+    const byStudent = new Map<string, Record<string, number[]>>();
+    for (const w of writtenExamScores) {
+      const v = Number(w.score);
+      if (!Number.isFinite(v)) continue;
+      const subj = String(w.subject || '').trim();
+      const m = byStudent.get(w.studentId) || {};
+      (m[subj] ||= []).push(v);
+      byStudent.set(w.studentId, m);
+    }
+    const q = overviewSearch.trim().toLocaleLowerCase('tr-TR');
+    return activeStudents
+      .map((st) => {
+        const m = byStudent.get(st.id) || {};
+        const subjects = Object.entries(m)
+          .map(([subject, vs]) => ({ subject, value: vs.reduce((a, b) => a + b, 0) / vs.length }))
+          .sort((a, b) => a.value - b.value);
+        const count = Object.values(m).reduce((a, vs) => a + vs.length, 0);
+        const avg = subjects.length ? subjects.reduce((a, x) => a + x.value, 0) / subjects.length : null;
+        const branch = String(st.school || '').trim().toLocaleUpperCase('tr-TR');
+        return {
+          id: st.id,
+          name: st.name,
+          classLevel: String(st.classLevel ?? '').trim(),
+          classText: [formatClassLevelLabel(st.classLevel), branch].filter(Boolean).join(' / '),
+          count,
+          avg,
+          subjects
+        };
+      })
+      .filter((r) => {
+        if (overviewClass !== 'all' && r.classLevel !== overviewClass) return false;
+        if (overviewFill === 'filled' && !r.count) return false;
+        if (overviewFill === 'empty' && r.count) return false;
+        if (q && !String(r.name || '').toLocaleLowerCase('tr-TR').includes(q)) return false;
+        return true;
+      })
+      .sort((a, b) => String(a.name).localeCompare(String(b.name), 'tr'));
+  }, [activeStudents, writtenExamScores, overviewSearch, overviewClass, overviewFill]);
+
   // Seçili öğrenci
   const selectedStudent = students.find(s => s.id === selectedStudentId);
 
@@ -308,7 +365,7 @@ export default function WrittenExamTracking() {
             onChange={(e) => setSelectedStudentId(e.target.value)}
             className="flex-1 px-4 py-3 border border-gray-200 rounded-lg focus:outline-none focus:ring-2 focus:ring-purple-500"
           >
-            <option value="">{user?.role === 'student' ? 'Öğrenci seçin...' : 'Öğrenci seçin...'}</option>
+            <option value="">{user?.role === 'student' ? 'Öğrenci seçin...' : 'Tüm öğrenciler (liste)'}</option>
             {availableStudents.map(student => (
               <option key={student.id} value={student.id}>
                 {student.name} — {formatClassLevelLabel(student.classLevel)}
@@ -586,8 +643,91 @@ export default function WrittenExamTracking() {
         </>
       )}
 
+      {/* Tüm öğrenciler — yönetici / koç: öğrenci seçilmeden herkesin yazılı durumu */}
+      {!selectedStudentId && user?.role !== 'student' && (
+        <div className="bg-white rounded-xl shadow-sm border border-gray-100">
+          <div className="flex flex-wrap items-center gap-2 border-b border-gray-100 p-4">
+            <h3 className="mr-auto text-lg font-semibold text-slate-800">
+              Tüm öğrenciler <span className="text-sm font-normal text-gray-500">({overviewRows.length})</span>
+            </h3>
+            <input
+              value={overviewSearch}
+              onChange={(e) => setOverviewSearch(e.target.value)}
+              placeholder="Öğrenci ara…"
+              className="rounded-lg border border-gray-200 px-3 py-2 text-sm"
+            />
+            <select
+              value={overviewClass}
+              onChange={(e) => setOverviewClass(e.target.value)}
+              className="rounded-lg border border-gray-200 px-3 py-2 text-sm"
+            >
+              <option value="all">Tüm sınıflar</option>
+              {overviewClassOptions.map((c) => (
+                <option key={c} value={c}>{formatClassLevelLabel(c)}</option>
+              ))}
+            </select>
+            <select
+              value={overviewFill}
+              onChange={(e) => setOverviewFill(e.target.value as 'all' | 'filled' | 'empty')}
+              className="rounded-lg border border-gray-200 px-3 py-2 text-sm"
+            >
+              <option value="all">Herkes</option>
+              <option value="filled">Not girenler</option>
+              <option value="empty">Not girmeyenler</option>
+            </select>
+          </div>
+          <div className="max-h-[70vh] overflow-auto">
+            <table className="min-w-full text-sm">
+              <thead className="sticky top-0 bg-gray-50 text-left text-xs uppercase text-gray-500">
+                <tr>
+                  <th className="px-4 py-2">Öğrenci</th>
+                  <th className="px-4 py-2">Sınıf / şube</th>
+                  <th className="px-4 py-2 text-right">Not</th>
+                  <th className="px-4 py-2 text-right">Ortalama</th>
+                  <th className="px-4 py-2">Dersler</th>
+                </tr>
+              </thead>
+              <tbody className="divide-y divide-gray-100">
+                {overviewRows.map((r) => (
+                  <tr
+                    key={r.id}
+                    onClick={() => setSelectedStudentId(r.id)}
+                    className="cursor-pointer hover:bg-purple-50/60"
+                  >
+                    <td className="px-4 py-2 font-medium text-slate-800">{r.name}</td>
+                    <td className="px-4 py-2 text-gray-600">{r.classText}</td>
+                    <td className="px-4 py-2 text-right text-gray-600">{r.count || '—'}</td>
+                    <td className={`px-4 py-2 text-right font-semibold ${getAverageColor(r.avg)}`}>
+                      {r.avg == null ? '—' : r.avg.toFixed(1)}
+                    </td>
+                    <td className="px-4 py-2">
+                      <div className="flex flex-wrap gap-1">
+                        {r.subjects.slice(0, 6).map((x) => (
+                          <span key={x.subject} className={`rounded px-1.5 py-0.5 text-xs ${getScoreColor(x.value)}`}>
+                            {x.subject} {x.value.toFixed(0)}
+                          </span>
+                        ))}
+                        {r.subjects.length > 6 ? (
+                          <span className="text-xs text-gray-400">+{r.subjects.length - 6}</span>
+                        ) : null}
+                        {!r.subjects.length ? <span className="text-xs text-gray-400">Not girilmemiş</span> : null}
+                      </div>
+                    </td>
+                  </tr>
+                ))}
+                {!overviewRows.length ? (
+                  <tr>
+                    <td colSpan={5} className="px-4 py-8 text-center text-gray-500">Bu filtrede öğrenci yok.</td>
+                  </tr>
+                ) : null}
+              </tbody>
+            </table>
+          </div>
+        </div>
+      )}
+
       {/* Empty State */}
-      {!selectedStudentId && (
+      {!selectedStudentId && user?.role === 'student' && (
         <div className="bg-white rounded-xl shadow-sm border border-gray-100 p-12 text-center">
           <FileText className="w-16 h-16 text-gray-300 mx-auto mb-4" />
           <h3 className="text-lg font-semibold text-slate-800 mb-2">

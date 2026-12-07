@@ -74,6 +74,7 @@ import { buildClassSessionAttendanceRoster } from '../api/_lib/class-session-att
 import {
   loadTrialStudents,
   sendTrialLessonReport,
+  runTrialPeriodAlerts,
   trialRowsNeedingReport,
   TRIAL_LABEL
 } from '../api/_lib/trial-lesson-report.js';
@@ -3036,6 +3037,20 @@ export default async function handler(req, res) {
           }
         }
 
+        /** Deneme süresi doldu mu? (3 farklı günde katıldı) → admin + süper admin uyarısı, öğrenci başına bir kez */
+        /** @type {object|null} */
+        let trial_period = null;
+        const attendedTrialIds = prepared
+          .filter((r) => trialIds.has(String(r.student_id)) && (r.status === 'present' || r.status === 'late'))
+          .map((r) => String(r.student_id));
+        if (attendedTrialIds.length) {
+          try {
+            trial_period = await runTrialPeriodAlerts({ studentIds: attendedTrialIds });
+          } catch (e) {
+            console.warn('[class-live-lessons] deneme süresi uyarısı:', e?.message || e);
+          }
+        }
+
         /** @type {{ student_id: string, ok: boolean, note?: string|null, skipped?: string }[]} */
         const camera_whatsapp = [];
         for (const row of plan.newlyCameraOff || []) {
@@ -3144,7 +3159,7 @@ export default async function handler(req, res) {
           }
         }
 
-        return { absent_whatsapp, late_whatsapp, camera_whatsapp, coach_whatsapp, trial_report, warnings };
+        return { absent_whatsapp, late_whatsapp, camera_whatsapp, coach_whatsapp, trial_report, trial_period, warnings };
       };
 
       let noticeResult = {
@@ -3196,6 +3211,7 @@ export default async function handler(req, res) {
         camera_whatsapp: noticeResult.camera_whatsapp,
         coach_whatsapp: noticeResult.coach_whatsapp,
         trial_report: noticeResult.trial_report || null,
+        trial_period: noticeResult.trial_period || null,
         trial_student_ids: [...trialIds],
         warnings: noticeResult.warnings,
         notify_plan: {
