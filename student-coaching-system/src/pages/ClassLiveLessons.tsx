@@ -591,7 +591,28 @@ export default function ClassLiveLessons() {
       const isSlotRow = String(s.id || '').startsWith('slot-');
       const joinId = isSlotRow ? String(s.id).slice(5) : s.id;
       const kind = isSlotRow || !s.lesson_date ? 'slot' : 'session';
-      if (!isStudentView) markPostLessonHomeworkPrompt();
+      if (!isStudentView) {
+        markPostLessonHomeworkPrompt();
+        // Öğretmen dersi açarken: deneme dersine katılacak öğrencileri uyar (açılışı bekletmez)
+        if (s.class_id || selectedClassId) {
+          const qs = new URLSearchParams({ scope: 'trial-students', class_id: String(s.class_id || selectedClassId) });
+          if (s.subject) qs.set('subject', s.subject);
+          if (!isSlotRow) qs.set('session_id', s.id);
+          void apiFetch(`/api/class-live-lessons?${qs}`)
+            .then((r) => (r.ok ? r.json() : null))
+            .then((j) => {
+              const names = (Array.isArray(j?.data) ? j.data : [])
+                .map((x: { student_name?: string }) => String(x.student_name || '').trim())
+                .filter(Boolean);
+              if (!names.length) return;
+              toast.warning(`🧪 Bu derste deneme dersine katılacak ${names.length} öğrenci var`, {
+                description: `${names.join(', ')}. Yoklamada "Deneme dersi" olarak görünürler; katılım durumu koça ve yöneticilere rapor edilir.`,
+                duration: 20000
+              });
+            })
+            .catch(() => undefined);
+        }
+      }
       if (shouldUsePanelBbbJoin(s, url)) {
         await openBbbJoin('class-live-lessons', joinId, { kind, etut: etutCtx });
         return;
@@ -654,6 +675,8 @@ export default function ClassLiveLessons() {
       student_name?: string;
       status: 'present' | 'absent' | 'late' | 'excused';
       camera_status: 'on' | 'off' | null;
+      /** Kullanıcı Yönetimi'nde "Deneme dersi" kaydı */
+      is_trial?: boolean;
     }[]
   >([]);
   const [attendanceModalLoading, setAttendanceModalLoading] = useState(false);
@@ -1652,12 +1675,13 @@ export default function ClassLiveLessons() {
       };
       if (roster.length) {
         setAttendanceDraft(
-          roster.map((row: { student_id?: string; student_name?: string }) => {
+          roster.map((row: { student_id?: string; student_name?: string; is_trial?: boolean }) => {
             const id = String(row.student_id || '').trim();
             const status = toDraftStatus(resolveStatus(id));
             return {
               student_id: id,
               student_name: String(row.student_name || '').trim() || undefined,
+              is_trial: Boolean(row.is_trial),
               status,
               camera_status: resolveCamera(id, status)
             };
@@ -1931,6 +1955,10 @@ export default function ClassLiveLessons() {
         parts.push(`Koç raporu gönderilemedi: ${hintWa(String(coachWa.note || coachWa.warning || ''))}`);
       } else if (coachWa?.skipped && coachWa.skipped !== 'already_sent') {
         parts.push(`Koç raporu: ${String(coachWa.warning || coachWa.skipped)}`);
+      }
+      const trialRep = j.trial_report && typeof j.trial_report === 'object' ? j.trial_report : null;
+      if (trialRep?.ok && Number(trialRep.sent) > 0) {
+        parts.unshift(`Deneme dersi raporu ${Number(trialRep.sent)} kişiye gönderildi (koç + yöneticiler)`);
       }
       const camOk = camRows.filter((x: { ok?: boolean; skipped?: string }) => x?.ok && x.skipped !== 'already_sent').length;
       if (camOk) parts.unshift(`${camOk} veliye kamera kapalı bildirimi gönderildi`);
@@ -3544,6 +3572,18 @@ export default function ClassLiveLessons() {
                     Katılanların kamerasını açık yap
                   </button>
                 </div>
+                {attendanceDraft.some((r) => r.is_trial) ? (
+                  <div className="rounded-lg border border-sky-200 bg-sky-50 px-3 py-2 text-xs text-sky-900">
+                    <p className="font-semibold">🧪 Bu derste deneme dersine katılan öğrenci var</p>
+                    <p className="mt-0.5">
+                      {attendanceDraft
+                        .filter((r) => r.is_trial)
+                        .map((r) => r.student_name || resolveStudentInList(safeStudents, r.student_id)?.name || r.student_id)
+                        .join(', ')}
+                      . Yoklamayı kaydedince katılım durumu öğrencinin koçuna ve yöneticilere rapor olarak gider.
+                    </p>
+                  </div>
+                ) : null}
                 {attendanceCameraWarn ? (
                   <p className="text-xs text-amber-900 bg-amber-50 border border-amber-200 rounded-lg px-3 py-2">
                     {attendanceCameraWarn}
@@ -3560,6 +3600,11 @@ export default function ClassLiveLessons() {
                     >
                       <div className="flex items-center gap-1.5 text-sm font-medium text-slate-800">
                         <span className="truncate">{displayName}</span>
+                        {row.is_trial ? (
+                          <span className="shrink-0 rounded bg-sky-100 px-1.5 py-0.5 text-[10px] font-bold uppercase tracking-wide text-sky-800">
+                            Deneme dersi
+                          </span>
+                        ) : null}
                         {/* Bu derste misafir olarak işaretlenmiş kayıtlı öğrenci */}
                         {confirmedGuestNames.has(
                           String(displayName || '').trim().toLocaleLowerCase('tr')

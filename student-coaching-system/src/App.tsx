@@ -79,6 +79,7 @@ import VideoSolutionSetPage from './pages/videoSolution/public/VideoSolutionSetP
 import VideoSolutionQuestionPage from './pages/videoSolution/public/VideoSolutionQuestionPage';
 import { isVideoSolutionHost } from './lib/videoSolutionPublicApi';
 import YaziliHazirlikTakipPage from './pages/yaziliHazirlik/YaziliHazirlikTakipPage';
+import YaziliSonucRaporuPage from './pages/yaziliSonuc/YaziliSonucRaporuPage';
 import YaziliProgramPage from './pages/yaziliProgram/YaziliProgramPage';
 import TeacherSolutionAppointmentsPage from './pages/TeacherSolutionAppointmentsPage';
 import WeeklyPlannerPage from './pages/WeeklyPlannerPage';
@@ -778,6 +779,13 @@ function App() {
               } />
             </Route>
 
+            <Route path="/yazili-sonuc-raporu" element={
+              <ProtectedRoute allowedRoles={rolesForProtectedRoute('/yazili-sonuc-raporu')}>
+                <Layout>
+                  <YaziliSonucRaporuPage />
+                </Layout>
+              </ProtectedRoute>
+            } />
             <Route path="/yazili-hazirlik-takip" element={
               <ProtectedRoute allowedRoles={rolesForProtectedRoute('/yazili-hazirlik-takip')}>
                 <Layout>

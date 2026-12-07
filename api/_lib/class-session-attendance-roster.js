@@ -17,7 +17,7 @@ async function resolveEnrollmentStudents(rawIds) {
     const chunk = ids.slice(i, i + 200);
     const { data } = await supabaseAdmin
       .from('students')
-      .select('id,name,school,user_id,platform_user_id')
+      .select('id,name,school,user_id,platform_user_id,enrollment_status')
       .in('id', chunk);
     for (const row of data || []) {
       byCanonicalId.set(String(row.id), row);
@@ -29,8 +29,8 @@ async function resolveEnrollmentStudents(rawIds) {
   for (let i = 0; i < remaining.length; i += 200) {
     const chunk = remaining.slice(i, i + 200);
     const [{ data: byUser }, { data: byPlatform }] = await Promise.all([
-      supabaseAdmin.from('students').select('id,name,school,user_id,platform_user_id').in('user_id', chunk),
-      supabaseAdmin.from('students').select('id,name,school,user_id,platform_user_id').in('platform_user_id', chunk)
+      supabaseAdmin.from('students').select('id,name,school,user_id,platform_user_id,enrollment_status').in('user_id', chunk),
+      supabaseAdmin.from('students').select('id,name,school,user_id,platform_user_id,enrollment_status').in('platform_user_id', chunk)
     ]);
     for (const row of [...(byUser || []), ...(byPlatform || [])]) {
       byCanonicalId.set(String(row.id), row);
@@ -84,7 +84,9 @@ export async function buildClassSessionAttendanceRoster({ classId, subject }) {
     seen.add(canonicalId);
     roster.push({
       student_id: canonicalId,
-      student_name: String(row.name || '').trim() || canonicalId
+      student_name: String(row.name || '').trim() || canonicalId,
+      // Kullanıcı Yönetimi'nde "Deneme dersi" kaydı → öğretmen uyarısı + yoklamada etiket
+      is_trial: String(row.enrollment_status || '').trim().toLowerCase() === 'trial'
     });
   }
 

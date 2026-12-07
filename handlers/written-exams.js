@@ -1,6 +1,85 @@
 import { requireAuth, hasInstitutionAccess } from '../api/_lib/auth.js';
 import { supabaseAdmin } from '../api/_lib/supabase-admin.js';
 import { errorMessage } from '../api/_lib/error-msg.js';
+import { actorRoleSet } from '../api/_lib/actor-roles.js';
+
+/** Supabase 1000 satır sınırını aşmak için sayfalı okuma */
+async function fetchAll(build) {
+  const out = [];
+  const size = 1000;
+  for (let from = 0; from < 100000; from += size) {
+    const { data, error } = await build().range(from, from + size - 1);
+    if (error) throw error;
+    out.push(...(data || []));
+    if (!data || data.length < size) break;
+  }
+  return out;
+}
+
+/**
+ * GET /api/written-exams?op=report[&institution_id=]
+ * Yönetici raporu: kurum / sınıf / şube bazında yazılı sonuçları.
+ * super_admin: tüm kurumlar (isteğe bağlı kurum filtresi); admin: yalnız kendi kurumu.
+ */
+async function handleReport(req, res, actor) {
+  const roles = await actorRoleSet(actor);
+  const isSuper = roles.has('super_admin');
+  const isAdmin = roles.has('admin');
+  if (!isSuper && !isAdmin) return res.status(403).json({ error: 'forbidden' });
+
+  const wanted = String(req.query?.institution_id || '').trim();
+  let instIds = null; // null = tüm kurumlar
+  if (isSuper) {
+    if (wanted) instIds = [wanted];
+  } else {
+    const own = String(actor.institution_id || '').trim();
+    if (!own) return res.status(200).json({ data: { institutions: [], students: [], scores: [], coaches: [] } });
+    instIds = [own];
+  }
+
+  const { data: instRows, error: instErr } = await supabaseAdmin.from('institutions').select('id, name');
+  if (instErr) throw instErr;
+  const institutions = (instRows || []).filter((i) => !instIds || instIds.includes(String(i.id)));
+
+  const students = (
+    await fetchAll(() => {
+      let q = supabaseAdmin
+        .from('students')
+        .select('id, name, class_level, school, institution_id, coach_id, enrollment_status, deleted_at')
+        .order('id');
+      if (instIds) q = q.in('institution_id', instIds);
+      return q;
+    })
+  ).filter((s) => !s.deleted_at && String(s.enrollment_status || '').toLowerCase() !== 'withdrawn');
+
+  const studentIds = new Set(students.map((s) => String(s.id)));
+  const scores = (
+    await fetchAll(() =>
+      supabaseAdmin
+        .from('written_exams')
+        .select('id, student_id, subject, semester, exam_type, score, date, updated_at')
+        .order('id')
+    )
+  ).filter((w) => studentIds.has(String(w.student_id)));
+
+  const coachIds = [...new Set(students.map((s) => s.coach_id).filter(Boolean).map(String))];
+  let coaches = [];
+  if (coachIds.length) {
+    const { data: cRows, error: cErr } = await supabaseAdmin.from('coaches').select('id, name').in('id', coachIds);
+    if (cErr) throw cErr;
+    coaches = cRows || [];
+  }
+
+  return res.status(200).json({
+    data: {
+      institutions,
+      students: students.map(({ deleted_at, enrollment_status, ...rest }) => rest),
+      scores,
+      coaches,
+      can_pick_institution: isSuper
+    }
+  });
+}
 
 const canAccessExam = async (actor, exam) => {
   if (actor.role === 'super_admin') return true;
@@ -21,6 +100,10 @@ const canAccessExam = async (actor, exam) => {
 export default async function handler(req, res) {
   try {
     const actor = requireAuth(req);
+
+    if (req.method === 'GET' && String(req.query?.op || '') === 'report') {
+      return await handleReport(req, res, actor);
+    }
 
     if (req.method === 'GET') {
       if (actor.role === 'student' && !actor.student_id) {

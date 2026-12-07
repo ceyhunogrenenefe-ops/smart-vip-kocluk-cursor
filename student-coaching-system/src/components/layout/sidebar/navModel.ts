@@ -173,6 +173,13 @@ export const NAV_YAZILI_HAZIRLIK_TAKIP: FlatNavItem = {
   label: 'Yazılı Hazırlık Takibi'
 };
 
+/** Yönetici: kurum / sınıf yazılı ortalamaları, eylem gereken öğrenciler */
+export const NAV_YAZILI_SONUC_RAPORU: FlatNavItem = {
+  path: '/yazili-sonuc-raporu',
+  icon: FileCheck,
+  label: 'Yazılı Sonuç Raporu'
+};
+
 export const NAV_VIDEO_SOLUTION_CENTER: FlatNavItem = {
   path: '/video-cozum-merkezi',
   icon: Video,
@@ -264,6 +271,7 @@ export const MOBILE_ACADEMIC_MATCH_PATHS = [
   '/edesis',
   '/edesis-analiz',
   '/written-exam',
+  '/yazili-sonuc-raporu',
   '/topic-tracking',
   '/analytics',
   '/attendance-report',
@@ -290,6 +298,7 @@ const ACADEMIC_PATHS = new Set([
   '/edesis',
   '/edesis-analiz',
   '/written-exam',
+  '/yazili-sonuc-raporu',
   '/topic-tracking',
   '/analytics',
   '/attendance-report',
@@ -456,6 +465,8 @@ export function getFlatMenuForRoles(tags: UserRole[]): FlatNavItem[] {
       { path: '/coach-stats', icon: BarChart3, label: 'Koç İstatistikleri' },
       { path: '/academic-center', icon: Sparkles, label: 'Akademik Merkez' },
       { path: '/deneme-takvimi', icon: CalendarDays, label: 'Deneme Sınav Takvimi' },
+      { path: '/written-exam', icon: FileCheck, label: 'Yazılı Takip' },
+      NAV_YAZILI_SONUC_RAPORU,
       ...privateLiveNavForRoles(['super_admin']),
       { path: '/class-live-lessons', icon: Calendar, label: 'Canlı Grup Dersi' },
       { path: '/misafir-ogrenciler', icon: Users, label: 'Misafir Öğrenciler' },
@@ -561,6 +572,7 @@ export function getFlatMenuForRoles(tags: UserRole[]): FlatNavItem[] {
     { path: '/book-tracking', icon: BookMarked, label: 'Kitap Takibi' },
     { path: '/exam-tracking', icon: ClipboardList, label: 'Sınav Takibi (Denemelerim)' },
     { path: '/deneme-takvimi', icon: CalendarDays, label: 'Deneme Sınav Takvimi' },
+    NAV_YAZILI_SONUC_RAPORU,
     { path: '/edesis', icon: CloudDownload, label: 'Edesis' },
     { path: '/edesis-analiz', icon: BarChart3, label: 'Edesis sınav analizi' },
     { path: '/reports', icon: FileCheck, label: 'Raporlar' },
@@ -853,9 +865,12 @@ export function structureNavFromFlat(
     '/tracking',
     '/book-tracking',
   '/exam-tracking',
+    // Yazılı Takip + Yazılı Sonuç Raporu, Deneme Sınav Takvimi'nin hemen altında
+    '/deneme-takvimi',
+    '/written-exam',
+    '/yazili-sonuc-raporu',
   '/analytics',
     '/topic-tracking',
-    '/written-exam',
     '/attendance-report',
     '/class-lesson-topic-progress',
     '/ai-coach'

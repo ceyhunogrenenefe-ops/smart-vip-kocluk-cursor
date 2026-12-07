@@ -24,7 +24,9 @@ export const ROUTE_ALLOWED_ROLES = {
   '/edesis-analiz': ['super_admin', 'admin', 'coach', 'teacher', 'student'],
   '/student-edesis': ['student'],
   '/book-tracking': ['admin', 'coach'],
-  '/written-exam': ['admin', 'coach'],
+  '/written-exam': ['super_admin', 'admin', 'coach'],
+  /** Kurum / sınıf yazılı sonuç raporu (zayıf öğrenciler, doldurma durumu) */
+  '/yazili-sonuc-raporu': ['super_admin', 'admin'],
   '/pdf-import': ['admin', 'coach'],
   '/analytics': ['admin', 'coach'],
   '/attendance-report': ['super_admin', 'admin', 'coach', 'teacher'],
