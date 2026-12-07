@@ -64,7 +64,12 @@ import {
   loadCoachQuestionStatsBatch,
 } from '../lib/studentCoachQuestionStats';
 
-export type StudentProfileUpdate = Partial<Student> & {
+/**
+ * coachId / school: `undefined` = dokunma, `null` = boşalt (koçtan / şubeden çıkar).
+ */
+export type StudentProfileUpdate = Omit<Partial<Student>, 'coachId' | 'school'> & {
+  coachId?: string | null;
+  school?: string | null;
   package?: 'trial' | 'starter' | 'professional' | 'enterprise';
   startDate?: string;
   endDate?: string;
@@ -1089,7 +1094,7 @@ export function AppProvider({ children }: { children: ReactNode }) {
     if (updatedStudent.birthDate !== undefined) patch.birth_date = updatedStudent.birthDate;
     if (updatedStudent.classLevel !== undefined)
       patch.class_level = String(updatedStudent.classLevel);
-    if (updatedStudent.school !== undefined) patch.school = updatedStudent.school;
+    if (updatedStudent.school !== undefined) patch.school = updatedStudent.school || null;
     if (updatedStudent.tcIdentityNo !== undefined) patch.tc_identity_no = updatedStudent.tcIdentityNo || null;
     if (updatedStudent.address !== undefined) patch.address = updatedStudent.address || null;
     if (updatedStudent.enrolledProgram !== undefined)
@@ -1097,7 +1102,7 @@ export function AppProvider({ children }: { children: ReactNode }) {
     if (updatedStudent.parentName !== undefined) patch.parent_name = updatedStudent.parentName;
     if (updatedStudent.parentPhone !== undefined) patch.parent_phone = updatedStudent.parentPhone;
     /** `coachId: undefined` ile çağrıda `'coachId' in obj` true olurdu → coach_id null yazılıyordu */
-    if (updatedStudent.coachId !== undefined) patch.coach_id = updatedStudent.coachId ?? null;
+    if (updatedStudent.coachId !== undefined) patch.coach_id = updatedStudent.coachId || null;
     if (updatedStudent.institutionId !== undefined)
       patch.institution_id = updatedStudent.institutionId ?? null;
     if (updatedStudent.whatsappAutomationEnabled !== undefined)
