@@ -94,6 +94,12 @@ import {
   EDESIS_AUTO_ENROLL_INSTITUTION_ID
 } from '../api/_lib/edesis-auto-enroll.js';
 import { buildStudentSyncReport } from '../api/_lib/edesis-student-sync-report.js';
+import {
+  recordSubmissionStart,
+  recordSubmissionOutcome,
+  outcomeFromIngest,
+  reconcileEdesisSubmissions
+} from '../api/_lib/edesis-submission-log.js';
 import { filterExamsToSeason, wantsAllSeasons } from '../api/_lib/academic-season.js';
 import {
   syncEdesisExamCatalogToDb,
@@ -1094,6 +1100,21 @@ async function runStudentProfileRepair({
   };
 }
 
+async function runSubmissionReconcile(opts = {}) {
+  const cfg = getEdesisConfig();
+  return reconcileEdesisSubmissions({
+    ...opts,
+    submit: (examId, payload) => submitEdesisExamResults(examId, payload, cfg),
+    pollJob: (examId, jobId) => pollEdesisIngestJob(examId, jobId, { maxAttempts: 6, delayMs: 4000 }, cfg),
+    hasEdesisResult: async (examId, edesisStudentId) => {
+      const fr = await fetchEdesisStudentResults(edesisStudentId, cfg, { enrichSubjects: false });
+      return (fr.rows || []).some(
+        (row) => String(pickEdesisResultExamId(row) || '') === String(examId) && edesisResultLooksSubmitted(row)
+      );
+    }
+  });
+}
+
 export default async function handler(req, res) {
   const op = String(req.query?.op || req.body?.op || 'status').trim();
 
@@ -1116,7 +1137,16 @@ export default async function handler(req, res) {
       } catch (e) {
         profileRepair = { ok: false, error: errorMessage(e) };
       }
-      return res.status(200).json({ ...result, profileRepair });
+      let submissionReconcile = null;
+      try {
+        const r = await runSubmissionReconcile({ budgetMs: 25_000 });
+        submissionReconcile = r.skipped
+          ? { skipped: r.skipped }
+          : { checked: r.checked, confirmed: r.confirmed, resent: r.resent, gaveUp: r.gaveUp };
+      } catch (e) {
+        submissionReconcile = { ok: false, error: errorMessage(e) };
+      }
+      return res.status(200).json({ ...result, profileRepair, submissionReconcile });
     } catch (e) {
       return res.status(500).json({ ok: false, error: errorMessage(e) });
     }
@@ -3033,7 +3063,20 @@ export default async function handler(req, res) {
         });
       }
 
-      const ingest = await submitEdesisExamResults(
+      const submissionLogId = await recordSubmissionStart({
+        institutionId: actor?.institution_id || studentSelf?.institution_id || null,
+        studentId: platformStudentId || studentSelf?.id || null,
+        edesisStudentId,
+        examId,
+        kitapcikTuru: kitapcikNorm,
+        kitapcikTuruSay: kitapcikTuruSay ? normalizeKitapcikCode(kitapcikTuruSay) || kitapcikTuruSay : null,
+        dersCevaplari,
+        submittedBy: actor?.id || actor?.user_id || null
+      });
+
+      let ingest;
+      try {
+        ingest = await submitEdesisExamResults(
         examId,
         {
           replace: replaceForIngest,
@@ -3048,6 +3091,14 @@ export default async function handler(req, res) {
         },
         cfg
       );
+      } catch (e) {
+        await recordSubmissionOutcome(submissionLogId, { status: 'error', message: errorMessage(e).slice(0, 500) });
+        throw e;
+      }
+
+      if (ingest.conflict || !ingest.ok) {
+        await recordSubmissionOutcome(submissionLogId, outcomeFromIngest({ ingest }));
+      }
 
       if (ingest.conflict) {
         return res.status(409).json({
@@ -3117,8 +3168,11 @@ export default async function handler(req, res) {
         }
       }
 
+      await recordSubmissionOutcome(submissionLogId, outcomeFromIngest({ ingest, job, localImport }));
+
       return res.status(202).json({
         ok: true,
+        submissionId: submissionLogId,
         accepted: ingest.accepted,
         rejected: ingest.rejected,
         jobId: ingest.jobId,
@@ -3349,6 +3403,23 @@ export default async function handler(req, res) {
       return res.status(400).json({ error: 'unknown_action', allowed: ['add', 'unlink'] });
     }
 
+    if (op === 'submission-reconcile' && (req.method === 'POST' || req.method === 'GET')) {
+      if (!(actor.role === 'super_admin' || actor.role === 'admin')) {
+        return res.status(403).json({ error: 'admin_required' });
+      }
+      const body = req.body && typeof req.body === 'object' ? req.body : {};
+      try {
+        const r = await runSubmissionReconcile({
+          budgetMs: 85_000,
+          limit: Number(req.query?.limit || body.limit || 25),
+          onlyId: String(req.query?.id || body.id || '').trim()
+        });
+        return res.status(200).json(r);
+      } catch (e) {
+        return res.status(200).json({ ok: false, error: errorMessage(e) });
+      }
+    }
+
     if (op === 'student-profile-repair' && (req.method === 'POST' || req.method === 'GET')) {
       if (!(actor.role === 'super_admin' || actor.role === 'admin')) {
         return res.status(403).json({ error: 'admin_required' });
@@ -3433,6 +3504,7 @@ export default async function handler(req, res) {
         'create-classroom',
         'create-student',
         'student-profile-repair',
+        'submission-reconcile',
         'create-parent',
         'enroll-platform-students',
         'group-class-sync'
