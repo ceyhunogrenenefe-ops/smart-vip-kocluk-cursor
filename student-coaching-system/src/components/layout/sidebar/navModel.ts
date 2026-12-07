@@ -173,6 +173,13 @@ export const NAV_YAZILI_HAZIRLIK_TAKIP: FlatNavItem = {
   label: 'Yazılı Hazırlık Takibi'
 };
 
+/** Yönetici: kurum / sınıf yazılı ortalamaları, eylem gereken öğrenciler */
+export const NAV_YAZILI_SONUC_RAPORU: FlatNavItem = {
+  path: '/yazili-sonuc-raporu',
+  icon: FileCheck,
+  label: 'Yazılı Sonuç Raporu'
+};
+
 export const NAV_VIDEO_SOLUTION_CENTER: FlatNavItem = {
   path: '/video-cozum-merkezi',
   icon: Video,
@@ -186,6 +193,7 @@ const DASHBOARD_ORDER = [
   '/teacher-panel',
   '/yazili-hazirlik',
   '/yazili-hazirlik-takip',
+  '/yazili-sonuc-raporu',
   '/video-cozum-merkezi'
 ] as const;
 const DASHBOARD_PATHS = new Set<string>(DASHBOARD_ORDER);
@@ -449,6 +457,7 @@ export function getFlatMenuForRoles(tags: UserRole[]): FlatNavItem[] {
       { path: '/dashboard', icon: LayoutDashboard, label: 'Ana Panel' },
       NAV_YAZILI_HAZIRLIK,
       NAV_YAZILI_HAZIRLIK_TAKIP,
+      NAV_YAZILI_SONUC_RAPORU,
       NAV_VIDEO_SOLUTION_CENTER,
       { path: '/weekly-planner', icon: Calendar, label: 'Haftalık plan' },
       { path: '/attendance-report', icon: ClipboardList, label: 'Yoklama raporu' },
@@ -541,6 +550,7 @@ export function getFlatMenuForRoles(tags: UserRole[]): FlatNavItem[] {
     { path: '/dashboard', icon: LayoutDashboard, label: 'Ana Panel' },
     NAV_YAZILI_HAZIRLIK,
     NAV_YAZILI_HAZIRLIK_TAKIP,
+      NAV_YAZILI_SONUC_RAPORU,
     NAV_VIDEO_SOLUTION_CENTER,
     ...privateLiveNavForRoles(['admin']),
     { path: '/private-lesson-assignments', icon: UserCheck, label: 'Özel ders atamaları' },
@@ -770,6 +780,7 @@ export function structureNavFromFlat(
           it.path === NAV_TEACHER_AVAILABILITY.path ||
           it.path === NAV_YAZILI_HAZIRLIK.path ||
           it.path === NAV_YAZILI_HAZIRLIK_TAKIP.path ||
+          it.path === NAV_YAZILI_SONUC_RAPORU.path ||
           it.path === NAV_VIDEO_SOLUTION_CENTER.path
             ? it.icon
             : LayoutDashboard,

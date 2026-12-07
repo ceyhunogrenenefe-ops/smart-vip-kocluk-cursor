@@ -1,5 +1,6 @@
 // Türkçe: Yazılı Takip Modülü - Tablo Görünümü
-import React, { useState, useMemo } from 'react';
+import React, { useState, useMemo, useEffect } from 'react';
+import { useSearchParams } from 'react-router-dom';
 import { ScoresLoadingPlaceholder } from '../components/ui/ScoresLoadingPlaceholder';
 import { useApp } from '../context/AppContext';
 import { formatClassLevelLabel } from '../types';
@@ -58,7 +59,13 @@ export default function WrittenExamTracking() {
   } = useApp();
 
   // State
-  const [selectedStudentId, setSelectedStudentId] = useState<string>('');
+  const [searchParams] = useSearchParams();
+  // Yazılı Sonuç Raporu'ndan öğrenci adına tıklanınca: /written-exam?student=<id>
+  const [selectedStudentId, setSelectedStudentId] = useState<string>(() => searchParams.get('student') || '');
+  useEffect(() => {
+    const sid = searchParams.get('student');
+    if (sid) setSelectedStudentId(sid);
+  }, [searchParams]);
   const [showAddModal, setShowAddModal] = useState(false);
   const [editingScore, setEditingScore] = useState<{ id: string; subject: string; semester: number; examType: string } | null>(null);
   const [selectedCell, setSelectedCell] = useState<{ subject: string; semester: number; examType: string } | null>(null);
@@ -75,7 +82,7 @@ export default function WrittenExamTracking() {
 
   // Kullanıcı rolüne göre öğrenci seçenekleri
   const availableStudents = useMemo(() => {
-    if (user?.role === 'admin' || user?.role === 'coach') {
+    if (user?.role === 'super_admin' || user?.role === 'admin' || user?.role === 'coach') {
       return students;
     } else if (user?.role === 'student' && user.studentId) {
       return students.filter(s => s.id === user.studentId);
