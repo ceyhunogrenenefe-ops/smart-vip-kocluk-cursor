@@ -1013,6 +1013,87 @@ async function runImport(body, actor) {
   };
 }
 
+/**
+ * Edesis profil onarımı: bölüm + Ogrenci rolü + şube; ardından öğrencinin
+ * Edesis sonuçlarını yeniden çekip exam_results'a yazar (görünmeyen denemeler geri gelir).
+ */
+async function runStudentProfileRepair({
+  offset = 0,
+  limit = 40,
+  dryRun = false,
+  reimport = true,
+  studentId = '',
+  createdWithinDays = 0,
+  budgetMs = 85_000
+} = {}) {
+  const { ensureEdesisStudentProfile, EDESIS_PROFILE_MARKER } = await import('../api/_lib/edesis-student-profile.js');
+  const cfg = getEdesisConfig();
+  const started = Date.now();
+  let q = supabaseAdmin
+    .from('students')
+    .select('id, name, class_level, institution_id, edesis_ogrenci_id, created_at')
+    .not('edesis_ogrenci_id', 'is', null)
+    .or(`institution_id.eq.${EDESIS_AUTO_ENROLL_INSTITUTION_ID},institution_id.is.null`)
+    .order('created_at', { ascending: false });
+  if (studentId) q = q.eq('id', studentId);
+  if (createdWithinDays > 0) {
+    q = q.gte('created_at', new Date(Date.now() - createdWithinDays * 86400_000).toISOString());
+  }
+  const { data, error } = await q.limit(5000);
+  if (error) throw error;
+  const all = (data || []).filter((s) => String(s.edesis_ogrenci_id || '').trim());
+  const slice = all.slice(offset, offset + Math.min(Math.max(limit, 1), 80));
+  const items = [];
+  let processed = 0;
+
+  const work = async (st) => {
+    const edesisId = String(st.edesis_ogrenci_id).trim();
+    const row = { id: st.id, name: st.name, class_level: st.class_level, edesisStudentId: edesisId };
+    try {
+      const profile = await ensureEdesisStudentProfile(edesisId, { classLevel: st.class_level, dryRun });
+      row.profile = profile;
+      if (reimport && !dryRun && (profile.changed || studentId)) {
+        const fr = await fetchEdesisStudentResults(edesisId, cfg, { enrichSubjects: false });
+        const mapped = mapHubResultExams(fr.rows || [], st.id, edesisId, st.institution_id || null);
+        const drafts = mapped.map((m) => m.draft).filter(Boolean);
+        const up = await upsertExams(drafts);
+        row.results = { fetched: (fr.rows || []).length, imported: up.imported, skipped: up.skipped };
+      }
+    } catch (e) {
+      row.profile = { ok: false, error: errorMessage(e) };
+    }
+    items.push(row);
+  };
+
+  const queue = slice.slice();
+  const workers = Array.from({ length: 4 }, async () => {
+    while (queue.length && Date.now() - started < budgetMs) {
+      const st = queue.shift();
+      await work(st);
+      processed += 1;
+    }
+  });
+  await Promise.all(workers);
+
+  const changed = items.filter((it) => it.profile?.changed);
+  const failed = items.filter((it) => it.profile && it.profile.ok === false);
+  const nextOffset = offset + processed;
+  return {
+    ok: true,
+    marker: EDESIS_PROFILE_MARKER,
+    dryRun,
+    total: all.length,
+    offset,
+    processed,
+    nextOffset,
+    done: nextOffset >= all.length,
+    changedCount: changed.length,
+    failedCount: failed.length,
+    importedResults: items.reduce((n, it) => n + (it.results?.imported || 0), 0),
+    items
+  };
+}
+
 export default async function handler(req, res) {
   const op = String(req.query?.op || req.body?.op || 'status').trim();
 
@@ -1023,7 +1104,19 @@ export default async function handler(req, res) {
       // Anahtar yalnız panelde tanımlıysa (commerce_settings.meta.edesis) cron da okusun
       await loadEdesisRuntimeSecretsFromDb(supabaseAdmin).catch(() => null);
       const result = await runSync({ institution_id: null, role: 'cron' });
-      return res.status(200).json(result);
+      // Güvenlik ağı: son günlerde açılan öğrencilerde Edesis bölüm/rol eksikse tamamla
+      let profileRepair = null;
+      try {
+        profileRepair = await runStudentProfileRepair({ createdWithinDays: 3, limit: 40, budgetMs: 25_000 });
+        profileRepair = {
+          checked: profileRepair.processed,
+          changed: profileRepair.changedCount,
+          failed: profileRepair.failedCount
+        };
+      } catch (e) {
+        profileRepair = { ok: false, error: errorMessage(e) };
+      }
+      return res.status(200).json({ ...result, profileRepair });
     } catch (e) {
       return res.status(500).json({ ok: false, error: errorMessage(e) });
     }
@@ -3256,6 +3349,27 @@ export default async function handler(req, res) {
       return res.status(400).json({ error: 'unknown_action', allowed: ['add', 'unlink'] });
     }
 
+    if (op === 'student-profile-repair' && (req.method === 'POST' || req.method === 'GET')) {
+      if (!(actor.role === 'super_admin' || actor.role === 'admin')) {
+        return res.status(403).json({ error: 'admin_required' });
+      }
+      const body = req.body && typeof req.body === 'object' ? req.body : {};
+      const pick = (k) => req.query?.[k] ?? body[k];
+      const truthy = (v) => v === true || v === 1 || /^(1|true|yes)$/i.test(String(v || ''));
+      try {
+        const result = await runStudentProfileRepair({
+          offset: Math.max(0, Number(pick('offset') || 0)),
+          limit: Number(pick('limit') || 40),
+          dryRun: truthy(pick('dryRun')),
+          reimport: pick('reimport') == null ? true : truthy(pick('reimport')),
+          studentId: String(pick('studentId') || '').trim()
+        });
+        return res.status(200).json(result);
+      } catch (e) {
+        return res.status(200).json({ ok: false, error: errorMessage(e) });
+      }
+    }
+
     if (op === 'enroll-platform-students' && (req.method === 'POST' || req.method === 'GET')) {
       if (!(actor.role === 'super_admin' || actor.role === 'admin')) {
         return res.status(403).json({ error: 'admin_required' });
@@ -3318,6 +3432,7 @@ export default async function handler(req, res) {
         'list-classrooms',
         'create-classroom',
         'create-student',
+        'student-profile-repair',
         'create-parent',
         'enroll-platform-students',
         'group-class-sync'

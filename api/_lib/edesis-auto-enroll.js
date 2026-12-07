@@ -585,7 +585,7 @@ export function summarizeEdesisEnrollResult(edesis) {
  * Platform öğrencisi → Edesis kaydı (dönem + şube) + edesis_ogrenci_id.
  * Platform yazımını düşürmez.
  */
-export async function provisionEdesisStudent({
+async function provisionEdesisStudentInner({
   pending,
   platformStudentId,
   institutionId,
@@ -813,6 +813,32 @@ export async function provisionEdesisStudent({
     parent,
     marker: EDESIS_AUTO_ENROLL_MARKER
   };
+}
+
+/**
+ * Platform öğrencisi → Edesis kaydı + profil tamamlama (bölüm, Ogrenci rolü, şube).
+ * External API öğrenciyi rolsüz ve bölümsüz açıyordu; denemeler bu yüzden görünmüyordu.
+ */
+export async function provisionEdesisStudent(opts = {}) {
+  const result = await provisionEdesisStudentInner(opts);
+  if (!result || result.skipped || !result.ok || !result.edesisStudentId) return result;
+  try {
+    const { ensureEdesisStudentProfile } = await import('./edesis-student-profile.js');
+    let classLevel = String(opts?.pending?.class_level || '').trim();
+    if (!classLevel && opts?.platformStudentId) {
+      const { supabaseAdmin } = await import('./supabase-admin.js');
+      const { data } = await supabaseAdmin
+        .from('students')
+        .select('class_level')
+        .eq('id', opts.platformStudentId)
+        .maybeSingle();
+      classLevel = String(data?.class_level || '').trim();
+    }
+    const profile = await ensureEdesisStudentProfile(result.edesisStudentId, { classLevel });
+    return { ...result, profile };
+  } catch (e) {
+    return { ...result, profile: { ok: false, error: e instanceof Error ? e.message : String(e) } };
+  }
 }
 
 export async function provisionEdesisStudentOnApproval(opts) {

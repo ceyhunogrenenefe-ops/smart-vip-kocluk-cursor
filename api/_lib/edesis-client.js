@@ -417,6 +417,12 @@ async function fetchEdesisAbpJson(cfg, path, { method = 'GET', body, timeoutMs =
   };
 }
 
+/** ABP App Service çağrısı (TokenAuth Bearer) — profil tamamlama vb. yazma uçları için. */
+export async function edesisAbpRequest(path, { method = 'GET', body, timeoutMs = 30000 } = {}, cfgOverride = {}) {
+  const cfg = { ...getEdesisConfig(), ...cfgOverride };
+  return fetchEdesisAbpJson(cfg, path, { method, body, timeoutMs });
+}
+
 /** ABP GET — PDF bayt veya FileDto JSON (GetDenemeSorulariPdf ikisini de dönebilir) */
 async function fetchEdesisAbpBuffer(cfg, path, { timeoutMs = 45000 } = {}) {
   const auth = await resolveEdesisAbpAccessToken(cfg);
