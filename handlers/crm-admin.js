@@ -63,13 +63,24 @@ export default async function handler(req, res) {
   const op = String(req.query?.op || body.op || '').trim();
 
   /**
-   * Temsilci ekip listesini ve VARDİYA PLANINI görebilir; düzenleme yöneticide.
-   * Vardiya okuması GET ile yapılır — POST (kaydet/sil) yine yönetici işi.
+   * Temsilci ekip listesini görebilir.
+   * VARDİYA PLANINI tüm temsilciler hem görür hem değiştirir (kaydet/sil) —
+   * yalnızca kendi kurumunun planında.
    */
   const AGENT_READABLE_OPS = new Set(['list_agents', 'list', 'shifts']);
-  const agentMayRead = AGENT_READABLE_OPS.has(op) && req.method === 'GET' && roleSet.has('crm_agent');
-  if (!actorIsAdminLike(actor, roleSet) && !agentMayRead) {
+  const isAdminLike = actorIsAdminLike(actor, roleSet);
+  const isAgent = roleSet.has('crm_agent');
+  const agentMayRead = AGENT_READABLE_OPS.has(op) && req.method === 'GET' && isAgent;
+  const agentMayEditShifts = op === 'shifts' && req.method === 'POST' && isAgent;
+  if (!isAdminLike && !agentMayRead && !agentMayEditShifts) {
     return res.status(403).json({ error: 'admin_only' });
+  }
+  // Temsilci başka kurumun verisine dokunamaz: kurum her zaman kendi kurumu
+  if (!isAdminLike && isAgent) {
+    const own = String(actor.institution_id || '').trim();
+    if (body && typeof body === 'object') delete body.institution_id;
+    if (req.query) delete req.query.institution_id;
+    if (own) body.institution_id = own;
   }
   {
     const { assertCrmModule } = await import('../api/_lib/crm-module.js');

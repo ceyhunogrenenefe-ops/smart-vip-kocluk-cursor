@@ -105,8 +105,13 @@ export async function saveShift({ institutionId, id, userId, dayOfWeek, startTim
   };
   if (!row.user_id) return { error: 'Temsilci seçin.' };
   if (id) {
-    const { data, error } = await supabaseAdmin.from('crm_agent_shifts').update(row).eq('id', String(id)).select('*').maybeSingle();
+    const { data, error } = await supabaseAdmin.from('crm_agent_shifts').update(row)
+      .eq('id', String(id))
+      .eq('institution_id', String(institutionId))
+      .select('*')
+      .maybeSingle();
     if (error) throw new Error(error.message);
+    if (!data) return { error: 'Vardiya bulunamadı.' };
     return { data };
   }
   const { data, error } = await supabaseAdmin.from('crm_agent_shifts').insert(row).select('*').single();
