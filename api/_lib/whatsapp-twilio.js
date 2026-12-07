@@ -63,6 +63,8 @@ export async function sendWhatsAppMessage(phone, message) {
 
 /** @returns {Promise<{ sid?: string }>} */
 export async function sendMeetingWhatsApp(toE164, bodyText) {
+  const { recipientBlockedForAutomation, mutedRecipientError } = await import('./messaging-send-context.js');
+  if (await recipientBlockedForAutomation(String(toE164 || '').replace(/^whatsapp:/i, ''))) throw mutedRecipientError();
   const client = getClient();
   const to =
     typeof toE164 === 'string' && toE164.startsWith('whatsapp:') ? toE164 : `whatsapp:${toE164.replace(/^whatsapp:/i, '')}`;

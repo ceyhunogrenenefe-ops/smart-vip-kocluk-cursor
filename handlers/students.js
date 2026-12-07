@@ -764,6 +764,11 @@ export default async function handler(req, res) {
         const { resetMutedPhoneCache } = await import('../api/_lib/student-messaging-mute.js');
         resetMutedPhoneCache();
       }
+      if (patchBody.whatsapp_automation_enabled !== undefined) {
+        // WhatsApp otomasyonu açıldı/kapandı: susturma listesi hemen yenilensin
+        const { resetMutedPhoneCache } = await import('../api/_lib/student-messaging-mute.js');
+        resetMutedPhoneCache();
+      }
       if (actor.role === 'coach') {
         delete patchBody.coach_id;
         delete patchBody.institution_id;
@@ -849,7 +854,16 @@ export default async function handler(req, res) {
         }
       }
 
-      return res.status(200).json({ data });
+      // Kayıt sildirdi (arşiv) durumuna geçti → Edesis kaydı da silinsin
+      let edesis;
+      const wasArchived =
+        Boolean(existing?.deleted_at) || String(existing?.enrollment_status || '').toLowerCase() === 'withdrawn';
+      if (patchBody.enrollment_status === 'withdrawn' && !wasArchived) {
+        const { removeStudentFromEdesis } = await import('../api/_lib/edesis-student-remove.js');
+        edesis = await removeStudentFromEdesis(existing);
+      }
+
+      return res.status(200).json({ data, ...(edesis ? { edesis } : {}) });
     }
 
     if (req.method === 'DELETE') {
@@ -903,19 +917,53 @@ export default async function handler(req, res) {
           }
         }
 
+        // Arşive kaldırılan öğrenci Edesis'ten de silinir (Edesis'te geri alınabilir)
+        const { removeStudentFromEdesis } = await import('../api/_lib/edesis-student-remove.js');
+        const edesis = await removeStudentFromEdesis(existing);
+
         return res.status(200).json({
           ok: true,
           soft_deleted: true,
+          archived: true,
+          edesis,
           data: refreshed || { ...existing, ...softPatch }
         });
       }
 
-      // hard=1: kalıcı silme (eski davranış)
+      // hard=1: kalıcı silme — Edesis + öğrenci verileri + öğrencinin giriş hesabı
+      if (!['super_admin', 'admin'].includes(String(actor.role || ''))) {
+        return res.status(403).json({ error: 'forbidden', hint: 'Kalıcı silme yalnız admin / süper admin.' });
+      }
+      const { removeStudentFromEdesis } = await import('../api/_lib/edesis-student-remove.js');
+      const edesis = await removeStudentFromEdesis(existing);
       await deleteStudentDependentRows(id);
       const { error } = await supabaseAdmin.from('students').delete().eq('id', id);
       if (error) throw error;
       if (prevCoachDel) await rebuildCoachStudentIdsFromFk(prevCoachDel);
-      return res.status(200).json({ ok: true, hard_deleted: true });
+
+      // Bağlı giriş hesabı: yalnız öğrenci rolündeyse ve başka öğrenci kaydına bağlı değilse sil
+      const deletedUsers = [];
+      const linkedUserIds = [...new Set([existing.user_id, existing.platform_user_id].filter(Boolean).map(String))];
+      for (const uid of linkedUserIds) {
+        try {
+          const { data: u } = await supabaseAdmin.from('users').select('id, role').eq('id', uid).maybeSingle();
+          if (!u || String(u.role || '') !== 'student') continue;
+          const { data: stillLinked } = await supabaseAdmin
+            .from('students')
+            .select('id')
+            .or(`user_id.eq.${uid},platform_user_id.eq.${uid}`)
+            .limit(1);
+          if (stillLinked?.length) continue;
+          const { error: uErr } = await supabaseAdmin.from('users').delete().eq('id', uid);
+          if (uErr) console.warn('[students hard-delete] user delete:', uErr.message);
+          else deletedUsers.push(uid);
+        } catch (e) {
+          console.warn('[students hard-delete] user delete:', e instanceof Error ? e.message : e);
+        }
+      }
+      const { resetMutedPhoneCache } = await import('../api/_lib/student-messaging-mute.js');
+      resetMutedPhoneCache();
+      return res.status(200).json({ ok: true, hard_deleted: true, edesis, deletedUsers });
     }
 
     return res.status(405).json({ error: 'method_not_allowed' });

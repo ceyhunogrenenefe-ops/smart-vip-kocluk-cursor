@@ -1716,6 +1716,11 @@ async function handleStaffPerformance(institutionId) {
 }
 
 async function handleSendChannelMessage(body, institutionId, actor) {
+  const { runAsManualSend } = await import('../api/_lib/messaging-send-context.js');
+  return runAsManualSend(() => handleSendChannelMessageInner(body, institutionId, actor));
+}
+
+async function handleSendChannelMessageInner(body, institutionId, actor) {
   const leadId = body.lead_id;
   const channel = String(body.channel || '').toLowerCase();
   const templateName = String(body.template_name || body.templateName || '').trim();

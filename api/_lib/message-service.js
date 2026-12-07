@@ -85,6 +85,14 @@ export async function getCoachGatewayHealth(coachId, coachUserId) {
  * @param {boolean} [opts.allowMetaFallbackOverride]
  */
 export async function sendNotification(opts) {
+  if (opts?.allowInactiveRecipient) {
+    const { runAsManualSend } = await import('./messaging-send-context.js');
+    return runAsManualSend(() => sendNotificationInner(opts));
+  }
+  return sendNotificationInner(opts);
+}
+
+async function sendNotificationInner(opts) {
   const notificationType = String(opts.notificationType || opts.templateType || '').trim();
   const def = getNotificationDefinition(notificationType);
   const channel = resolveEffectiveSendChannel(notificationType);

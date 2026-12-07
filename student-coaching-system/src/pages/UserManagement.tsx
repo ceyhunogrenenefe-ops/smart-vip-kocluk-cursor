@@ -2437,7 +2437,48 @@ export default function UserManagement() {
     setLoading(false);
   };
 
-  // Kullanıcı sil (öğrenci: soft-delete → kayıt sildirdi)
+  // Öğrenci silme penceresi: arşive kaldır / kalıcı olarak sil
+  const [studentDeleteTarget, setStudentDeleteTarget] = useState<SystemUser | null>(null);
+  const [studentDeleteBusy, setStudentDeleteBusy] = useState(false);
+  const [hardDeleteConfirmText, setHardDeleteConfirmText] = useState('');
+
+  const edesisNote = (edesis?: { ok?: boolean; deleted?: boolean; skipped?: string; error?: string }) => {
+    if (!edesis) return '';
+    if (edesis.deleted) return ' Edesis kaydı da silindi.';
+    if (edesis.skipped === 'not_linked') return ' (Edesis bağlantısı yoktu.)';
+    if (edesis.skipped === 'shared_with_active_student')
+      return ' Edesis kaydı aynı çocuğun aktif başka kaydına bağlı olduğu için Edesis’te bırakıldı.';
+    if (edesis.ok === false) return ` Edesis’ten silinemedi: ${edesis.error || 'bilinmeyen hata'}.`;
+    return '';
+  };
+
+  const performStudentDelete = async (mode: 'archive' | 'hard') => {
+    const target = studentDeleteTarget;
+    if (!target) return;
+    setStudentDeleteBusy(true);
+    try {
+      const st = await resolveStudentLinkForUser(target);
+      if (!st?.id) throw new Error('Öğrenci kaydı bulunamadı.');
+      const r = await db.deleteStudent(st.id, { hard: mode === 'hard' });
+      setMessage({
+        type: r?.edesis?.ok === false ? 'error' : 'success',
+        text:
+          (mode === 'hard'
+            ? 'Öğrenci ve tüm verileri kalıcı olarak silindi; giriş hesabı kaldırıldı.'
+            : 'Öğrenci arşive kaldırıldı. Kendisine ve velisine hiçbir otomatik mesaj gitmeyecek.') +
+          edesisNote(r?.edesis)
+      });
+      setStudentDeleteTarget(null);
+      setHardDeleteConfirmText('');
+    } catch (e) {
+      setMessage({ type: 'error', text: e instanceof Error ? e.message : 'Silme sırasında hata oluştu.' });
+    } finally {
+      setStudentDeleteBusy(false);
+      void refreshUsers();
+    }
+  };
+
+  // Kullanıcı sil (öğrenci: arşive kaldır / kalıcı sil penceresi)
   const handleDelete = async (userId: string) => {
     if (userId.startsWith(COACH_PROFILE_ONLY_PREFIX)) {
       if (!confirm('Bu kayıt yalnızca koç profili (giriş hesabı yok). Koçu silmek istiyor musunuz?')) return;
@@ -2459,14 +2500,13 @@ export default function UserManagement() {
     const tags = target ? userRoleTags(target as SystemUser) : [];
     const isStudent = tags.includes('student');
 
+    if (isStudent && target && getAuthToken()) {
+      setHardDeleteConfirmText('');
+      setStudentDeleteTarget(target as SystemUser);
+      return;
+    }
     if (isStudent) {
-      if (
-        !confirm(
-          'Öğrenci «kayıt sildirdi» olarak işaretlenecek; veriler silinmez. Daha sonra filtre ile bulabilirsiniz. Devam?'
-        )
-      ) {
-        return;
-      }
+      if (!confirm('Öğrenci arşive kaldırılacak; veriler silinmez. Devam?')) return;
     } else if (!confirm('Bu kullanıcıyı silmek istediğinizden emin misiniz?')) {
       return;
     }
@@ -3267,7 +3307,7 @@ export default function UserManagement() {
           >
             <option value="open">Açık kayıtlar</option>
             <option value="confirmed">Kesin kayıt</option>
-            <option value="withdrawn">Kayıt sildirdi</option>
+            <option value="withdrawn">Arşiv (kayıt sildirdi)</option>
             <option value="trial">Deneme dersi</option>
             <option value="all">Tümü (arşiv dahil)</option>
           </select>
@@ -3569,7 +3609,7 @@ export default function UserManagement() {
                           type="button"
                           onClick={() => void handleDelete(user.id)}
                           className="rounded-lg p-2 text-red-600 hover:bg-red-50"
-                          title={tags.includes('student') ? 'Kayıt sildirdi' : 'Sil'}
+                          title={tags.includes('student') ? 'Sil / arşive kaldır' : 'Sil'}
                         >
                           <Trash2 className="h-4 w-4" />
                         </button>
@@ -3964,7 +4004,7 @@ export default function UserManagement() {
                             type="button"
                             onClick={() => void handleDelete(user.id)}
                             className="rounded-lg p-2 text-red-600 transition-colors hover:bg-red-50"
-                            title={tags.includes('student') ? 'Kayıt sildirdi' : 'Sil'}
+                            title={tags.includes('student') ? 'Sil / arşive kaldır' : 'Sil'}
                           >
                             <Trash2 className="h-4 w-4" />
                           </button>
@@ -4700,6 +4740,81 @@ export default function UserManagement() {
         data={loginCredentialsModal}
         autoCopyAll
       />
+
+      {studentDeleteTarget && (
+        <div
+          className="fixed inset-0 z-[80] flex items-center justify-center bg-black/40 p-4"
+          role="dialog"
+          aria-modal="true"
+          aria-labelledby="student-delete-title"
+        >
+          <div className="w-full max-w-lg rounded-xl bg-white p-6 shadow-xl">
+            <h2 id="student-delete-title" className="text-lg font-semibold text-slate-800">
+              Öğrenciyi sil: {studentDeleteTarget.name}
+            </h2>
+            <p className="mt-1 text-sm text-slate-500">Ne yapmak istediğinizi seçin.</p>
+
+            <div className="mt-4 rounded-lg border border-amber-200 bg-amber-50 p-4">
+              <p className="font-semibold text-amber-900">Arşive kaldır</p>
+              <ul className="mt-1 list-disc pl-5 text-sm text-amber-900/90">
+                <li>Öğrencinin verileri sistemde saklanır; «Kayıt sildirdi» filtresinden bulunur, geri alınabilir.</li>
+                <li>Öğrenciye ve velisine hiçbir otomatik WhatsApp mesajı gitmez.</li>
+                <li>Giriş hesabı pasife alınır.</li>
+                <li>Edesis kaydı silinir (Edesis’in silinenler listesinden geri alınabilir).</li>
+              </ul>
+              <button
+                type="button"
+                disabled={studentDeleteBusy}
+                onClick={() => void performStudentDelete('archive')}
+                className="mt-3 w-full rounded-lg bg-amber-500 px-4 py-2.5 font-medium text-white hover:bg-amber-600 disabled:opacity-50"
+              >
+                {studentDeleteBusy ? 'İşleniyor…' : 'Arşive kaldır'}
+              </button>
+            </div>
+
+            {isAdminActor(currentUser) && (
+              <div className="mt-4 rounded-lg border border-red-200 bg-red-50 p-4">
+                <p className="font-semibold text-red-800">Kalıcı olarak sil</p>
+                <ul className="mt-1 list-disc pl-5 text-sm text-red-800/90">
+                  <li>Öğrenci, deneme sonuçları, planları ve diğer tüm verileri veritabanından silinir.</li>
+                  <li>Öğrencinin giriş hesabı silinir.</li>
+                  <li>Edesis kaydı silinir.</li>
+                  <li className="font-semibold">Bu işlem geri alınamaz.</li>
+                </ul>
+                <label className="mt-3 block text-sm text-red-900">
+                  Onaylamak için <b>SİL</b> yazın
+                  <input
+                    value={hardDeleteConfirmText}
+                    onChange={(e) => setHardDeleteConfirmText(e.target.value)}
+                    className="mt-1 w-full rounded-lg border border-red-200 px-3 py-2"
+                    autoComplete="off"
+                  />
+                </label>
+                <button
+                  type="button"
+                  disabled={studentDeleteBusy || hardDeleteConfirmText.trim().toLocaleUpperCase('tr-TR') !== 'SİL'}
+                  onClick={() => void performStudentDelete('hard')}
+                  className="mt-3 w-full rounded-lg bg-red-600 px-4 py-2.5 font-medium text-white hover:bg-red-700 disabled:opacity-50"
+                >
+                  {studentDeleteBusy ? 'Siliniyor…' : 'Kalıcı olarak sil'}
+                </button>
+              </div>
+            )}
+
+            <button
+              type="button"
+              disabled={studentDeleteBusy}
+              onClick={() => {
+                setStudentDeleteTarget(null);
+                setHardDeleteConfirmText('');
+              }}
+              className="mt-4 w-full rounded-lg border border-slate-200 px-4 py-2.5 text-slate-700 hover:bg-slate-50"
+            >
+              Vazgeç
+            </button>
+          </div>
+        </div>
+      )}
 
       <UserImportMappingModal
         open={importMappingOpen}

@@ -102,3 +102,16 @@ describe('otomasyon uygunluğu', () => {
     assert.equal(studentAllowsWhatsappAutomation({ enrollment_status: 'confirmed', deleted_at: null }, new Map()), true);
   });
 });
+
+it('WhatsApp otomasyonu kapalı aktif öğrencinin numarası susar; kardeşi açıksa susmaz', async () => {
+  const { buildMutedPhoneKeys, studentRowIsMessagingMuted } = await import('./student-messaging-mute.js');
+  assert.equal(studentRowIsMessagingMuted({ whatsapp_automation_enabled: false }), true);
+  assert.equal(studentRowIsMessagingMuted({ whatsapp_automation_enabled: true }), false);
+  assert.equal(studentRowIsMessagingMuted({ whatsapp_automation_enabled: null }), false);
+  const muted = buildMutedPhoneKeys([
+    { id: 'a', whatsapp_automation_enabled: false, phone: '05551112233', parent_phone: '05559998877' },
+    { id: 'b', whatsapp_automation_enabled: true, parent_phone: '05559998877' }
+  ]);
+  assert.equal(muted.has('+905551112233'), true);
+  assert.equal(muted.has('+905559998877'), false);
+});

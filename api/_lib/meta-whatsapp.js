@@ -1,6 +1,7 @@
 import { supabaseAdmin } from './supabase-admin.js';
 import { normalizePhoneDigitsForMeta, isWhatsAppBsuid, metaRecipientField } from './phone-whatsapp.js';
 import { uploadParentPdfForMeta } from './meta-document-storage.js';
+import { recipientBlockedForAutomation, mutedRecipientError } from './messaging-send-context.js';
 
 export { normalizePhoneToE164 } from './phone-whatsapp.js';
 
@@ -327,6 +328,7 @@ export async function sendMetaTemplateMessage({
   documentFilename = '',
   buttonParameters = []
 }) {
+  if (await recipientBlockedForAutomation(arguments[0]?.toE164)) throw mutedRecipientError();
   const pid = phoneNumberId();
   const tok = token();
   if (!pid || !tok) {
@@ -477,6 +479,7 @@ export async function sendMetaTemplateMessage({
  * institutionId verilirse o kurumun kendi Meta hesabı kullanılır (platform dışı kurumlar).
  */
 export async function sendMetaTextMessage({ toE164, text, institutionId = null }) {
+  if (await recipientBlockedForAutomation(arguments[0]?.toE164)) throw mutedRecipientError();
   const viaGateway = await sendTextViaGatewayIfRequired(toE164, text);
   if (viaGateway) return viaGateway;
   const own = await resolveInstitutionWhatsApp(institutionId);
@@ -543,6 +546,7 @@ export async function sendMetaMediaMessage({
   kind,
   institutionId = null
 }) {
+  if (await recipientBlockedForAutomation(arguments[0]?.toE164)) throw mutedRecipientError();
   const viaGateway = await sendMediaViaGatewayIfRequired({
     toE164,
     buffer,
@@ -643,6 +647,7 @@ async function sendMediaViaGatewayIfRequired({ toE164, buffer, mimeType, filenam
  * Interactive reddedilirse çağıran taraf düz metne düşer.
  */
 export async function sendMetaInteractiveMessage({ toE164, interactive, institutionId = null }) {
+  if (await recipientBlockedForAutomation(arguments[0]?.toE164)) throw mutedRecipientError();
   await blockIfGatewayOnly(toE164, 'interactive');
   const own = await resolveInstitutionWhatsApp(institutionId);
   const pid = own.phoneNumberId || phoneNumberId();
@@ -699,6 +704,7 @@ export async function sendMetaDocumentWithLink({
   filename = 'document.pdf',
   caption = ''
 }) {
+  if (await recipientBlockedForAutomation(arguments[0]?.toE164)) throw mutedRecipientError();
   {
     const cap = String(caption || '').trim();
     const link = String(documentUrl || '').trim();
@@ -802,6 +808,7 @@ export async function sendMetaDocumentMessage({
   caption = '',
   mimeType = 'application/pdf'
 }) {
+  if (await recipientBlockedForAutomation(arguments[0]?.toE164)) throw mutedRecipientError();
   await blockIfGatewayOnly(toE164, 'document');
   const pid = phoneNumberId();
   const tok = token();
