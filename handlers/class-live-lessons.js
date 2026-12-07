@@ -29,7 +29,8 @@ import {
   sendLateArrivalUpdateForStudent,
   sendCameraOffNoticeForStudent,
   sendCoachLessonAttendanceSummary,
-  sendCoachLateArrivalDelta
+  sendCoachLateArrivalDelta,
+  resolveTeacherName
 } from '../api/_lib/class-attendance-notify.js';
 import {
   buildAttendanceSummary,
@@ -70,6 +71,12 @@ import {
   patchBulkClassStudentSubjects
 } from '../api/_lib/class-student-subjects.js';
 import { buildClassSessionAttendanceRoster } from '../api/_lib/class-session-attendance-roster.js';
+import {
+  loadTrialStudents,
+  sendTrialLessonReport,
+  trialRowsNeedingReport,
+  TRIAL_LABEL
+} from '../api/_lib/trial-lesson-report.js';
 import {
   insertOneOptionalModerator,
   insertManyOptionalModerator
@@ -1694,6 +1701,38 @@ export default async function handler(req, res) {
       return res.status(200).json({ data: await overlayPrimary4567ZoomOnMeetingRows(enriched) });
     }
 
+    /**
+     * Öğretmen dersi açarken: bu derse katılacak deneme dersi öğrencileri.
+     * Yoklama ekranındaki canlı oda sorgusunu yapmaz; hafif ve hızlı.
+     */
+    if (scope === 'trial-students') {
+      const sessionId = String(req.query.session_id || '').trim();
+      let classId = String(req.query.class_id || '').trim();
+      let subject = String(req.query.subject || '').trim();
+      if (sessionId && !sessionId.startsWith('slot-')) {
+        const { data: srow } = await supabaseAdmin
+          .from('class_sessions')
+          .select('id,class_id,subject')
+          .eq('id', sessionId)
+          .maybeSingle();
+        if (srow) {
+          classId = String(srow.class_id || classId);
+          subject = String(srow.subject || subject);
+        }
+      }
+      if (!classId) return res.status(400).json({ error: 'class_id_required' });
+      if (!seesAllInstitutionClasses(role, roleTags)) {
+        const allowed = await getManagedClassIds(actor);
+        if (!allowed || !allowed.includes(classId)) return res.status(403).json({ error: 'forbidden' });
+      }
+      const roster = await buildClassSessionAttendanceRoster({ classId, subject });
+      return res.status(200).json({
+        data: roster
+          .filter((r) => r.is_trial)
+          .map((r) => ({ student_id: r.student_id, student_name: r.student_name }))
+      });
+    }
+
     if (scope === 'attendance') {
       const sessionId = String(req.query.session_id || '').trim();
       if (!sessionId) return res.status(400).json({ error: 'session_id_required' });
@@ -2932,6 +2971,24 @@ export default async function handler(req, res) {
       const plan = computeAttendanceNotifyPlan(priorByStudent, prepared);
       const summary = buildAttendanceSummary(prepared);
 
+      /** Deneme dersi öğrencileri (Kullanıcı Yönetimi → kayıt durumu "Deneme dersi") */
+      let trialStudents = new Map();
+      try {
+        trialStudents = await loadTrialStudents(prepared.map((r) => r.student_id));
+      } catch (e) {
+        console.warn('[class-live-lessons] deneme öğrencileri:', e?.message || e);
+      }
+      const trialIds = new Set(trialStudents.keys());
+      // Koç özetinde deneme öğrencileri "(Deneme dersi)" etiketiyle görünsün
+      const coachRows = prepared.map((r) =>
+        trialIds.has(String(r.student_id))
+          ? {
+              ...r,
+              student_name: `${r.student_name || trialStudents.get(String(r.student_id))?.name || 'Öğrenci'} (${TRIAL_LABEL})`
+            }
+          : r
+      );
+
       /** Yoklama DB'de; koç özeti önce (timeout’ta kaybolmasın), sonra veli bildirimleri */
       const runNotices = async () => {
         const warnings = [];
@@ -2944,7 +3001,7 @@ export default async function handler(req, res) {
           coach_whatsapp = await sendCoachLessonAttendanceSummary({
             session,
             className,
-            rows: prepared,
+            rows: coachRows,
             studentIds: studentIdsForCoach,
             institutionId: instKey,
             forceResend: coachSummaryShouldRefresh(priorByStudent, prepared)
@@ -2953,6 +3010,30 @@ export default async function handler(req, res) {
         } catch (e) {
           coach_whatsapp = { ok: false, note: e instanceof Error ? e.message : 'exception' };
           warnings.push('Yoklama kaydedildi ancak koç WhatsApp bildirimi gönderilemedi.');
+        }
+
+        /** Deneme dersi raporu → öğrencinin koçu + kurum yöneticileri + süper yöneticiler (gateway) */
+        /** @type {object|null} */
+        let trial_report = null;
+        if (trialIds.size && trialRowsNeedingReport(priorByStudent, prepared, trialIds)) {
+          try {
+            trial_report = await sendTrialLessonReport({
+              session,
+              className,
+              teacherName: await resolveTeacherName(session.teacher_id),
+              rows: prepared,
+              trialStudents,
+              institutionId: instKey || null
+            });
+            if (!trial_report.ok && !trial_report.skipped) {
+              warnings.push('Deneme dersi raporu WhatsApp ile gönderilemedi.');
+            } else if (trial_report.skipped === 'no_recipient_phone') {
+              warnings.push('Deneme dersi raporu için koç / yönetici telefonu bulunamadı.');
+            }
+          } catch (e) {
+            trial_report = { ok: false, note: e instanceof Error ? e.message : 'exception' };
+            warnings.push('Deneme dersi raporu gönderilemedi.');
+          }
         }
 
         /** @type {{ student_id: string, ok: boolean, note?: string|null, skipped?: string }[]} */
@@ -3063,7 +3144,7 @@ export default async function handler(req, res) {
           }
         }
 
-        return { absent_whatsapp, late_whatsapp, camera_whatsapp, coach_whatsapp, warnings };
+        return { absent_whatsapp, late_whatsapp, camera_whatsapp, coach_whatsapp, trial_report, warnings };
       };
 
       let noticeResult = {
@@ -3114,6 +3195,8 @@ export default async function handler(req, res) {
         late_whatsapp: noticeResult.late_whatsapp,
         camera_whatsapp: noticeResult.camera_whatsapp,
         coach_whatsapp: noticeResult.coach_whatsapp,
+        trial_report: noticeResult.trial_report || null,
+        trial_student_ids: [...trialIds],
         warnings: noticeResult.warnings,
         notify_plan: {
           newly_absent: plan.newlyAbsent.length,

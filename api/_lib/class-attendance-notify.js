@@ -612,7 +612,7 @@ export async function resolveClassCoach(studentIds) {
   };
 }
 
-async function resolveTeacherName(teacherId) {
+export async function resolveTeacherName(teacherId) {
   const tid = String(teacherId || '').trim();
   if (!tid) return 'Öğretmen';
   const { data: user } = await supabaseAdmin.from('users').select('name').eq('id', tid).maybeSingle();
