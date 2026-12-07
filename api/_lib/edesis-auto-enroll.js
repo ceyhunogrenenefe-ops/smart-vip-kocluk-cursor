@@ -293,6 +293,8 @@ function buildStudentBody(pending, classroomId, termId) {
 
 export async function persistLink(platformStudentId, edesisStudentId) {
   if (!platformStudentId || !edesisStudentId) return false;
+  const { findOtherStudentWithEdesisId } = await import('./edesis-link-guard.js');
+  if (await findOtherStudentWithEdesisId(edesisStudentId, platformStudentId)) return false;
   const { supabaseAdmin } = await import('./supabase-admin.js');
   const { error } = await supabaseAdmin
     .from('students')
@@ -822,6 +824,18 @@ async function provisionEdesisStudentInner({
 export async function provisionEdesisStudent(opts = {}) {
   const result = await provisionEdesisStudentInner(opts);
   if (!result || result.skipped || !result.ok || !result.edesisStudentId) return result;
+  if (opts?.platformStudentId) {
+    const { findOtherStudentWithEdesisId } = await import('./edesis-link-guard.js');
+    const other = await findOtherStudentWithEdesisId(result.edesisStudentId, opts.platformStudentId);
+    if (other) {
+      return {
+        ...result,
+        ok: false,
+        error: 'edesis_id_linked_to_other_student',
+        otherStudent: other
+      };
+    }
+  }
   try {
     const { ensureEdesisStudentProfile } = await import('./edesis-student-profile.js');
     let classLevel = String(opts?.pending?.class_level || '').trim();
