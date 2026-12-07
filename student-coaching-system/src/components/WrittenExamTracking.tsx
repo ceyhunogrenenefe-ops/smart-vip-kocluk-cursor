@@ -93,6 +93,7 @@ export default function WrittenExamTracking() {
   // Tüm öğrenciler tablosu (öğrenci seçilmeden)
   const [overviewSearch, setOverviewSearch] = useState('');
   const [overviewClass, setOverviewClass] = useState('all');
+  const [overviewBranch, setOverviewBranch] = useState('all');
   const [overviewFill, setOverviewFill] = useState<'all' | 'filled' | 'empty'>('all');
   const activeStudents = useMemo(
     () => availableStudents.filter((s) => !s.deletedAt && s.enrollmentStatus !== 'withdrawn'),
@@ -107,6 +108,16 @@ export default function WrittenExamTracking() {
       return a.localeCompare(b, 'tr');
     });
   }, [activeStudents]);
+  // Şube seçenekleri: seçili sınıfa göre daralır
+  const overviewBranchOptions = useMemo(() => {
+    const set = new Set(
+      activeStudents
+        .filter((s) => overviewClass === 'all' || String(s.classLevel ?? '').trim() === overviewClass)
+        .map((s) => String(s.school || '').trim().toLocaleUpperCase('tr-TR'))
+        .filter(Boolean)
+    );
+    return [...set].sort((a, b) => a.localeCompare(b, 'tr'));
+  }, [activeStudents, overviewClass]);
   const overviewRows = useMemo(() => {
     const byStudent = new Map<string, Record<string, number[]>>();
     for (const w of writtenExamScores) {
@@ -131,6 +142,7 @@ export default function WrittenExamTracking() {
           id: st.id,
           name: st.name,
           classLevel: String(st.classLevel ?? '').trim(),
+          branch,
           classText: [formatClassLevelLabel(st.classLevel), branch].filter(Boolean).join(' / '),
           count,
           avg,
@@ -139,13 +151,15 @@ export default function WrittenExamTracking() {
       })
       .filter((r) => {
         if (overviewClass !== 'all' && r.classLevel !== overviewClass) return false;
+        if (overviewBranch === 'none' && r.branch) return false;
+        if (overviewBranch !== 'all' && overviewBranch !== 'none' && r.branch !== overviewBranch) return false;
         if (overviewFill === 'filled' && !r.count) return false;
         if (overviewFill === 'empty' && r.count) return false;
         if (q && !String(r.name || '').toLocaleLowerCase('tr-TR').includes(q)) return false;
         return true;
       })
       .sort((a, b) => String(a.name).localeCompare(String(b.name), 'tr'));
-  }, [activeStudents, writtenExamScores, overviewSearch, overviewClass, overviewFill]);
+  }, [activeStudents, writtenExamScores, overviewSearch, overviewClass, overviewBranch, overviewFill]);
 
   // Seçili öğrenci
   const selectedStudent = students.find(s => s.id === selectedStudentId);
@@ -369,6 +383,7 @@ export default function WrittenExamTracking() {
             {availableStudents.map(student => (
               <option key={student.id} value={student.id}>
                 {student.name} — {formatClassLevelLabel(student.classLevel)}
+                {student.school ? ` / ${String(student.school).trim().toLocaleUpperCase('tr-TR')}` : ''}
               </option>
             ))}
           </select>
@@ -658,13 +673,28 @@ export default function WrittenExamTracking() {
             />
             <select
               value={overviewClass}
-              onChange={(e) => setOverviewClass(e.target.value)}
+              onChange={(e) => {
+                setOverviewClass(e.target.value);
+                setOverviewBranch('all');
+              }}
               className="rounded-lg border border-gray-200 px-3 py-2 text-sm"
             >
               <option value="all">Tüm sınıflar</option>
               {overviewClassOptions.map((c) => (
                 <option key={c} value={c}>{formatClassLevelLabel(c)}</option>
               ))}
+            </select>
+            <select
+              value={overviewBranch}
+              onChange={(e) => setOverviewBranch(e.target.value)}
+              className="rounded-lg border border-gray-200 px-3 py-2 text-sm"
+              aria-label="Şube"
+            >
+              <option value="all">Tüm şubeler</option>
+              {overviewBranchOptions.map((b) => (
+                <option key={b} value={b}>{b} şubesi</option>
+              ))}
+              <option value="none">Şubesiz</option>
             </select>
             <select
               value={overviewFill}
