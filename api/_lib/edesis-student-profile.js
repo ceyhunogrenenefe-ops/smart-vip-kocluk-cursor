@@ -100,11 +100,12 @@ function hasStudentRole(names) {
 }
 
 /** GetOgrenciForEdit çıktısından kayda hazır CreateOrEdit gövdesi kurar (panel ile aynı alanlar). */
-export function buildCreateOrEditBody(forEdit, { bolumId, classroomId, roleNames } = {}) {
+export function buildCreateOrEditBody(forEdit, { bolumId, classroomId, roleNames, okulNumarasi } = {}) {
   const info = forEdit?.ogrenciInfo || {};
   const og = { ...(info.ogrenci || {}) };
   if (bolumId != null) og.bolumId = bolumId;
   if (classroomId != null) og.classroomId = classroomId;
+  if (okulNumarasi != null) og.okulNumarasi = okulNumarasi;
   if (og.tcNo === 0 || og.tcNo === '0') og.tcNo = null;
   const u = forEdit?.userInfo?.user || {};
   return {
@@ -186,6 +187,7 @@ export async function ensureEdesisStudentProfile(edesisStudentId, { classLevel =
     bolumName: forEdit?.ogrenciInfo?.bolumName || null,
     classroomId: og.classroomId ?? null,
     classroomName: forEdit?.ogrenciInfo?.classroomName || null,
+    okulNumarasi: og.okulNumarasi ?? null,
     roles
   };
 
@@ -217,6 +219,24 @@ export async function ensureEdesisStudentProfile(edesisStudentId, { classLevel =
     }
   }
 
+  // Okul numarası: kâğıt optikler öğrenciye bu numarayla eşleşir; boşsa sonuç öğrenciye düşmez.
+  let okulNumarasi;
+  const curNo = String(og.okulNumarasi ?? '').trim();
+  if (!curNo || curNo === '0') {
+    const roomForNo = classroomId ?? og.classroomId;
+    if (roomForNo && og.donemId) {
+      const nr = await edesisAbpRequest(
+        `/api/services/app/Ogrencies/GetStudentNumber?classroomId=${encodeURIComponent(roomForNo)}&donemId=${encodeURIComponent(og.donemId)}`
+      );
+      const raw = nr.ok ? unwrapAbp(nr.json) : null;
+      const n = String(raw ?? '').replace(/[^0-9]/g, '');
+      if (n && n !== '0') {
+        okulNumarasi = Number(n);
+        fixes.push(`numara:${n}`);
+      }
+    }
+  }
+
   let roleNames = roles.slice();
   if (!hasStudentRole(roles)) {
     roleNames = [...roles, EDESIS_STUDENT_ROLE];
@@ -235,7 +255,7 @@ export async function ensureEdesisStudentProfile(edesisStudentId, { classLevel =
   }
   if (dryRun) return { ok: true, changed: false, dryRun: true, fixes, before };
 
-  const body = buildCreateOrEditBody(forEdit, { bolumId, classroomId, roleNames });
+  const body = buildCreateOrEditBody(forEdit, { bolumId, classroomId, roleNames, okulNumarasi });
   const saved = await edesisAbpRequest('/api/services/app/Ogrencies/CreateOrEdit', { method: 'POST', body });
   const res = unwrapAbp(saved.json) || {};
   if (!saved.ok || res?.sonuc === false) {
