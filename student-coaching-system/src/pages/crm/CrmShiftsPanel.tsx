@@ -12,9 +12,8 @@ function hhmm(v: string) {
 
 /** Vardiya (nöbet) planı — kim hangi gün ve saatte görevde. Atama ve WhatsApp uyarısı buna bakar. */
 /**
- * Vardiya (nöbet) planı.
- * canEdit=false iken temsilci planı görür ama değiştiremez — kimin ne zaman
- * görevde olduğunu bilmesi gerekiyor, düzenleme yöneticide kalıyor.
+ * Vardiya (nöbet) planı. Yönetici ve tüm temsilciler düzenleyebilir.
+ * canEdit=false yalnızca salt-okunur gösterim gereken yerler için.
  */
 export default function CrmShiftsPanel({
   agents,

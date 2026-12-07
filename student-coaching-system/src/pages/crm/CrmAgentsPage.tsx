@@ -135,11 +135,11 @@ export default function CrmAgentsPage() {
         <p className="mt-1 text-sm text-slate-600">
           {canManage
             ? 'Yalnızca CRM erişimli kullanıcı oluşturun veya mevcut koçları temsilci yapın. Temsilciler faturalama ve sistem ayarlarını göremez.'
-            : 'Ekipteki temsilciler ve vardiyalar. Değişiklik yalnızca yöneticide yapılır.'}
+            : 'Ekipteki temsilciler ve vardiyalar. Vardiya planını buradan düzenleyebilirsiniz.'}
         </p>
       </div>
 
-      {/* Yönetim panelleri yalnız yöneticide; temsilci listeyi ve vardiyayı görür */}
+      {/* Yönetim panelleri yalnız yöneticide; temsilci listeyi görür, vardiyayı düzenler */}
       {canManage ? (
         <div className="grid gap-6 xl:grid-cols-2">
           <CrmAssignmentPanel agents={agents} />
@@ -149,8 +149,8 @@ export default function CrmAgentsPage() {
           <CrmCannedRepliesPanel />
         </div>
       ) : (
-        /* Temsilci: vardiya planını görür, düzenleyemez */
-        <CrmShiftsPanel agents={agents} canEdit={false} />
+        /* Temsilci: vardiya planını görür ve düzenler (ekleme / silme / atama) */
+        <CrmShiftsPanel agents={agents} />
       )}
 
       {canManage ? (
