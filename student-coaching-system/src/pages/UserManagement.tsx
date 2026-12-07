@@ -1359,7 +1359,8 @@ export default function UserManagement() {
     setCoachAssignBusy(user.id);
     setMessage(null);
     try {
-      await updateStudent(st.id, { coachId: coachId.trim() || undefined });
+      // Boş seçim (—) = koçtan çıkar; undefined gönderilirse eski koç kalıyordu
+      await updateStudent(st.id, { coachId: coachId.trim() || null });
       await refreshUsers({ broadcast: true });
     } catch (e) {
       setMessage({
@@ -1403,7 +1404,7 @@ export default function UserManagement() {
     setBranchAssignBusy(user.id);
     setMessage(null);
     try {
-      await updateStudent(st.id, { school: next || undefined });
+      await updateStudent(st.id, { school: next || null });
       await refreshUsers({ broadcast: true });
     } catch (e) {
       setMessage({
@@ -2086,7 +2087,12 @@ export default function UserManagement() {
             }
             try {
               if (st) {
-                await updateStudent(st.id, studentPayload);
+                // Düzenleme: boş koç / şube = boşalt (undefined olursa eski değer kalıyordu)
+                await updateStudent(st.id, {
+                  ...studentPayload,
+                  coachId: studentPayload.coachId ?? null,
+                  school: studentPayload.school ?? null
+                });
                 mergePageStudent({ ...st, ...studentPayload, id: st.id });
               } else {
                 const created = await addStudent(studentPayload);
