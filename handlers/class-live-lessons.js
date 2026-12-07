@@ -1707,12 +1707,18 @@ export default async function handler(req, res) {
      * Yoklama ekranındaki canlı oda sorgusunu yapmaz; hafif ve hızlı.
      */
     if (scope === 'trial-students') {
-      const sessionId = String(req.query.session_id || '').trim();
+      // session_id (oturum) ya da id + kind=slot (haftalık şablon; "slot-<uuid>" de olur)
+      let sessionId = String(req.query.session_id || req.query.id || '').trim();
+      let slotLookup = String(req.query.kind || '').trim() === 'slot';
+      if (sessionId.startsWith('slot-')) {
+        sessionId = sessionId.slice(5);
+        slotLookup = true;
+      }
       let classId = String(req.query.class_id || '').trim();
       let subject = String(req.query.subject || '').trim();
-      if (sessionId && !sessionId.startsWith('slot-')) {
+      if (sessionId && UUID_RE.test(sessionId)) {
         const { data: srow } = await supabaseAdmin
-          .from('class_sessions')
+          .from(slotLookup ? 'class_weekly_slots' : 'class_sessions')
           .select('id,class_id,subject')
           .eq('id', sessionId)
           .maybeSingle();

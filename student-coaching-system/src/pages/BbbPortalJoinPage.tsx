@@ -1,7 +1,7 @@
 import { useEffect, useState } from 'react';
 import { Link, useParams, useSearchParams } from 'react-router-dom';
 import { Loader2, MapPin } from 'lucide-react';
-import { fetchBbbJoinUrl } from '../lib/bbbJoin';
+import { fetchBbbJoinUrl, fetchClassTrialStudentNames, TRIAL_ALERT_SECONDS } from '../lib/bbbJoin';
 import { useAuth } from '../context/AuthContext';
 import { userHasAnyRole } from '../config/rolePermissions';
 
@@ -19,6 +19,10 @@ export default function BbbPortalJoinPage({ kind }: Props) {
   const id = String(kind === 'class' ? params.sessionId : params.lessonId || '').trim();
   const slotKind = searchParams.get('kind') === 'slot' ? 'slot' : 'session';
   const [error, setError] = useState('');
+  /** Deneme dersi öğrencileri (öğretmen ekranı) + hazır katılım linki + geri sayım */
+  const [trialNames, setTrialNames] = useState<string[]>([]);
+  const [readyUrl, setReadyUrl] = useState('');
+  const [countdown, setCountdown] = useState(TRIAL_ALERT_SECONDS);
   const showTeacherCheckpointHint =
     kind === 'class' && userHasAnyRole(effectiveUser, ['teacher', 'admin', 'super_admin', 'coach']);
 
@@ -31,11 +35,21 @@ export default function BbbPortalJoinPage({ kind }: Props) {
     let redirectTimer: ReturnType<typeof setTimeout> | null = null;
     (async () => {
       try {
-        const url =
+        const [url, names] = await Promise.all([
           kind === 'class'
-            ? await fetchBbbJoinUrl('class-live-lessons', id, { kind: slotKind })
-            : await fetchBbbJoinUrl('teacher-lessons', id);
+            ? fetchBbbJoinUrl('class-live-lessons', id, { kind: slotKind })
+            : fetchBbbJoinUrl('teacher-lessons', id),
+          kind === 'class' && showTeacherCheckpointHint
+            ? fetchClassTrialStudentNames(id, slotKind)
+            : Promise.resolve([] as string[])
+        ]);
         if (cancelled) return;
+        if (names.length) {
+          // Deneme öğrencisi var: büyük uyarı, «Derse gir» ya da geri sayım bitince geç
+          setTrialNames(names);
+          setReadyUrl(url);
+          return;
+        }
         // Öğretmen hatırlatmasını okuyabilsin diye kısa gecikme
         const delayMs = showTeacherCheckpointHint ? 2800 : 0;
         if (delayMs > 0) {
@@ -55,7 +69,58 @@ export default function BbbPortalJoinPage({ kind }: Props) {
     };
   }, [id, kind, slotKind, showTeacherCheckpointHint]);
 
+  useEffect(() => {
+    if (!readyUrl) return;
+    if (countdown <= 0) {
+      window.location.replace(readyUrl);
+      return;
+    }
+    const t = setTimeout(() => setCountdown((c) => c - 1), 1000);
+    return () => clearTimeout(t);
+  }, [readyUrl, countdown]);
+
   const backPath = kind === 'class' ? '/class-live-lessons' : '/live-lessons';
+
+  if (trialNames.length && readyUrl) {
+    return (
+      <div className="flex min-h-[100dvh] min-h-screen items-center justify-center bg-gradient-to-br from-orange-50 via-amber-100 to-rose-100 p-4 pb-[max(1rem,env(safe-area-inset-bottom))] pt-[max(1rem,env(safe-area-inset-top))]">
+        <div role="alertdialog" className="w-full max-w-xl overflow-hidden rounded-3xl border-4 border-amber-500 bg-white text-center shadow-2xl">
+          <div className="bg-gradient-to-r from-orange-600 to-red-600 px-5 py-5 text-white">
+            <p className="text-2xl font-black tracking-wide sm:text-3xl">⚠️ DENEME DERSİ ÖĞRENCİSİ VAR</p>
+            <p className="mt-1 text-base font-semibold opacity-95 sm:text-lg">
+              {trialNames.length} öğrenci bu derse deneme amaçlı katılıyor
+            </p>
+          </div>
+          <div className="p-5 sm:p-6">
+            <p className="mb-3 text-lg font-bold text-orange-800">Derse katılacak deneme öğrencileri:</p>
+            <ul className="mb-4 grid gap-2.5">
+              {trialNames.map((n) => (
+                <li key={n} className="rounded-2xl border-2 border-amber-400 bg-amber-100 px-4 py-3 text-xl font-extrabold text-orange-900 sm:text-2xl">
+                  🧪 {n}
+                </li>
+              ))}
+            </ul>
+            <p className="mb-4 text-base leading-relaxed text-slate-700">
+              Lütfen bu öğrencileri derste <b className="text-red-700">karşılayın ve ilgilenin</b>. Yoklamada{' '}
+              <b className="text-red-700">«Deneme dersi»</b> olarak görünürler; katılım durumu{' '}
+              <b className="text-red-700">koça ve yöneticilere</b> rapor edilir.
+            </p>
+            <p className="mb-5 rounded-xl bg-slate-100 px-3 py-2.5 text-left text-sm leading-relaxed text-slate-600">
+              {GROUP_TEACHER_CHECKPOINT_HINT}
+            </p>
+            <button
+              type="button"
+              onClick={() => window.location.replace(readyUrl)}
+              className="min-h-[56px] w-full rounded-2xl bg-emerald-600 px-6 text-xl font-extrabold text-white shadow-lg hover:bg-emerald-700 sm:w-auto sm:min-w-[260px]"
+            >
+              Derse gir
+            </button>
+            <p className="mt-3 text-base text-slate-500">{countdown} sn sonra derse otomatik geçilecek</p>
+          </div>
+        </div>
+      </div>
+    );
+  }
 
   if (error) {
     return (
