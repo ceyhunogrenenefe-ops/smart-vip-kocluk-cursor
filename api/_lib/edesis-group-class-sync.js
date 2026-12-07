@@ -344,7 +344,16 @@ export async function applyGroupClassSyncPlan(opts = {}) {
         const created = await createEdesisStudentWithFallback(studentToPending(st || {}), it.targetRoom.id, getEdesisConfig(), term.id);
         const newId = pickCreatedEdesisId(created);
         if (newId) await persistLink(it.studentId, newId);
-        results.push({ ...it, done: Boolean(newId), edesisStudentId: newId || undefined, error: newId ? undefined : 'create_no_id' });
+        let profile;
+        if (newId) {
+          try {
+            const { ensureEdesisStudentProfile } = await import('./edesis-student-profile.js');
+            profile = await ensureEdesisStudentProfile(newId, { classLevel: st?.class_level || '' });
+          } catch (e) {
+            profile = { ok: false, error: e instanceof Error ? e.message : String(e) };
+          }
+        }
+        results.push({ ...it, done: Boolean(newId), edesisStudentId: newId || undefined, profile, error: newId ? undefined : 'create_no_id' });
       }
     } catch (e) {
       results.push({ ...it, done: false, error: e instanceof Error ? e.message : String(e) });
