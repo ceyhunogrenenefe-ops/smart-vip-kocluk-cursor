@@ -158,6 +158,10 @@
       "schedule": "0 6 * * *"
     },
     {
+      "path": "/api/cron/trial-period-alerts",
+      "schedule": "17 7 * * *"
+    },
+    {
       "path": "/api/cron/solution-appointment-reminders",
       "schedule": "*/5 * * * *"
     },
