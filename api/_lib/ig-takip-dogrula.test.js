@@ -29,3 +29,9 @@ test('bos hata desteklenmiyor sayilmaz', () => {
   assert.equal(desteklenmiyorMu('', null), false);
   assert.equal(desteklenmiyorMu(null, null), false);
 });
+
+test('istek siniri hatalari ayirt edilir', async () => {
+  const { limitHatasiMi } = await import('./ig-takip-dogrula.js');
+  assert.equal(limitHatasiMi('(#4) Application request limit reached', 4), true);
+  assert.equal(limitHatasiMi('User consent is required', 230), false);
+});
