@@ -326,3 +326,32 @@ export async function limitYuzundenKalanPdfleriGonder({ limit = 10 } = {}) {
   }
   return sonuc;
 }
+
+/**
+ * Bu Instagram kullanıcısının takip ettiği daha önce Meta'dan DOĞRULANDI mı?
+ *
+ * Meta takip durumunu her zaman veremez (istek sınırı, ilk kez yazan kişi).
+ * Daha önce doğrulanmış bir takipçiye yeniden "takip et" demek yerine bu
+ * kayda güvenilir. Yalnız gerçek doğrulamalar sayılır: takip kontrolü
+ * yapılmış (follow_checked_at dolu), hata almamış ve PDF'e ulaşmış kayıtlar.
+ * Sınır yüzünden doğrulamasız giden PDF'ler (hata dolu) SAYILMAZ.
+ * IG kullanıcı kimliği işletme hesabına özgü olduğundan hesaplar karışmaz.
+ */
+export async function dahaOnceDogrulandiMi(igUserId) {
+  const id = String(igUserId || '').trim();
+  if (!id) return false;
+  try {
+    const { data, error } = await supabaseAdmin
+      .from(LOG_TABLE)
+      .select('id')
+      .eq('ig_user_id', id)
+      .in('follow_state', ['pdf_sent', 'verified'])
+      .not('follow_checked_at', 'is', null)
+      .is('follow_check_error', null)
+      .limit(1);
+    if (error) return false;
+    return Array.isArray(data) && data.length > 0;
+  } catch {
+    return false;
+  }
+}
