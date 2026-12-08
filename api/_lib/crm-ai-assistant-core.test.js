@@ -12,6 +12,9 @@ import {
   buildToneExcerpt,
   classifyAiServiceError,
   computeFreeSlots,
+  extractCampaignLines,
+  slotPartOf,
+  SLOT_LATEST_START_MINUTE,
   decideRun,
   formatForChannel,
   gradeProgramCode,
@@ -100,6 +103,46 @@ test('boş saatler: vardiyadan üretilir, dolu görev ve yakın saatler atlanır
   assert.ok(starts.includes('2026-11-20T09:30:00+03:00'));
   const ten = slots.find((s) => s.start_iso === '2026-11-20T10:00:00+03:00');
   assert.deepEqual(ten.user_ids.sort(), ['a', 'b']);
+});
+
+test('boş saatler: gün içine yayılır, akşam seçeneği gelir, 21:00 sonrası yok, zaman dilimi süzgeci', () => {
+  // Salı: sabah, öğleden sonra ve akşam vardiyaları (gerçek ekip düzeni)
+  const dayShifts = [
+    { user_id: 'm', day_of_week: 2, start_time: '09:00:00', end_time: '14:00:00', is_active: true },
+    { user_id: 's', day_of_week: 2, start_time: '14:00:00', end_time: '19:00:00', is_active: true },
+    { user_id: 'g', day_of_week: 2, start_time: '19:00:00', end_time: '22:00:00', is_active: true }
+  ];
+  const now = ist('2026-12-07', '22:00'); // Pazartesi gece → Salı seçenekleri
+  const slots = computeFreeSlots({ shifts: dayShifts, now, daysAhead: 1, maxPerDay: 4, latestStartMinute: SLOT_LATEST_START_MINUTE });
+  const hours = slots.map((s) => Number(s.start_iso.slice(11, 13)));
+  assert.equal(slots.length, 4);
+  assert.ok(hours.some((h) => h < 12), 'sabah var');
+  assert.ok(hours.some((h) => h >= 12 && h < 17), 'öğleden sonra var');
+  assert.ok(hours.some((h) => h >= 17), 'akşam var');
+  const all = computeFreeSlots({ shifts: dayShifts, now, daysAhead: 1, maxPerDay: 40, maxSlots: 40, latestStartMinute: SLOT_LATEST_START_MINUTE });
+  assert.ok(all.every((s) => s.start_iso.slice(11, 16) <= '21:00'));
+  assert.ok(all.some((s) => s.start_iso.slice(11, 16) === '21:00'));
+  const evening = computeFreeSlots({ shifts: dayShifts, now, daysAhead: 1, part: 'aksam', latestStartMinute: SLOT_LATEST_START_MINUTE });
+  assert.ok(evening.length >= 3);
+  assert.ok(evening.every((s) => Number(s.start_iso.slice(11, 13)) >= 17));
+  assert.equal(slotPartOf(11 * 60 + 30), 'sabah');
+  assert.equal(slotPartOf(16 * 60 + 59), 'ogleden_sonra');
+  assert.equal(slotPartOf(17 * 60), 'aksam');
+});
+
+test('kampanya satırları: indirim paragrafı başlığıyla birlikte her turda bilgi tabanına girer', () => {
+  const home = {
+    url: 'https://www.onlinevipdershane.com/',
+    title: 'Ana sayfa',
+    content: 'Programlar\n\n' + 'x'.repeat(6000) + '\n\nDeneme Kulübü\n\n3. sınıftan YKS\'ye canlı gözetimli deneme sınavları.\n\nYeni · 2026–2027 Sezonu\n6.000₺ %50 Aralık indirimi\n\n3.000₺ / sezon'
+  };
+  const lines = extractCampaignLines([home]);
+  assert.match(lines, /Deneme Kulübü/);
+  assert.match(lines, /%50 Aralık indirimi/);
+  assert.match(lines, /3\.000₺ \/ sezon/);
+  const kb = selectKbPages([home, { url: 'https://www.onlinevipdershane.com/deneme-kulubu', title: 'Deneme', content: 'Deneme Kulübü sayfası ' + 'y'.repeat(200) }], 'Simdilik %50 indirimli sinav');
+  assert.equal(kb[0].url, 'kampanyalar');
+  assert.ok(kb.some((p) => /deneme-kulubu/.test(p.url)), 'indirim/sınav sorusunda deneme sayfası seçilir');
 });
 
 test('boş saatler: danışman filtresi ve günlük yayılım', () => {
