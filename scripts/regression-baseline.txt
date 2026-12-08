@@ -1,0 +1,93 @@
+api/_lib/ad-videos-core.test.js
+api/_lib/attendance-summary.test.js
+api/_lib/brand-kit-image.test.js
+api/_lib/class-attendance-notify-meta-params.test.js
+api/_lib/class-delete-permission.test.js
+api/_lib/class-schedule-plan-export.test.js
+api/_lib/class-schedule-plan-periods.test.js
+api/_lib/class-session-guest-core.test.js
+api/_lib/class-session-guest-store.test.js
+api/_lib/class-session-slot-origin.test.js
+api/_lib/clear-group-class-targets.test.js
+api/_lib/coach-notification-prefs-http.test.js
+api/_lib/commerce-checkout-op.test.js
+api/_lib/commerce-coupon-discount.test.js
+api/_lib/commerce-gift.test.js
+api/_lib/commerce-iban.test.js
+api/_lib/commerce-kitap-form-import.test.js
+api/_lib/commerce-lgs8-catalog.test.js
+api/_lib/commerce-lgs8-seed.test.js
+api/_lib/commerce-order-sinif.test.js
+api/_lib/commerce-package-contents.test.js
+api/_lib/commerce-push-paid-to-vendor.test.js
+api/_lib/commerce-shipping-address.test.js
+api/_lib/commerce-store-browse.test.js
+api/_lib/commerce-store-catalog.test.js
+api/_lib/commerce-store-http.test.js
+api/_lib/commerce-store-kinds.test.js
+api/_lib/commerce-store-staff.test.js
+api/_lib/commerce-utils.test.js
+api/_lib/commerce-vendor-order-notify.test.js
+api/_lib/commerce-vendor-orders.test.js
+api/_lib/commerce-vip5-catalog.test.js
+api/_lib/commerce-vip7-catalog.test.js
+api/_lib/crm-ai-assistant.test.js
+api/_lib/crm-daily-report.test.js
+api/_lib/crm-inbox-facebook-fallback.test.js
+api/_lib/crm-inbox-ig-ads.test.js
+api/_lib/crm-inbox-ig-comment-reply.test.js
+api/_lib/crm-inbox-quick-replies.test.js
+api/_lib/crm-institution-meta-connect.test.js
+api/_lib/crm-lead-messages.test.js
+api/_lib/crm-live-ops.test.js
+api/_lib/crm-multi-institution.test.js
+api/_lib/crm-sales-board.test.js
+api/_lib/crm-shifts.test.js
+api/_lib/crm-staff-alerts.test.js
+api/_lib/crm-task-reminders.test.js
+api/_lib/crm-website-orders.test.js
+api/_lib/deneme-exam-notify-logic.test.js
+api/_lib/edesis-assign-schema-error.test.js
+api/_lib/edesis-auto-enroll.test.js
+api/_lib/edesis-catalog-prune.test.js
+api/_lib/edesis-group-class-sync.test.js
+api/_lib/exam-calendar.test.js
+api/_lib/gateway-upstream.test.js
+api/_lib/homework-weekly-plan.test.js
+api/_lib/ig-gonderim-kilidi.test.js
+api/_lib/ig-takip-dogrula.test.js
+api/_lib/instagram-conversations-sync.test.js
+api/_lib/instagram-dm-changes-shape.test.js
+api/_lib/instagram-extra-account-channel.test.js
+api/_lib/instagram-window.test.js
+api/_lib/institution-wa-policy.test.js
+api/_lib/lead-dedupe.test.js
+api/_lib/live-attendance-draft.test.js
+api/_lib/meta-facebook-login.test.js
+api/_lib/meta-inbound-ensure.test.js
+api/_lib/meta-social-ig-dm-probe.test.js
+api/_lib/meta-social-instagram-fields.test.js
+api/_lib/meta-social-page-id.test.js
+api/_lib/meta-template-copy.test.js
+api/_lib/meta-template-create.test.js
+api/_lib/meta-template-media.test.js
+api/_lib/meta-template-status-webhook.test.js
+api/_lib/meta-templates-sync.cache.test.js
+api/_lib/phone-whatsapp-bsuid.test.js
+api/_lib/primary-4567-zoom.test.js
+api/_lib/protected-message-templates.test.js
+api/_lib/site-leads.test.js
+api/_lib/student-messaging-mute.test.js
+api/_lib/taksit-whatsapp-notify.test.js
+api/_lib/teacher-reminder-window.test.js
+api/_lib/trial-lesson-report.test.js
+beyanın hakedişe bağlanması
+buildInboundNotification: yeni aday ve yeni mesaj metni
+isContactUpdate: yalnız atama/planlama iletişim sayılmaz
+kimlik biçimi
+nextInRotation: sırayla döner, bilinmeyen/boş sondan sonra ilk
+phoneKey: önekten bağımsız son 10 hane
+planFollowUps: gün sonrası 10:00 TR, Düşünecek 3/7/15/30
+sanitize / merge: bozuk kural atılır, boş liste planı kapatır
+socialDisplayName: ad → @kullanıcı → kanal + son 4 hane
+studentActiveForReminders: yalnız sistemde aktif öğrenciler

@@ -298,6 +298,7 @@ export default function UserManagement() {
     institutions,
     activeInstitutionId,
     deleteStudent,
+    forgetStudentLocally,
     deleteCoach
   } = useApp();
 
@@ -2466,6 +2467,9 @@ export default function UserManagement() {
       const st = await resolveStudentLinkForUser(target);
       if (!st?.id) throw new Error('Öğrenci kaydı bulunamadı.');
       const r = await db.deleteStudent(st.id, { hard: mode === 'hard' });
+      // Uygulama hafızasındaki eski (aktif) kaydı da düşür; yoksa liste sunucudaki
+      // arşiv bilgisini eski kayıtla ezer ve öğrenci aktif görünmeye devam eder.
+      forgetStudentLocally(st.id);
       setMessage({
         type: r?.edesis?.ok === false ? 'error' : 'success',
         text:

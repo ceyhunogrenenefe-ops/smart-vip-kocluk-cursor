@@ -187,6 +187,8 @@ interface AppState {
   addStudent: (student: Student) => Promise<{ student: Student; persisted: boolean }>;
   updateStudent: (id: string, student: StudentProfileUpdate) => Promise<void>;
   deleteStudent: (id: string) => void;
+  /** Sunucuda zaten arşivlenen/silinen öğrenciyi yalnızca ekrandaki listeden çıkarır (API çağırmaz). */
+  forgetStudentLocally: (id: string) => void;
 
   // Eğitim Koçları
   coaches: Coach[];
@@ -1193,6 +1195,11 @@ export function AppProvider({ children }: { children: ReactNode }) {
       console.error('Öğrenci silme hatası:', error);
     }
     // Update local state
+    setStudents(prev => prev.filter(s => s.id !== id));
+    setWeeklyEntries(prev => prev.filter(e => e.studentId !== id));
+  };
+
+  const forgetStudentLocally = (id: string) => {
     setStudents(prev => prev.filter(s => s.id !== id));
     setWeeklyEntries(prev => prev.filter(e => e.studentId !== id));
   };
@@ -3267,6 +3274,7 @@ export function AppProvider({ children }: { children: ReactNode }) {
       addStudent,
       updateStudent,
       deleteStudent,
+      forgetStudentLocally,
       coaches: scopedCoaches,
       addCoach,
       updateCoach,
