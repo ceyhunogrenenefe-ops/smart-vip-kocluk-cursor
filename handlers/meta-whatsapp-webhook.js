@@ -470,6 +470,13 @@ export default async function handler(req, res) {
           for (const ev of entry.standby) {
             const uid = ev?.sender?.id != null ? String(ev.sender.id) : '';
             if (!uid) continue;
+            /**
+             * Yankı (bizim gönderdiğimiz mesaj) veya göndereni hesabın
+             * kendisi olan olaylarda kontrol istenmez: Meta her seferinde
+             * hata döner ve bu boşa çağrılar uygulamanın istek sınırını
+             * doldurup takip doğrulamasını kilitliyordu.
+             */
+            if (ev?.message?.is_echo === true || (entry?.id != null && uid === String(entry.id))) continue;
             try {
               const take = await takeMessengerThreadControl(uid, { metadata: 'smartkocluk_standby_claim' });
               console.info('[meta-webhook] take_thread_control', { sender_suffix: uid.slice(-6), ok: take?.ok, error: take?.error || null });

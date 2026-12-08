@@ -122,6 +122,20 @@ export function dogrulamaSonrasiPlan(sonuc, automation) {
         'Takip durumu okunamadı (Meta izni veya kullanıcı onayı yok). PDF gönderilmedi.'
     };
   }
+  /**
+   * Meta istek sınırı dolduysa takip durumu HİÇ okunamamıştır; bu,
+   * "takip etmiyor" demek değildir. Kullanıcı "Takip Ettim" dediği ve
+   * bizim tarafımızdaki sınır yüzünden doğrulanamadığı için PDF gönderilir
+   * (aksi halde takip etmiş kişiye haksız yere "takip et" denir).
+   */
+  if (sonuc?.limitAsildi === true) {
+    return {
+      aksiyon: 'send_pdf',
+      durum: 'pdf_sent',
+      limitNedeniyle: true,
+      text: String(automation?.dm_text || '')
+    };
+  }
   if (sonuc?.takipEdiyor === true) {
     return {
       aksiyon: 'send_pdf',

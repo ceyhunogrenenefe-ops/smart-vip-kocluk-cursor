@@ -144,3 +144,9 @@ test('takip durumu okunamazsa veya takip etmiyorsa davet devam eder', () => {
   assert.equal(yorumIcinPlan(ACIK, { takipEdiyor: null }).aksiyon, 'send_invite');
   assert.equal(yorumIcinPlan(ACIK, { takipEdiyor: false }).aksiyon, 'send_invite');
 });
+
+test('Meta istek siniri dolduysa "takip et" denmez, PDF gider', () => {
+  const p = dogrulamaSonrasiPlan({ takipEdiyor: null, desteklenmiyor: false, limitAsildi: true }, ACIK);
+  assert.equal(p.aksiyon, 'send_pdf');
+  assert.equal(p.text, PDF);
+});

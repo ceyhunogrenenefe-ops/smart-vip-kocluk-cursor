@@ -18,6 +18,19 @@ function graphVer() {
   return String(process.env.META_GRAPH_API_VERSION || 'v21.0').trim() || 'v21.0';
 }
 
+/**
+ * Meta'nın istek sınırı (rate limit) hataları. Bunlar "takip etmiyor"
+ * DEMEK DEĞİLDİR: sorgu hiç cevaplanmamıştır.
+ * 4: uygulama sınırı, 17: kullanıcı sınırı, 32: sayfa sınırı,
+ * 613: çağrı sıklığı, 80002/80006: Instagram iş sınırları.
+ */
+const LIMIT_KODLARI = new Set([4, 17, 32, 613, 80002, 80006]);
+export function limitHatasiMi(hataMetni, kod) {
+  if (LIMIT_KODLARI.has(Number(kod))) return true;
+  const m = String(hataMetni || '').toLowerCase();
+  return m.includes('request limit') || m.includes('rate limit') || m.includes('too many calls');
+}
+
 /** Hata metninden "doğrulama desteklenmiyor" durumunu ayırır */
 export function desteklenmiyorMu(hataMetni, kod) {
   const m = String(hataMetni || '').toLowerCase();
@@ -75,15 +88,25 @@ export async function takipDurumunuOku({ institutionId, igsid, token: tokenOverr
     `?fields=name,username,is_user_follow_business`;
 
   try {
-    const r = await fetch(url, { headers: { Authorization: `Bearer ${token}` } });
-    const j = await r.json().catch(() => ({}));
+    let r;
+    let j;
+    // Sınır hatasında kısa bir beklemeyle bir kez daha denenir
+    for (let deneme = 0; deneme < 2; deneme += 1) {
+      r = await fetch(url, { headers: { Authorization: `Bearer ${token}` } });
+      j = await r.json().catch(() => ({}));
+      const hataVar = !r.ok || j?.error;
+      if (!hataVar || deneme > 0 || !limitHatasiMi(j?.error?.message, j?.error?.code)) break;
+      await new Promise((ok) => setTimeout(ok, 1500));
+    }
 
     if (!r.ok || j?.error) {
       const mesaj = String(j?.error?.message || `HTTP ${r.status}`);
       const kod = j?.error?.code;
+      const limit = limitHatasiMi(mesaj, kod);
       return {
         takipEdiyor: null,
-        desteklenmiyor: desteklenmiyorMu(mesaj, kod),
+        desteklenmiyor: limit ? false : desteklenmiyorMu(mesaj, kod),
+        limitAsildi: limit,
         hata: mesaj
       };
     }
