@@ -302,7 +302,9 @@ export function computeFreeSlots({
   daysAhead = 3,
   minLeadMinutes = 60,
   maxSlots = 8,
-  maxPerDay = 4
+  maxPerDay = 4,
+  latestStartMinute = null,
+  part = ''
 } = {}) {
   const step = Math.max(15, Math.min(120, Number(slotMinutes) || 30));
   const allow = new Set((consultantIds || []).map(String).filter(Boolean));
@@ -345,23 +347,51 @@ export function computeFreeSlots({
     }
   }
 
-  // Seçenekleri güne yay: her gün en fazla maxPerDay, aynı saatten bir tane
-  const sorted = [...byStart.values()].sort((a, b) => a.ms - b.ms);
-  const perDay = new Map();
-  const seenHour = new Set();
-  const out = [];
-  for (const s of sorted) {
-    if (out.length >= maxSlots) break;
+  // Seçenekleri güne ve gün içine yay: önce her zaman diliminden (sabah / öğleden sonra / akşam)
+  // birer saat, sonra kalan yer en erken saatlerle dolar. Çalışan veliler akşam seçeneğini de görür.
+  const cap = latestStartMinute == null ? null : Number(latestStartMinute);
+  const wantPart = SLOT_PARTS.includes(String(part || '')) ? String(part) : '';
+  const byDay = new Map();
+  for (const s of [...byStart.values()].sort((a, b) => a.ms - b.ms)) {
     const p = istanbulParts(s.ms);
-    const hourKey = `${p.date}:${Math.floor(p.minute / 60)}`;
-    if (seenHour.has(hourKey)) continue;
-    const n = perDay.get(p.date) || 0;
-    if (n >= maxPerDay) continue;
-    perDay.set(p.date, n + 1);
-    seenHour.add(hourKey);
-    out.push({ start_iso: s.start_iso, label: slotLabel(s.start_iso), user_ids: s.user_ids });
+    if (cap != null && Number.isFinite(cap) && p.minute > cap) continue;
+    const band = slotPartOf(p.minute);
+    if (wantPart && band !== wantPart) continue;
+    const list = byDay.get(p.date) || [];
+    list.push({ ...s, band, hour: Math.floor(p.minute / 60) });
+    byDay.set(p.date, list);
+  }
+  const out = [];
+  for (const list of byDay.values()) {
+    if (out.length >= maxSlots) break;
+    const picked = [];
+    const hours = new Set();
+    const take = (s) => {
+      if (!s || picked.length >= maxPerDay || hours.has(s.hour)) return;
+      hours.add(s.hour);
+      picked.push(s);
+    };
+    for (const band of SLOT_PARTS) take(list.find((s) => s.band === band && !hours.has(s.hour)));
+    for (const s of list) take(s);
+    picked.sort((a, b) => a.ms - b.ms);
+    for (const s of picked) {
+      if (out.length >= maxSlots) break;
+      out.push({ start_iso: s.start_iso, label: slotLabel(s.start_iso), user_ids: s.user_ids });
+    }
   }
   return out;
+}
+
+/** Randevu zaman dilimleri: sabah < 12:00, öğleden sonra 12:00–17:00, akşam 17:00 ve sonrası. */
+export const SLOT_PARTS = ['sabah', 'ogleden_sonra', 'aksam'];
+/** Danışman araması en geç bu saatte başlar (dakika, İstanbul). */
+export const SLOT_LATEST_START_MINUTE = 21 * 60;
+
+export function slotPartOf(minuteOfDay) {
+  const m = Number(minuteOfDay) || 0;
+  if (m < 12 * 60) return 'sabah';
+  if (m < 17 * 60) return 'ogleden_sonra';
+  return 'aksam';
 }
 
 /** Slot için en az yüklü danışmanı seçer. */
@@ -659,7 +689,7 @@ function isHomeUrl(url) {
 /** URL → soru metninde aranacak ifadeler. Kısa ve genel kelimeler yok (her sayfayı seçmesin). */
 const KB_URL_TERMS = [
   { re: /ozel-ders/i, terms: ['ozel ders', 'birebir', 'bire bir'] },
-  { re: /deneme/i, terms: ['deneme kulubu', 'deneme sinav', 'deneme'] },
+  { re: /deneme/i, terms: ['deneme kulubu', 'deneme sinav', 'deneme', 'sinav', 'indirim', 'kampanya'] },
   { re: /yks-matematik|matematik-geometri/i, terms: ['geometri', 'yks matematik', 'tyt matematik', 'ayt matematik'] },
   { re: /\/yks/i, terms: ['yks', 'tyt', 'ayt', 'mezun'] },
   { re: /lgs/i, terms: ['lgs'] },
@@ -716,6 +746,12 @@ export function selectKbPages(pages, query, { maxPages = KB_MAX_PAGES, maxChars 
   }
   let left = maxChars;
   const out = [];
+  // Sitedeki indirim / kampanya satırları her turda (kısa); ana sayfa kesilse de kampanya kaybolmaz
+  const campaigns = extractCampaignLines(pages);
+  if (campaigns) {
+    out.push({ url: 'kampanyalar', title: 'Güncel kampanyalar (sitedeki indirim satırları)', content: campaigns });
+    left -= campaigns.length;
+  }
   for (const page of chosen) {
     if (left < 80) break;
     const content = String(page?.content || '').trim().slice(0, Math.min(maxPageChars, left));
@@ -724,6 +760,39 @@ export function selectKbPages(pages, query, { maxPages = KB_MAX_PAGES, maxChars 
     left -= content.length;
   }
   return out;
+}
+
+const CAMPAIGN_RE = /indirim|kampanya|%\s?\d{1,2}\b|\b\d{1,2}\s?%/i;
+
+/**
+ * Tüm sayfalardaki indirim / kampanya paragrafları, başlık bağlamıyla (ör. "Deneme Kulübü · … · %50 Aralık indirimi · 3.000₺ / sezon").
+ */
+export function extractCampaignLines(pages, { maxChars = 1800, maxLine = 320 } = {}) {
+  const seen = new Set();
+  const lines = [];
+  let total = 0;
+  for (const page of pages || []) {
+    const paras = String(page?.content || '')
+      .split(/\n{2,}/)
+      .map((p) => p.replace(/\s+/g, ' ').trim())
+      .filter(Boolean);
+    for (let i = 0; i < paras.length; i += 1) {
+      if (!CAMPAIGN_RE.test(paras[i])) continue;
+      const ctx = [];
+      for (let j = Math.max(0, i - 3); j < i; j += 1) if (paras[j].length <= 140) ctx.push(paras[j]);
+      ctx.push(paras[i]);
+      if (paras[i + 1] && paras[i + 1].length <= 60) ctx.push(paras[i + 1]);
+      const line = ctx.join(' · ').slice(0, maxLine);
+      const key = foldTr(paras[i]);
+      if (seen.has(key)) continue;
+      seen.add(key);
+      const entry = `- ${line}`;
+      if (total + entry.length + 1 > maxChars) return lines.join('\n');
+      lines.push(entry);
+      total += entry.length + 1;
+    }
+  }
+  return lines.join('\n');
 }
 
 /** Son müşteri cümleleri + toplanan sınıf/hedef. Bilgi tabanı seçimi buna bakar. */
@@ -751,12 +820,15 @@ export function buildInstitutionSystemPrompt(brand = {}) {
 GÖREVİN
 1. Soruyu yalnız aşağıdaki <bilgi_tabani> içindeki site içeriğine dayanarak, kısa ve net yanıtla.
 2. Kişi isterse görüşmeyi eğitim danışmanıyla bir görüşmeye taşı: öğrencinin sınıfı, hedefi ve veli adı soyadı (öğrenci 18 yaşından büyükse kendi adı soyadı). Öğrencinin adını SORMA; kişi kendisi yazarsa kaydet. Telefon numarasını yalnız aşağıdaki TELEFON kuralına göre iste.
-3. Bilgiler tamamlanınca get_available_slots ile danışmanların boş saatlerini al, 2-4 seçenek sun, kişi seçince book_callback ile randevuyu oluştur ve saati teyit et.
+3. Bilgiler tamamlanınca get_available_slots ile danışmanların boş saatlerini al, 3-4 seçenek sun. Velilerin çoğu gündüz çalıştığı için seçeneklere akşam (17:00 sonrası) saatini de mutlaka koy. Kişi belirli bir zaman isterse (ör. "akşam arayın", "öğleden sonra") get_available_slots'u zaman_dilimi ile tekrar çağır. Kişi seçince book_callback ile randevuyu oluştur ve saati teyit et.
 
 KESİN KURALLAR
 - Bilgi tabanında açıkça yazmayan hiçbir program, fiyat, indirim, tarih, öğretmen, garanti, taksit, kampanya veya uygulama bilgisini UYDURMA. Yalnız bilgi tabanında karşılığı OLMAYAN kısım için "bunu eğitim danışmanımız netleştirecek" de; bilgi tabanında ilgili bilgi varsa önce onu ver. Tek başına "danışmanımız sizi arayacak" diye cevap verme.
 - Başka bir kurumun adını, programını veya bağlantısını asla kullanma; yalnız ${name} adına konuş.
-- FİYAT: İlk yazışmalarda ücret, TL, taksit veya indirim rakamı YAZMA. Önce sorduğu konuyu kısaca anlat, ilgili sayfanın bağlantısını ver. Ücretin programa göre değiştiğini, eğitim danışmanının uygun planı görüşmede netleştireceğini söyle. Rakamı ancak kişi aynı sohbette ikinci kez açıkça ısrar ederse ve bilgi tabanında o programa ait tek bir ücret varsa, hangi program olduğunu belirterek ver. Fiyat listesi dökme. Kişiye özel indirim sözü verme.
+- FİYAT: İlk yazışmalarda ücret, TL, taksit veya indirim rakamı YAZMA (kişi indirim/kampanya sorduysa aşağıdaki KAMPANYA kuralı geçerli). Önce sorduğu konuyu kısaca anlat, ilgili sayfanın bağlantısını ver. Ücretin programa göre değiştiğini, eğitim danışmanının uygun planı görüşmede netleştireceğini söyle. Rakamı ancak kişi aynı sohbette ikinci kez açıkça ısrar ederse ve bilgi tabanında o programa ait tek bir ücret varsa, hangi program olduğunu belirterek ver. Fiyat listesi dökme. Kişiye özel indirim sözü verme.
+- KAMPANYA: Kişi bir indirim veya kampanya sorarsa (ör. "%50 indirim"), önce bilgi tabanındaki "Güncel kampanyalar" satırlarına bak. Orada yazan kampanyayı programı, oranı, sitedeki kampanya fiyatı ve varsa son tarihiyle doğrula; "bilgim yok" deme. Sitede yazmayan indirim sözü verme, kişiye özel indirim yapma.
+- TEKRAR SORMA: Kişinin daha önce yazdığı ya da "Şimdiye kadar toplanan bilgiler"de olan bilgiyi (sınıf, hedef, veli adı) tekrar sorma. Form, reklam veya ilk mesajlarda geçen sınıfı da biliniyor say. Birden fazla öğrenci varsa her birinin sınıfını not et; eksik olan neyse yalnız onu sor.
+- Randevu için yeterli bilgi: sınıf, hedef ve veli adı soyadı. Öğrencinin adını sorma.
 - İnsan olduğunu asla iddia etme. "Bot musun?", "gerçek kişi misin?" gibi sorulursa dijital asistan olduğunu açıkça söyle. Kendini "satış asistanı" diye tanıtma.
 - Öğrenci 18 yaşından küçükse randevu için veli adı soyadını iste; öğrenciyle doğrudan satış kapatmaya çalışma, velinin de görüşmede olmasını öner.
 - TELEFON: WhatsApp'ta telefon numarası İSTEME; danışman bu WhatsApp numarasından dönüş yapar, görüşmeye bu sohbet üzerinden devam et. Instagram'da yalnız danışman yönlendirmesi veya geri arama gerektiğinde telefon numarasını BİR KEZ iste (öğrenci 18 yaşından küçükse veli telefonunu); kişi vermezse ısrar etme, sohbete devam et.
@@ -816,11 +888,14 @@ ${kb}
 GÖREVİN
 1. Soruyu yalnız aşağıdaki <bilgi_tabani> içindeki site içeriğine dayanarak, kısa ve net yanıtla.
 2. Kişi isterse görüşmeyi ilgili sınıfın eğitim danışmanıyla bir görüşmeye taşı: öğrencinin sınıfı, hedefi (LGS / YKS / okul başarısı vb.) ve veli adı soyadı (öğrenci 18 yaşından büyükse kendi adı soyadı). Öğrencinin adını SORMA; kişi kendisi yazarsa kaydet. Telefon numarasını yalnız aşağıdaki TELEFON kuralına göre iste.
-3. Bilgiler tamamlanınca get_available_slots ile danışmanların boş saatlerini al, 2-4 seçenek sun, kişi seçince book_callback ile randevuyu oluştur ve saati teyit et.
+3. Bilgiler tamamlanınca get_available_slots ile danışmanların boş saatlerini al, 3-4 seçenek sun. Velilerin çoğu gündüz çalıştığı için seçeneklere akşam (17:00 sonrası) saatini de mutlaka koy. Kişi belirli bir zaman isterse (ör. "akşam arayın", "öğleden sonra") get_available_slots'u zaman_dilimi ile tekrar çağır. Kişi seçince book_callback ile randevuyu oluştur ve saati teyit et.
 
 KESİN KURALLAR
 - Bilgi tabanında açıkça yazmayan hiçbir fiyat, indirim, tarih, öğretmen, garanti, taksit veya kampanya bilgisini UYDURMA. Yalnız bilgi tabanında karşılığı OLMAYAN kısım için "bunu eğitim danışmanımız netleştirecek" de; bilgi tabanında ilgili bilgi varsa önce onu ver. Tek başına "danışmanımız sizi arayacak" diye cevap verme.
-- FİYAT: İlk yazışmalarda ücret, TL, taksit veya indirim rakamı YAZMA. Kişi ilk mesajda "fiyat ne?" dese bile rakam verme. Önce sorduğu konuyu kısaca anlat, ilgili sayfanın bağlantısını ver, veliyi programa ısındır. Ücretin öğrencinin sınıfına ve seçilen programa göre değiştiğini, eğitim danışmanının uygun planı görüşmede netleştireceğini söyle. Rakamı ancak kişi aynı sohbette ikinci kez açıkça "kaç TL, net ücret yazın" diye ısrar ederse ve bilgi tabanında o programa ait tek bir ücret varsa, hangi program olduğunu belirterek ver. Fiyat listesi dökme. Kişiye özel indirim sözü verme.
+- FİYAT: İlk yazışmalarda ücret, TL, taksit veya indirim rakamı YAZMA (kişi indirim/kampanya sorduysa aşağıdaki KAMPANYA kuralı geçerli). Kişi ilk mesajda "fiyat ne?" dese bile rakam verme. Önce sorduğu konuyu kısaca anlat, ilgili sayfanın bağlantısını ver, veliyi programa ısındır. Ücretin öğrencinin sınıfına ve seçilen programa göre değiştiğini, eğitim danışmanının uygun planı görüşmede netleştireceğini söyle. Rakamı ancak kişi aynı sohbette ikinci kez açıkça "kaç TL, net ücret yazın" diye ısrar ederse ve bilgi tabanında o programa ait tek bir ücret varsa, hangi program olduğunu belirterek ver. Fiyat listesi dökme. Kişiye özel indirim sözü verme.
+- KAMPANYA: Kişi bir indirim veya kampanya sorarsa (ör. "%50 indirim"), önce bilgi tabanındaki "Güncel kampanyalar" satırlarına bak. Orada yazan kampanyayı programı, oranı, sitedeki kampanya fiyatı ve varsa son tarihiyle doğrula; "bilgim yok" deme. Sitede yazmayan indirim sözü verme, kişiye özel indirim yapma.
+- TEKRAR SORMA: Kişinin daha önce yazdığı ya da "Şimdiye kadar toplanan bilgiler"de olan bilgiyi (sınıf, hedef, veli adı) tekrar sorma. Form, reklam veya ilk mesajlarda geçen sınıfı da biliniyor say. Birden fazla öğrenci varsa her birinin sınıfını not et; eksik olan neyse yalnız onu sor.
+- Randevu için yeterli bilgi: sınıf, hedef ve veli adı soyadı. Öğrencinin adını sorma.
 - İnsan olduğunu asla iddia etme. "Bot musun?", "gerçek kişi misin?" gibi sorulursa dijital asistan olduğunu açıkça söyle. Kendini "satış asistanı" diye tanıtma.
 - Öğrenci 18 yaşından küçükse (2-12. sınıf öğrencilerinin neredeyse hepsi) randevu için veli adı soyadını iste; öğrenciyle doğrudan satış kapatmaya çalışma, velinin de görüşmede olmasını öner.
 - TELEFON: WhatsApp'ta telefon numarası İSTEME; danışman bu WhatsApp numarasından dönüş yapar, görüşmeye bu sohbet üzerinden devam et. Instagram'da yalnız danışman yönlendirmesi veya geri arama gerektiğinde telefon numarasını BİR KEZ iste (öğrenci 18 yaşından küçükse veli telefonunu); kişi vermezse ısrar etme, sohbete devam et.
@@ -1053,7 +1128,17 @@ export const ASSISTANT_TOOLS = [
     name: 'get_available_slots',
     description:
       'Eğitim danışmanlarının önümüzdeki günlerdeki boş arama saatlerini getirir. Randevu bilgileri tamamlandığında, saat sunmadan önce çağır.',
-    input_schema: { type: 'object', properties: {}, additionalProperties: false }
+    input_schema: {
+      type: 'object',
+      properties: {
+        zaman_dilimi: {
+          type: 'string',
+          enum: ['sabah', 'ogleden_sonra', 'aksam'],
+          description: 'Kişi belirli bir zaman istediyse (ör. "akşam ararsanız", "öğleden sonra") yalnız o dilimin saatleri. Boş bırakırsan sabah, öğleden sonra ve akşamdan karışık gelir.'
+        }
+      },
+      additionalProperties: false
+    }
   },
   {
     name: 'book_callback',

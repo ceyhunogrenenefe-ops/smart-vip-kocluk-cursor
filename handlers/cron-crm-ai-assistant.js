@@ -1,5 +1,5 @@
 import { authorizeVercelOrCronSecret, rejectUnauthorizedCron } from '../api/_lib/cron-auth.js';
-import { processPendingSessions } from '../api/_lib/crm-ai-assistant.js';
+import { processPendingSessions, refreshStaleKnowledgeBases } from '../api/_lib/crm-ai-assistant.js';
 import { recordCronRun } from '../api/_lib/cron-run-log.js';
 
 /**
@@ -15,6 +15,14 @@ export default async function handler(req, res) {
 
   try {
     const result = await processPendingSessions({ limit: 8 });
+    // Site içeriği (kampanya, fiyat) 6 saatten eskiyse yenilenir; hata kuyruğu bozmaz
+    let kb = null;
+    try {
+      kb = await refreshStaleKnowledgeBases();
+    } catch (e) {
+      console.warn('[cron-crm-ai-assistant] kb refresh', e instanceof Error ? e.message : String(e));
+    }
+    if (kb?.refreshed) result.kb = kb;
     if (result.processed) {
       await recordCronRun({ jobKey: 'crm_ai_assistant', ok: true, detail: { processed: result.processed } }).catch(() => {});
     }

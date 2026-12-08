@@ -44,6 +44,8 @@ import {
   buildToneExcerpt,
   CHEAP_MODEL,
   computeFreeSlots,
+  SLOT_LATEST_START_MINUTE,
+  SLOT_PARTS,
   isNoiseInbound,
   isWithinAnyShift,
   matchQuickAnswer,
@@ -443,6 +445,50 @@ async function loadMessages(conversationId, limit = 40) {
   return (data || []).filter((m) => !m?.payload?.deleted_at).reverse();
 }
 
+/** Son işlenen müşteri mesajından sonra yeni müşteri mesajı geldi mi? */
+async function hasNewerInbound(conversationId, afterIso) {
+  if (!conversationId || !afterIso) return false;
+  try {
+    const { count } = await supabaseAdmin
+      .from('crm_messages')
+      .select('id', { count: 'exact', head: true })
+      .eq('conversation_id', conversationId)
+      .eq('sender_type', 'lead')
+      .gt('created_at', afterIso);
+    return Number(count || 0) > 0;
+  } catch {
+    return false;
+  }
+}
+
+/** Bilgi tabanı bu süreden eskiyse kuyruk işi siteyi yeniden okur (kampanya / fiyat değişiklikleri). */
+export const KB_REFRESH_HOURS = 6;
+
+/**
+ * Bilgi tabanı eskimiş kurumları yeniler (her çağrıda en fazla bir kurum).
+ * Kuyruk işinden (her dakika) çağrılır; taze ise yalnız tek bir sorgu yapar.
+ */
+export async function refreshStaleKnowledgeBases({ now = Date.now(), maxAgeHours = KB_REFRESH_HOURS } = {}) {
+  const { data: active, error } = await supabaseAdmin.from(SETTINGS_TABLE).select('institution_id').eq('is_active', true);
+  if (error || !active?.length) return { refreshed: null };
+  const cutoff = now - maxAgeHours * 3600000;
+  for (const row of active) {
+    const inst = row.institution_id;
+    const { data: latest } = await supabaseAdmin
+      .from(KB_TABLE)
+      .select('fetched_at')
+      .eq('institution_id', inst)
+      .order('fetched_at', { ascending: false })
+      .limit(1)
+      .maybeSingle();
+    const at = latest?.fetched_at ? Date.parse(latest.fetched_at) : 0;
+    if (at && at > cutoff) continue;
+    const result = await refreshKnowledgeBase(inst);
+    return { refreshed: inst, ok: result.ok, failed: result.failed };
+  }
+  return { refreshed: null };
+}
+
 async function loadKnowledge(inst) {
   const [{ data: pages }, { data: tones }] = await Promise.all([
     supabaseAdmin.from(KB_TABLE).select('url, title, content').eq('institution_id', inst).eq('status', 'ok').order('url'),
@@ -553,7 +599,11 @@ export async function processConversation(conversationId, { expectedPendingAt = 
       return { ran: false, reason: 'noise' };
     }
     const hasPriorReply = Number(session.bot_reply_count || 0) > 0 || messages.some((m) => m.sender_type === 'bot' || m.sender_type === 'agent');
-    const quick = matchQuickAnswer(await loadQuickAnswers(inst), { pendingTexts, hasPriorReply });
+    let quick = matchQuickAnswer(await loadQuickAnswers(inst), { pendingTexts, hasPriorReply });
+    if (quick && (await hasNewerInbound(conversationId, last.created_at))) {
+      // Bu arada yeni mesaj geldi (ör. "5. sınıf"): hazır cevap o bilgiyi tekrar sorabilir, modele bırak
+      quick = null;
+    }
     if (quick) {
       if (!session.kvkk_notice_sent_at) {
         await sendText(conversation, buildKvkkNotice(settings.kvkk_url, await loadAssistantBrand(settings.institution_id, settings)));
@@ -813,7 +863,7 @@ async function loadSlotInputs(settings) {
   return { shifts: shifts || [], busyTasks: tasks || [] };
 }
 
-export async function freeSlotsFor(settings, now = Date.now()) {
+export async function freeSlotsFor(settings, now = Date.now(), { part = '' } = {}) {
   const { shifts, busyTasks } = await loadSlotInputs(settings);
   return {
     busyTasks,
@@ -824,7 +874,9 @@ export async function freeSlotsFor(settings, now = Date.now()) {
       now,
       slotMinutes: settings.slot_minutes,
       daysAhead: settings.days_ahead,
-      minLeadMinutes: settings.min_lead_minutes
+      minLeadMinutes: settings.min_lead_minutes,
+      latestStartMinute: SLOT_LATEST_START_MINUTE,
+      part
     })
   };
 }
@@ -837,8 +889,18 @@ async function executeTool(ctx, name, input) {
     return 'Kaydedildi.';
   }
   if (name === 'get_available_slots') {
-    const { slots } = await freeSlotsFor(ctx.settings);
-    ctx.allowedSlots = slots;
+    const part = String(input?.zaman_dilimi || '');
+    let { slots } = await freeSlotsFor(ctx.settings, Date.now(), { part });
+    if (!slots.length && part) {
+      const all = (await freeSlotsFor(ctx.settings)).slots;
+      ctx.allowedSlots = all;
+      if (all.length) {
+        return `İstenen zaman diliminde boş saat yok. Kişiye bunu söyle ve şu saatleri öner: ${JSON.stringify(all.map((s) => ({ start_iso: s.start_iso, label: s.label })))}`;
+      }
+    }
+    // Önceki listedeki saatler de geçerli kalır (kişi önceki seçeneklerden birini seçebilir)
+    const prev = Array.isArray(ctx.allowedSlots) ? ctx.allowedSlots : [];
+    ctx.allowedSlots = [...slots, ...prev.filter((p) => !slots.some((s) => s.start_iso === p.start_iso))];
     if (!slots.length) {
       return 'Önümüzdeki günlerde boş saat bulunamadı. Müşteriye danışmanın en kısa sürede arayacağını söyle ve book_callback çağırma; bilgileri save_lead_info ile kaydet ve handover_to_human çağır.';
     }
@@ -846,7 +908,13 @@ async function executeTool(ctx, name, input) {
   }
   if (name === 'book_callback') {
     if (ctx.session?.appointment_task_id) return `Bu kişi için randevu zaten var: ${slotLabel(ctx.session.appointment_at)}. Yeni randevu açılmadı.`;
-    if (!ctx.allowedSlots.length) ctx.allowedSlots = (await freeSlotsFor(ctx.settings)).slots;
+    if (!ctx.allowedSlots.length) {
+      // Saat önceki turda (belki zaman dilimiyle) sunulmuş olabilir: tüm dilimlerin saatleri geçerli
+      const lists = await Promise.all(['', ...SLOT_PARTS].map((part) => freeSlotsFor(ctx.settings, Date.now(), { part })));
+      const seen = new Map();
+      for (const { slots } of lists) for (const s of slots) if (!seen.has(s.start_iso)) seen.set(s.start_iso, s);
+      ctx.allowedSlots = [...seen.values()];
+    }
     const v = validateBooking(input, {
       allowedStarts: ctx.allowedSlots.map((s) => s.start_iso),
       // Numarası gizli kişide (BSUID) telefon yok; randevu için numara kişiden istenir.
@@ -1332,8 +1400,8 @@ export async function testChat(institutionId, turns = []) {
       return 'Kaydedildi.';
     }
     if (name === 'get_available_slots') {
-      const { slots } = await freeSlotsFor(settings);
-      ctx.allowedSlots = slots;
+      const { slots } = await freeSlotsFor(settings, Date.now(), { part: String(input?.zaman_dilimi || '') });
+      ctx.allowedSlots = [...slots, ...ctx.allowedSlots.filter((p) => !slots.some((s) => s.start_iso === p.start_iso))];
       return slots.length ? JSON.stringify(slots.map((s) => ({ start_iso: s.start_iso, label: s.label }))) : 'Boş saat yok.';
     }
     if (name === 'book_callback') {
