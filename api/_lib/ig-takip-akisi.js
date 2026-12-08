@@ -227,3 +227,102 @@ export async function takipButonunuIsle({ payload, igUserId, institutionId, even
     return { handled: true, reason: errorMessage(e) };
   }
 }
+
+/**
+ * TELAFİ: Meta istek sınırı yüzünden "Takip Ettim"e basıp PDF alamayanlar.
+ *
+ * Eskiden sınır hatası "takip etmiyor" sayılıyordu (follow_state =
+ * 'unverified', follow_check_error = "request limit"). Bu kişilere PDF bir
+ * kez gönderilir. Meta yalnız kişinin son mesajından sonraki 24 saat içinde
+ * mesaja izin verdiği için yalnız son ~23 saatteki kayıtlar denenir.
+ * Ömürlük PDF kilidi (ig-gonderim-kilidi) çift gönderimi engeller.
+ */
+export async function limitYuzundenKalanPdfleriGonder({ limit = 10 } = {}) {
+  const sonuc = { scanned: 0, sent: 0, skipped: 0, failed: 0 };
+  const sinir = new Date(Date.now() - 23 * 60 * 60 * 1000).toISOString();
+  const { data: loglar, error } = await supabaseAdmin
+    .from(LOG_TABLE)
+    .select('*')
+    .eq('follow_state', 'unverified')
+    .ilike('follow_check_error', '%request limit%')
+    .gte('follow_checked_at', sinir)
+    .order('follow_checked_at', { ascending: true })
+    .limit(limit);
+  if (error) return { ...sonuc, error: error.message };
+
+  const inbox = await import('./crm-inbox.js');
+  for (const log of loglar || []) {
+    sonuc.scanned += 1;
+    const kullanici = String(log.ig_user_id || '').trim();
+    try {
+      const { data: automation } = await supabaseAdmin
+        .from(AUTO_TABLE)
+        .select('*')
+        .eq('id', log.automation_id)
+        .maybeSingle();
+      const pdfMetni = takipMetniniDoldur(automation?.dm_text, log);
+      if (!automation || !kullanici || !String(pdfMetni || '').trim()) {
+        sonuc.skipped += 1;
+        continue;
+      }
+      let override;
+      const hesapIgId = String(automation.ig_user_id || '').trim();
+      if (hesapIgId) {
+        const { resolveInstagramAccount, sendOverrideFor } = await import('./crm-instagram-accounts.js');
+        const hesap = await resolveInstagramAccount({ igUserId: hesapIgId });
+        if (hesap === null) {
+          sonuc.skipped += 1;
+          continue;
+        }
+        override = sendOverrideFor(hesap);
+      }
+      const pdfKey = islemAnahtari({ step: ADIMLAR.PDF, automationId: automation.id, igUserId: kullanici });
+      const hak = await gonderimHakkiAl({
+        dedupKey: pdfKey,
+        automationId: automation.id,
+        igUserId: kullanici,
+        step: ADIMLAR.PDF
+      });
+      if (!hak.alindi) {
+        if (hak.mevcutDurum === 'sent') {
+          await supabaseAdmin.from(LOG_TABLE).update({ follow_state: 'pdf_sent' }).eq('id', log.id);
+        }
+        sonuc.skipped += 1;
+        continue;
+      }
+      const yama = { follow_state: 'pdf_sent', dm_status: 'sent' };
+      try {
+        await inbox.sendCrmInstagramDm({ igScopedId: kullanici, text: pdfMetni, override });
+        await gonderimSonucu({ dedupKey: pdfKey, status: 'sent' });
+        await gelenKutusunaYaz(inbox, {
+          igUserId: kullanici,
+          username: log.username,
+          text: pdfMetni,
+          institutionId: automation.institution_id || log.institution_id
+        });
+        const replyText = takipMetniniDoldur(automation.reply_comment_text, log);
+        if (replyText && log.comment_id) {
+          try {
+            await inbox.replyToInstagramComment({ commentId: log.comment_id, text: replyText, override });
+            yama.reply_status = 'sent';
+          } catch (e) {
+            yama.reply_status = 'failed';
+            yama.reply_error = errorMessage(e).slice(0, 500);
+          }
+        }
+        sonuc.sent += 1;
+      } catch (e) {
+        await gonderimIncelemeyeAl({ dedupKey: pdfKey, error: errorMessage(e) });
+        yama.follow_state = 'failed';
+        yama.dm_status = 'failed';
+        yama.dm_error = errorMessage(e).slice(0, 500);
+        sonuc.failed += 1;
+      }
+      await supabaseAdmin.from(LOG_TABLE).update(yama).eq('id', log.id);
+    } catch (e) {
+      sonuc.failed += 1;
+      console.warn('[ig-takip] telafi:', errorMessage(e));
+    }
+  }
+  return sonuc;
+}

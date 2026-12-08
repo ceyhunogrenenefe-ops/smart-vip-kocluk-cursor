@@ -43,6 +43,13 @@ export default async function handler(req, res) {
     } catch (e) {
       result.profiles = { ok: false, error: e instanceof Error ? e.message : String(e) };
     }
+    // Meta istek sınırı yüzünden PDF alamayanlara telafi (yalnız son 23 saat, kişi başı bir kez)
+    try {
+      const { limitYuzundenKalanPdfleriGonder } = await import('../api/_lib/ig-takip-akisi.js');
+      result.follow_gate_recovery = await limitYuzundenKalanPdfleriGonder({ limit: 10 });
+    } catch (e) {
+      result.follow_gate_recovery = { ok: false, error: e instanceof Error ? e.message : String(e) };
+    }
     await recordCronRun({ jobKey: 'crm_instagram_sync', ok: Boolean(result?.ok), detail: result }).catch(
       () => {}
     );
