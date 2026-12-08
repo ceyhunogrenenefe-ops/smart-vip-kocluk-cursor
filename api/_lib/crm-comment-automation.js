@@ -214,6 +214,18 @@ export async function runCommentAutomationForComment({ comment, institutionId, a
       takipEdiyor = sonuc?.takipEdiyor ?? null;
       patch.follow_checked_at = new Date().toISOString();
       if (sonuc?.hata) patch.follow_check_error = String(sonuc.hata).slice(0, 500);
+      /**
+       * Meta şu an cevap veremediyse (istek sınırı / onay yok) ama bu kişinin
+       * takip ettiği daha önce doğrulandıysa, ona yeniden "takip et" denmez.
+       * Meta açıkça "takip etmiyor" (false) dediyse bu hafıza KULLANILMAZ.
+       */
+      if (takipEdiyor === null) {
+        const { dahaOnceDogrulandiMi } = await import('./ig-takip-akisi.js');
+        if (await dahaOnceDogrulandiMi(igUserId)) {
+          takipEdiyor = true;
+          patch.follow_check_error = `onceki_dogrulama_kullanildi | ${String(sonuc?.hata || '').slice(0, 400)}`;
+        }
+      }
     }
     const plan = yorumIcinPlan(automation, { takipEdiyor });
     const takipKapisi = plan.aksiyon === 'send_invite';

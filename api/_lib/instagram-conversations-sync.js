@@ -103,6 +103,25 @@ export function graphMessageToMessagingEvent(msg, { igBusinessId, pageId } = {})
   };
 }
 
+/**
+ * Yalnız son `pencereMs` içinde güncellenen konuşmaları döndürür.
+ *
+ * Neden: görev her 2 dakikada bir 20+ konuşmanın mesajlarını değişmemiş
+ * olsalar bile yeniden çekiyordu (saatte ~1.100 Meta isteği). Bu, uygulamanın
+ * Meta istek sınırını doldurup takip doğrulamasını kilitliyordu.
+ * Güncelleme zamanı bilinmeyen konuşma her zaman çekilir (eski davranış).
+ */
+export function guncelKonusmaIdleri(rows, { simdi = Date.now(), pencereMs = 30 * 60 * 1000 } = {}) {
+  const out = [];
+  for (const r of Array.isArray(rows) ? rows : []) {
+    const id = String(r?.id || '').trim();
+    if (!id) continue;
+    const t = Date.parse(String(r?.updated_time || ''));
+    if (!Number.isFinite(t) || simdi - t <= pencereMs) out.push(id);
+  }
+  return out;
+}
+
 async function listConversationIds(rootId, tok, limit) {
   const attempts = [
     `${encodeURIComponent(rootId)}/conversations?platform=instagram&limit=${limit}&fields=id,updated_time`,
@@ -114,7 +133,12 @@ async function listConversationIds(rootId, tok, limit) {
     last = res;
     if (res.ok) {
       const rows = Array.isArray(res.json?.data) ? res.json.data : [];
-      return { ok: true, ids: rows.map((r) => String(r.id || '').trim()).filter(Boolean), raw: res };
+      return {
+        ok: true,
+        ids: rows.map((r) => String(r.id || '').trim()).filter(Boolean),
+        rows,
+        raw: res
+      };
     }
   }
   return { ok: false, ids: [], raw: last };
@@ -196,7 +220,8 @@ export async function syncInstagramConversationsFromGraph(opts = {}) {
   for (const rootId of roots) {
     const listed = await listConversationIds(rootId, token, limit);
     if (listed.ok) {
-      ids = listed.ids;
+      ids = opts.allThreads === true ? listed.ids : guncelKonusmaIdleri(listed.rows);
+      out.conversations_unchanged_skipped = listed.ids.length - ids.length;
       break;
     }
     listErr = graphErr(listed.raw?.json, `http_${listed.raw?.status}`);
