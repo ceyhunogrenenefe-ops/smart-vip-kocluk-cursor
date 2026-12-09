@@ -115,6 +115,7 @@ import {
   assertStudentMayAccessEdesisExam
 } from '../api/_lib/edesis-exam-assignments.js';
 
+import { canAssignEdesisExam, filterAssignTargetStudents } from '../api/_lib/edesis-assign-permissions.js';
 const STAFF = new Set(['super_admin', 'admin', 'coach']);
 const EDESIS_PDF_DURATION_MARKER = 'edesis-pdf-duration-2026-08-27';
 const EDESIS_ASSIGNED_ONLY_MARKER = 'edesis-student-isolate-2026-08-30';
@@ -1711,34 +1712,9 @@ export default async function handler(req, res) {
     if (op === 'assign-exam' && (req.method === 'POST' || req.method === 'PUT')) {
       if (!isStaff) return res.status(403).json({ error: 'forbidden' });
       const body = typeof req.body === 'string' ? JSON.parse(req.body || '{}') : req.body || {};
-      // Koç (admin değilse): yalnız kendi öğrencilerine; sınıf ataması diğer koçların öğrencilerini de etkiler
-      const coachOnlyAssign =
-        (tags.includes('coach') || actor.role === 'coach') &&
-        !tags.includes('admin') &&
-        !actorIsSuper(actor, tags) &&
-        actor.role !== 'admin';
-      if (coachOnlyAssign) {
-        const tType = String(body.targetType || body.target_type || '').trim();
-        if (tType !== 'student') {
-          return res.status(403).json({
-            error: 'coach_student_only',
-            hint: 'Koçlar yalnız kendi öğrencilerine tek tek atama yapabilir; sınıf ataması admin yetkisindedir.'
-          });
-        }
-        const wanted = [...new Set((body.studentIds || body.student_ids || []).map(String))];
-        const { data: own } = await supabaseAdmin
-          .from('students')
-          .select('id')
-          .eq('coach_id', String(actor.coach_id || ''))
-          .in('id', wanted.length ? wanted : ['-']);
-        const ownIds = new Set((own || []).map((r) => String(r.id)));
-        const foreign = wanted.filter((id) => !ownIds.has(id));
-        if (!actor.coach_id || foreign.length) {
-          return res.status(403).json({
-            error: 'not_your_student',
-            hint: 'Yalnız kendi öğrencilerinize deneme atayabilirsiniz.'
-          });
-        }
+      // Atama: süper admin, admin ve eğitim koçu — sınıf veya öğrenci bazlı (Aralık 2026)
+      if (!canAssignEdesisExam(actor, tags)) {
+        return res.status(403).json({ error: 'forbidden' });
       }
       try {
         const result = await createEdesisExamAssignments({
@@ -1802,7 +1778,7 @@ export default async function handler(req, res) {
       if (inst && !actorIsSuper(actor, tags)) stuQ = stuQ.eq('institution_id', inst);
       const { data: studentsRaw, error: sErr } = await stuQ;
       if (sErr) throw sErr;
-      const students = filterStudentsForActor(studentsRaw || [], actor, tags).filter(
+      const students = filterAssignTargetStudents(studentsRaw || [], actor, tags).filter(
         (s) => !s.enrollment_status || s.enrollment_status === 'confirmed' || s.enrollment_status === 'trial'
       );
 
