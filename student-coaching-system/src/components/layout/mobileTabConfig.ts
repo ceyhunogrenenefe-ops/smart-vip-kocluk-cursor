@@ -22,11 +22,15 @@ import {
 
   Server,
 
-  BookOpenCheck
+  BookOpenCheck,
+
+  ShoppingBag
 
 } from 'lucide-react';
 
 import type { UserRole } from '../../types';
+
+import { isIosApp } from '../../lib/nativeApp';
 
 import {
 
@@ -202,7 +206,16 @@ const TEACHER_TABS: MobileTabItem[] = [
 
 
 
+const PARENT_TABS: MobileTabItem[] = [
+  { path: '/veli-paneli', label: 'Veli Paneli', icon: LayoutDashboard },
+  { path: '/kitap-magazasi', label: 'Mağaza', icon: ShoppingBag }
+];
+
 export function getMobileTabsForRoles(tags: UserRole[]): MobileTabItem[] {
+  if (tags.includes('parent') && !tags.some((t) => ['super_admin', 'admin', 'coach', 'teacher', 'student'].includes(t))) {
+    // iOS uygulamasında mağaza gösterilmez (TopBar / MobileStoreEntryCard ile aynı kural)
+    return isIosApp() ? PARENT_TABS.filter((t) => t.path !== '/kitap-magazasi') : PARENT_TABS;
+  }
 
   const isStudentOnly =
 
@@ -227,6 +240,10 @@ export function getMobileTabsForRoles(tags: UserRole[]): MobileTabItem[] {
 
 
 const GRID_COLS: Record<number, string> = {
+
+  2: 'grid-cols-2',
+
+  3: 'grid-cols-3',
 
   4: 'grid-cols-4',
 

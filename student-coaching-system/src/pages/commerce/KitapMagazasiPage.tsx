@@ -1634,7 +1634,7 @@ export default function KitapMagazasiPage() {
   const { effectiveUser, linkedStudent } = useAuth();
   const role = String(effectiveUser?.role || '');
   const staffRole = ['super_admin', 'admin', 'coach', 'teacher'].includes(role);
-  const canBuy = ['student', 'super_admin', 'admin'].includes(role);
+  const canBuy = ['student', 'parent', 'super_admin', 'admin'].includes(role);
   const tabs = useMemo(() => {
     if (!staffRole) return BASE_TABS;
     return [...BASE_TABS, { key: 'siparisler' as Tab, label: 'Mağaza Siparişleri' }];

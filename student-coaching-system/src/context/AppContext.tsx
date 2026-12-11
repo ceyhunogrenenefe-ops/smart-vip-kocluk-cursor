@@ -468,6 +468,21 @@ export function AppProvider({ children }: { children: ReactNode }) {
       return;
     }
 
+    /** Veli: personel/öğrenci verisi yüklenmez; veli paneli kendi API'sinden (/api/parent-portal) okur. */
+    if (effectiveUser.role === 'parent') {
+      setStudents([]);
+      setCoaches([]);
+      setWeeklyEntries([]);
+      setBooks([]);
+      setReadingLogs([]);
+      setWrittenExamScores([]);
+      setExamResults([]);
+      setAISuggestions([]);
+      setAppDataLoading(false);
+      setScoresDataReady(true);
+      return;
+    }
+
     const loadForUserId = effectiveUser.id;
     let cancelled = false;
     const stale = () => cancelled || effectiveUser?.id !== loadForUserId;

@@ -132,6 +132,9 @@ import KitapciPortalPage from './pages/KitapciPortalPage';
 import KitapPazaryeriPage from './pages/commerce/KitapPazaryeriPage';
 import VendorPanelPage from './pages/commerce/VendorPanelPage';
 import KitapMagazasiPage from './pages/commerce/KitapMagazasiPage';
+import ParentPanelPage from './pages/parent/ParentPanelPage';
+import ParentAccountsPage from './pages/parent/ParentAccountsPage';
+import ParentRequestsAdminPage from './pages/parent/ParentRequestsAdminPage';
 import KitapDetayPage from './pages/commerce/KitapDetayPage';
 import KitapPublicSharePage from './pages/commerce/KitapPublicSharePage';
 import SepetPage from './pages/commerce/SepetPage';
@@ -166,6 +169,9 @@ function HomeRedirect() {
     return isNativeApp() ? <Navigate to="/login" replace /> : <Landing />;
   }
   const tags = userRoleTags(effectiveUser);
+
+  /** Veli → veli paneli */
+  if (effectiveUser.role === 'parent' || tags.includes('parent')) return <Navigate to="/veli-paneli" replace />;
 
   /** Yalnız CRM temsilcisi → izole inbox */
   if (
@@ -1036,6 +1042,29 @@ function App() {
               <ProtectedRoute allowedRoles={rolesForProtectedRoute('/exams/result/:id')}>
                 <Layout>
                   <ExamResultPage />
+                </Layout>
+              </ProtectedRoute>
+            } />
+
+            {/* Veli paneli + yönetim */}
+            <Route path="/veli-paneli" element={
+              <ProtectedRoute allowedRoles={rolesForProtectedRoute('/veli-paneli')}>
+                <Layout>
+                  <ParentPanelPage />
+                </Layout>
+              </ProtectedRoute>
+            } />
+            <Route path="/veli-hesaplari" element={
+              <ProtectedRoute allowedRoles={rolesForProtectedRoute('/veli-hesaplari')}>
+                <Layout>
+                  <ParentAccountsPage />
+                </Layout>
+              </ProtectedRoute>
+            } />
+            <Route path="/veli-talepleri" element={
+              <ProtectedRoute allowedRoles={rolesForProtectedRoute('/veli-talepleri')}>
+                <Layout>
+                  <ParentRequestsAdminPage />
                 </Layout>
               </ProtectedRoute>
             } />

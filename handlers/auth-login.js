@@ -3,6 +3,12 @@ import { signAuthToken } from '../api/_lib/auth.js';
 import { resolveStudentRowForUser } from '../api/_lib/resolve-student-id.js';
 import { withDbTimeout } from '../api/_lib/db-timeout.js';
 import { errorMessage } from '../api/_lib/error-msg.js';
+import { looksLikePhoneLogin, parentPhoneKey } from '../api/_lib/parent-portal-core.js';
+import {
+  loadParentUserByPhoneKey,
+  loadChildrenForPhoneKey,
+  loadParentAccountRow
+} from '../api/_lib/parent-portal-store.js';
 
 /**
  * AuthContext.tsx içindeki DEMO_USERS ile aynı kimlik bilgileri — UI demo girişi sonrası JWT üretmek için.
@@ -170,6 +176,63 @@ function buildTokenResponse(userView, jwtRole, jwtInstitutionId, coachId, studen
   return { token, user: { ...userView, roles } };
 }
 
+/**
+ * Veli: telefon + şifre. Token rolü 'parent'; student_id = ilk çocuk (kitap mağazası siparişi için).
+ * Veli token'ı diğer API uçlarında reddedilir (api/_lib/auth.js).
+ */
+async function handleParentPhoneLogin(res, identifier, passwordStr) {
+  const phoneKey = parentPhoneKey(identifier);
+  let parent;
+  try {
+    parent = await loadParentUserByPhoneKey(phoneKey);
+  } catch (e) {
+    console.error('[auth-login] parent lookup', e instanceof Error ? e.message : e);
+    return res.status(503).json({ error: 'auth_unavailable' });
+  }
+  if (!parent || parent.password_hash !== passwordStr) return res.status(401).json({ error: 'invalid_credentials' });
+  if (parent.is_active === false) return res.status(403).json({ error: 'inactive_user' });
+
+  let children;
+  let account;
+  try {
+    [children, account] = await Promise.all([loadChildrenForPhoneKey(phoneKey), loadParentAccountRow(parent.id)]);
+  } catch (e) {
+    console.error('[auth-login] parent children', e instanceof Error ? e.message : e);
+    return res.status(503).json({ error: 'auth_unavailable' });
+  }
+  if (!children.length) return res.status(403).json({ error: 'parent_no_students' });
+
+  try {
+    await withDbTimeout(
+      supabaseAdmin
+        .from('users')
+        .update({ last_login_at: new Date().toISOString() })
+        .eq('id', parent.id),
+      4000,
+      'parent_last_login'
+    );
+  } catch {
+    /* girişi engelleme */
+  }
+
+  const first = children[0];
+  const institutionId = parent.institution_id || first.institution_id || null;
+  const userView = {
+    id: parent.id,
+    name: parent.name,
+    email: parent.email,
+    phone: parent.phone || undefined,
+    role: 'parent',
+    roles: ['parent'],
+    studentId: first.id,
+    institutionId: institutionId || undefined,
+    isActive: true,
+    createdAt: parent.created_at,
+    mustChangePassword: account ? account.must_change_password !== false : true
+  };
+  return res.status(200).json(buildTokenResponse(userView, 'parent', institutionId, null, first.id));
+}
+
 export default async function handler(req, res) {
   if (req.method !== 'POST') return res.status(405).json({ error: 'Method not allowed' });
   try {
@@ -236,6 +299,11 @@ export default async function handler(req, res) {
       }
 
       return res.status(200).json(buildTokenResponse(userView, jwtRole, jwtInstitutionId, coachId, studentId));
+    }
+
+    // Veli girişi: kullanıcı adı = velinin cep telefonu (e-posta yok).
+    if (looksLikePhoneLogin(normalizedEmail)) {
+      return await handleParentPhoneLogin(res, normalizedEmail, passwordStr);
     }
 
     let user;

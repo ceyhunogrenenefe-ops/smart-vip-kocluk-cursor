@@ -5,6 +5,18 @@
  * Ortam: WHATSAPP_GATEWAY_UPSTREAM=http://SUNUCU:4010 (sonunda / yok)
  */
 import { resolveGatewayUpstream } from './_lib/gateway-upstream.js';
+import { verifyAuthToken, PARENT_TOKEN_FORBIDDEN } from './_lib/auth.js';
+
+function authHeaderIsParentToken(header) {
+  const raw = Array.isArray(header) ? header[0] : header;
+  const auth = String(raw || '');
+  if (!auth.startsWith('Bearer ')) return false;
+  try {
+    return String(verifyAuthToken(auth.slice(7))?.role || '').toLowerCase() === 'parent';
+  } catch {
+    return false; // geçersiz token kararını gateway verir (eski davranış)
+  }
+}
 
 export default async function handler(req, res) {
   const upstream = resolveGatewayUpstream();
@@ -32,6 +44,12 @@ export default async function handler(req, res) {
   urlObj.searchParams.delete('tail');
   const qs = urlObj.search || '';
   const target = `${upstream}/${pathPart}${qs}`;
+
+  // Veli hesabı WhatsApp gateway'ini kullanamaz (QR bağlama / mesaj gönderme yok).
+  if (authHeaderIsParentToken(req.headers.authorization)) {
+    res.status(403).json({ ok: false, error: PARENT_TOKEN_FORBIDDEN });
+    return;
+  }
 
   /** @type {Record<string, string>} */
   const fwd = {};

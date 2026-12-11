@@ -68,7 +68,27 @@ export const verifyAuthToken = (token) => {
   return payload;
 };
 
-export const requireAuth = (req) => {
+/**
+ * Veli (role = 'parent') token'ı yalnız veli paneli ve kitap mağazası uçlarında geçerlidir.
+ * Diğer bütün uçlar veli token'ını reddeder; böylece eski uçların rol kontrolünde veli için
+ * unutulmuş bir dal olsa bile veli başka öğrencinin verisine ulaşamaz.
+ * Hata metni bilinçli olarak 'Token expired' vb. değildir: istemci veliyi oturumdan atmaz.
+ */
+export const PARENT_TOKEN_FORBIDDEN = 'parent_token_not_allowed';
+
+const isParentPayload = (payload) =>
+  String(payload?.role || '')
+    .trim()
+    .toLowerCase() === 'parent';
+
+const rejectParentUnlessAllowed = (payload, opts) => {
+  if (isParentPayload(payload) && !(opts && opts.allowParent === true)) {
+    throw new Error(PARENT_TOKEN_FORBIDDEN);
+  }
+  return payload;
+};
+
+export const requireAuth = (req, opts) => {
   const auth = req.headers.authorization || '';
   const token = auth.startsWith('Bearer ') ? auth.slice(7) : '';
   if (!token) {
@@ -82,15 +102,25 @@ export const requireAuth = (req) => {
       student_id: null
     };
   }
-  return verifyAuthToken(token);
+  return rejectParentUnlessAllowed(verifyAuthToken(token), opts);
 };
 
 /** Production-sensitive routes (Google, meetings, Twilio) must use this — no anonymous super_admin. */
-export const requireAuthenticatedActor = (req) => {
+export const requireAuthenticatedActor = (req, opts) => {
   const auth = req.headers.authorization || '';
   const token = auth.startsWith('Bearer ') ? auth.slice(7) : '';
   if (!token) throw new Error('Missing token');
-  return verifyAuthToken(token);
+  return rejectParentUnlessAllowed(verifyAuthToken(token), opts);
+};
+
+/** Yalnız veli token'ı kabul eder (veli paneli uçları). */
+export const requireParentActor = (req) => {
+  const auth = req.headers.authorization || '';
+  const token = auth.startsWith('Bearer ') ? auth.slice(7) : '';
+  if (!token) throw new Error('Missing token');
+  const payload = verifyAuthToken(token);
+  if (!isParentPayload(payload)) throw new Error('parent_only');
+  return payload;
 };
 
 export const hasInstitutionAccess = (actor, institutionId) => {

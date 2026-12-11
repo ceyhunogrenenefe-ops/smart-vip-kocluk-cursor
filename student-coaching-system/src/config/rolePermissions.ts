@@ -142,10 +142,14 @@ export const ROUTE_ALLOWED_ROLES = {
   // Deneme sınav takvimi — öğrenci yalnız kendi sınıfı (sunucu filtreler)
   '/deneme-takvimi': ['student', 'super_admin', 'admin', 'coach', 'teacher'],
   // Öğrenci/Veli Kitap Mağazası
-  '/kitap-magazasi': ['student', 'super_admin', 'admin', 'coach', 'teacher'],
-  '/kitap-magazasi/:slug': ['student', 'super_admin', 'admin', 'coach', 'teacher'],
-  '/sepet': ['student', 'super_admin', 'admin'],
-  '/kitap-odeme': ['student', 'super_admin', 'admin'],
+  '/kitap-magazasi': ['student', 'parent', 'super_admin', 'admin', 'coach', 'teacher'],
+  '/kitap-magazasi/:slug': ['student', 'parent', 'super_admin', 'admin', 'coach', 'teacher'],
+  '/sepet': ['student', 'parent', 'super_admin', 'admin'],
+  '/kitap-odeme': ['student', 'parent', 'super_admin', 'admin'],
+  // Veli paneli (kullanıcı adı = veli telefonu) ve yönetim ekranları
+  '/veli-paneli': ['parent'],
+  '/veli-hesaplari': ['super_admin', 'admin'],
+  '/veli-talepleri': ['super_admin', 'admin'],
   // Satıcı paneli
   '/vendor-panel': ['vendor_admin', 'super_admin'],
   '/vendor-panel/genel': ['vendor_admin', 'super_admin'],

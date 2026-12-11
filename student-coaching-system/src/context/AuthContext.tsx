@@ -31,9 +31,9 @@ export interface SystemUser {
   name: string;
   email: string;
   phone?: string;
-  role: 'super_admin' | 'admin' | 'coach' | 'teacher' | 'student' | 'crm_agent' | 'vendor_admin';
+  role: 'super_admin' | 'admin' | 'coach' | 'teacher' | 'student' | 'crm_agent' | 'vendor_admin' | 'parent';
   /** Sunucuda `users.roles`; arayüzde çoklu yetki için (ör. öğretmen + koç) */
-  roles?: ('super_admin' | 'admin' | 'coach' | 'teacher' | 'student' | 'crm_agent' | 'vendor_admin' | 'user_manager')[];
+  roles?: ('super_admin' | 'admin' | 'coach' | 'teacher' | 'student' | 'crm_agent' | 'vendor_admin' | 'user_manager' | 'parent')[];
   studentId?: string;
   coachId?: string;
   institutionId?: string;
@@ -497,6 +497,7 @@ export function AuthProvider({ children }: { children: ReactNode }) {
         const err = String(payload?.error || '').trim();
         if (err === 'pending_approval') return 'Kaydınız alındı. Yönetici onayı sonrası giriş yapabilirsiniz.';
         if (err === 'inactive_user') return 'Hesabınız pasif durumda. Lütfen yöneticinizle iletişime geçin.';
+        if (err === 'parent_no_students') return 'Telefon numaranıza bağlı aktif öğrenci kaydı bulunamadı. Lütfen kurumumuzla iletişime geçin.';
       } catch {
         /* ignore */
       }

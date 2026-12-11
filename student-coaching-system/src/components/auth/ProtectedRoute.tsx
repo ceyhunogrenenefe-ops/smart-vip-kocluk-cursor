@@ -16,6 +16,7 @@ interface ProtectedRouteProps {
     | 'crm_agent'
     | 'vendor_admin'
     | 'user_manager'
+    | 'parent'
   )[];
 }
 

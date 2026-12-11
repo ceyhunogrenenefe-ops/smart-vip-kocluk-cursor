@@ -134,16 +134,24 @@ export default function Login() {
             <div>
               <label className="block text-sm font-medium text-gray-700 mb-2">
                 <Mail className="w-4 h-4 inline mr-1" />
-                E-posta
+                E-posta veya veli telefonu
               </label>
               <input
-                type="email"
+                type="text"
+                inputMode="email"
+                autoComplete="username"
+                autoCapitalize="none"
+                spellCheck={false}
                 value={email}
                 onChange={(e) => setEmail(e.target.value)}
-                placeholder="ornek@email.com"
+                placeholder="ornek@email.com veya 05xx xxx xx xx"
                 required
                 className="w-full px-4 py-3 border border-gray-200 rounded-xl focus:outline-none focus:ring-2 focus:ring-red-500 focus:border-transparent transition-all"
               />
+              <p className="mt-1.5 text-xs text-gray-500">
+                Veliler: kullanıcı adınız telefon numaranızdır. Şifrenizi unuttuysanız kurumumuzdan WhatsApp ile yeniden
+                göndermesini isteyin.
+              </p>
             </div>
 
             {/* Password */}

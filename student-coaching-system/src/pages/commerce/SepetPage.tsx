@@ -98,7 +98,8 @@ export default function SepetPage() {
     setShip((prev) => ({
       ...prev,
       name: prev.name || String(effectiveUser.name || ''),
-      email: prev.email || String(effectiveUser.email || ''),
+      // Veli hesabının e-postası sistem içi adrestir; teslimat formuna yazılmasın
+      email: prev.email || (effectiveUser.role === 'parent' ? '' : String(effectiveUser.email || '')),
       phone: prev.phone || String(effectiveUser.phone || ''),
     }));
   }, [effectiveUser]);

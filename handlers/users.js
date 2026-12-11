@@ -371,7 +371,8 @@ export default async function handler(req, res) {
       if (actor.role === 'admin' && !actor.institution_id) return res.status(200).json({ data: [] });
 
       const { data, error } = await queryUsersList((q) => {
-        let query = q.order('created_at', { ascending: false });
+        // Veli hesapları "Veli Hesapları" ekranında yönetilir; kullanıcı listesini doldurmasın.
+        let query = q.order('created_at', { ascending: false }).neq('role', 'parent');
         if (actor.role === 'admin') {
           query = query.eq('institution_id', actor.institution_id);
         } else if (actor.role === 'super_admin') {

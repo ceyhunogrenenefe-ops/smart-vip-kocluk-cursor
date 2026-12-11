@@ -47,6 +47,9 @@ export default function TopBar({ onMenuClick, drawerOpen = false, hideMenuButton
     const titles: { [key: string]: string } = {
       '/dashboard': 'Ana Panel',
       '/coach-dashboard': 'Koç Paneli',
+      '/veli-paneli': 'Veli Paneli',
+      '/veli-hesaplari': 'Veli Hesapları',
+      '/veli-talepleri': 'Veli Talepleri',
       '/coach-kilavuz': 'Kullanım kılavuzu',
       '/teacher-panel': 'Öğretmen Paneli',
       '/students': 'Öğrenci Yönetimi',
@@ -115,7 +118,8 @@ export default function TopBar({ onMenuClick, drawerOpen = false, hideMenuButton
     admin: 'Yönetici',
     teacher: 'Öğretmen',
     coach: 'Koç',
-    student: 'Öğrenci'
+    student: 'Öğrenci',
+    parent: 'Veli'
   };
 
   const handleStopImpersonation = () => {
@@ -251,6 +255,7 @@ export default function TopBar({ onMenuClick, drawerOpen = false, hideMenuButton
                   </button>
                 )}
 
+                {effectiveUser?.role !== 'parent' ? (
                 <button
                   type="button"
                   onClick={() => {
@@ -262,6 +267,7 @@ export default function TopBar({ onMenuClick, drawerOpen = false, hideMenuButton
                   <User className="w-4 h-4" />
                   Profilimi düzenle
                 </button>
+                ) : null}
 
                 <button
                   type="button"

@@ -55,6 +55,24 @@ export const NAV_KITAP_SIPARISLERI: FlatNavItem = {
   label: 'Kitap Pazaryeri'
 };
 
+/** Admin / süper admin — veli hesapları (kullanıcı adı = veli telefonu) ve veli talepleri */
+export const NAV_VELI_HESAPLARI: FlatNavItem = {
+  path: '/veli-hesaplari',
+  icon: UserCheck,
+  label: 'Veli Hesapları'
+};
+export const NAV_VELI_TALEPLERI: FlatNavItem = {
+  path: '/veli-talepleri',
+  icon: MessageSquareText,
+  label: 'Veli Talepleri'
+};
+
+/** Veli menüsü */
+export const PARENT_NAV_ITEMS: FlatNavItem[] = [
+  { path: '/veli-paneli', icon: LayoutDashboard, label: 'Veli Paneli' },
+  { path: '/kitap-magazasi', icon: ShoppingBag, label: 'Kitap Mağazası' }
+];
+
 /** Admin / süper admin — web sitesinden gelen özel ders talepleri */
 export const NAV_OZEL_DERS_TALEPLERI: FlatNavItem = {
   path: '/ozel-ders-talepleri',
@@ -310,8 +328,8 @@ const ACADEMIC_PATHS = new Set([
 ]);
 
 /** Öğrenci, öğretmen ve koçlar — tek alt menü */
-const TEAM_PATHS = new Set(['/students', '/teachers', '/coaches']);
-const TEAM_ORDER = ['/students', '/teachers', '/coaches'] as const;
+const TEAM_PATHS = new Set(['/students', '/veli-hesaplari', '/veli-talepleri', '/teachers', '/coaches']);
+const TEAM_ORDER = ['/students', '/veli-hesaplari', '/veli-talepleri', '/teachers', '/coaches'] as const;
 
 /** WhatsApp paneli + şablonlar + koç merkezi */
 const WHATSAPP_PATHS = new Set(['/whatsapp', '/message-templates', '/coach-whatsapp-settings']);
@@ -478,6 +496,8 @@ export function getFlatMenuForRoles(tags: UserRole[]): FlatNavItem[] {
       STAFF_NAV_YARDIM,
       { path: '/students', icon: GraduationCap, label: 'Öğrenciler' },
       { path: '/veli-memnuniyet', icon: PhoneCall, label: 'Veli Memnuniyet ve Takip' },
+      NAV_VELI_HESAPLARI,
+      NAV_VELI_TALEPLERI,
       { path: '/teachers', icon: GraduationCap, label: 'Öğretmenler' },
       { path: '/coaches', icon: Users, label: 'Koçlar' },
       { path: '/super-admin', icon: Server, label: 'Kurum Yönetimi' },
@@ -507,6 +527,11 @@ export function getFlatMenuForRoles(tags: UserRole[]): FlatNavItem[] {
       { path: '/ai-coach', icon: Brain, label: 'AI KOÇ' },
       { path: '/settings', icon: Settings, label: 'Ayarlar' }
     ];
+  }
+
+  // Veli: yalnız veli paneli + kitap mağazası
+  if (tags.includes('parent') && !tags.some((t) => ['super_admin', 'admin', 'coach', 'teacher', 'student'].includes(t as string))) {
+    return PARENT_NAV_ITEMS;
   }
 
   // Satıcı paneli (vendor_admin)
@@ -565,6 +590,8 @@ export function getFlatMenuForRoles(tags: UserRole[]): FlatNavItem[] {
     STAFF_NAV_YARDIM,
     { path: '/students', icon: GraduationCap, label: 'Öğrenciler' },
     { path: '/veli-memnuniyet', icon: PhoneCall, label: 'Veli Memnuniyet ve Takip' },
+    NAV_VELI_HESAPLARI,
+    NAV_VELI_TALEPLERI,
     { path: '/teachers', icon: GraduationCap, label: 'Öğretmenler' },
     { path: '/coaches', icon: Users, label: 'Koçlar' },
     { path: '/weekly-planner', icon: Calendar, label: 'Haftalık plan' },

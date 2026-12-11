@@ -2164,7 +2164,8 @@ export default async function handler(req, res) {
 
     let actor = null;
     try {
-      actor = requireAuth(req);
+      // Veli (role=parent) mağazayı çocuğu adına kullanır: token'daki student_id = çocuk.
+      actor = requireAuth(req, { allowParent: true });
     } catch {
       /* public catalog */
     }
