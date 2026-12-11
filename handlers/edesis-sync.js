@@ -1678,6 +1678,7 @@ export default async function handler(req, res) {
         institutionId: actor?.institution_id || null,
         q: String(qp.q || ''),
         examType: String(qp.examType || ''),
+        grade: String(qp.grade || ''),
         assigned: ['yes', 'no'].includes(String(qp.assigned)) ? String(qp.assigned) : 'all',
         dateFrom: String(qp.dateFrom || ''),
         dateTo: String(qp.dateTo || ''),
@@ -1795,14 +1796,23 @@ export default async function handler(req, res) {
 
       let stuQ = supabaseAdmin
         .from('students')
-        .select('id, name, email, institution_id, class_level, enrollment_status, deleted_at')
+        .select('id, name, email, institution_id, class_level, coach_id, enrollment_status, deleted_at')
         .is('deleted_at', null)
         .order('name', { ascending: true })
         .limit(800);
       if (inst && !actorIsSuper(actor, tags)) stuQ = stuQ.eq('institution_id', inst);
+      // Koç: kendi öğrencileri (coach_id seçilmeyince süzgeç herkesi eliyor ve liste boş geliyordu)
+      // Admin yetkisi olan koç tüm kurumu görür (atama ucu da admine tüm öğrencileri açıyor).
+      const assignCoachId = actor?.coach_id ? String(actor.coach_id).trim() : '';
+      const assignCoachOnly =
+        actorIsCoach(actor, tags) && !actorIsSuper(actor, tags) && !tags.includes('admin') && actor.role !== 'admin';
+      if (assignCoachOnly) stuQ = stuQ.eq('coach_id', assignCoachId || '-');
       const { data: studentsRaw, error: sErr } = await stuQ;
       if (sErr) throw sErr;
-      const students = filterStudentsForActor(studentsRaw || [], actor, tags).filter(
+      const visible = assignCoachOnly
+        ? filterStudentsForActor(studentsRaw || [], actor, tags)
+        : (studentsRaw || []).filter((s) => !inst || actorIsSuper(actor, tags) || !s.institution_id || s.institution_id === inst);
+      const students = visible.filter(
         (s) => !s.enrollment_status || s.enrollment_status === 'confirmed' || s.enrollment_status === 'trial'
       );
 
