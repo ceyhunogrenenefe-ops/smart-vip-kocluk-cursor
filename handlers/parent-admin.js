@@ -16,7 +16,6 @@ import { actorRoleSet } from '../api/_lib/actor-roles.js';
 import {
   parentPhoneKey,
   groupStudentsByParentPhone,
-  parentUserIdForPhoneKey,
   formatPhoneKeyTr,
   buildParentCredentialsMessage,
   buildParentRequestReplyMessage,
@@ -26,24 +25,39 @@ import {
 } from '../api/_lib/parent-portal-core.js';
 import {
   loadStudentsWithParentPhone,
+  loadActiveStudents,
   ensureParentAccount,
   recordCredentialsSend,
   loadInstitutionNames
 } from '../api/_lib/parent-portal-store.js';
 import { sendParentWhatsApp } from '../api/_lib/parent-portal-notify.js';
 
+/**
+ * Kapsam: süper admin → tüm kurumlar; admin → kendi kurumu; koç → yalnız kendi öğrencilerinin velileri.
+ */
 async function requireManager(req) {
   const actor = requireAuthenticatedActor(req);
   const roles = await actorRoleSet(actor);
   const isSuper = roles.has('super_admin');
   const isAdmin = roles.has('admin');
-  if (!isSuper && !isAdmin) {
+  const coachId = String(actor.coach_id || '').trim();
+  const isCoach = !isSuper && !isAdmin && roles.has('coach') && Boolean(coachId);
+  if (!isSuper && !isAdmin && !isCoach) {
     const e = new Error('forbidden');
     e.status = 403;
     throw e;
   }
-  const institutionId = isSuper ? null : String(actor.institution_id || '').trim() || '__none__';
-  return { actor, isSuper, institutionId };
+  // Koç kurumdan bağımsız: yalnız students.coach_id = kendi koç kimliği
+  const institutionId = isSuper || isCoach ? null : String(actor.institution_id || '').trim() || '__none__';
+  return { actor, isSuper, isAdmin, isCoach, coachId: isCoach ? coachId : null, institutionId };
+}
+
+function requireAdminScope(scope) {
+  if (scope.isCoach) {
+    const e = new Error('forbidden');
+    e.status = 403;
+    throw e;
+  }
 }
 
 function loginUrlFrom(req) {
@@ -55,9 +69,79 @@ function loginUrlFrom(req) {
   );
 }
 
+function studentInScope(scope, s) {
+  if (scope.isCoach) return String(s.coach_id || '') === scope.coachId;
+  return true;
+}
+
+/** Kapsamdaki öğrenciler, veli telefonuna göre gruplanmış (koç: yalnız kendi öğrencileri). */
 async function loadScopedGroups(scope) {
-  const students = await loadStudentsWithParentPhone(scope.institutionId);
+  const students = (await loadStudentsWithParentPhone(scope.institutionId)).filter((s) => studentInScope(scope, s));
   return groupStudentsByParentPhone(students);
+}
+
+/** Öğrenci → koç adı, grup sınıfları */
+async function loadStudentDecorations(students) {
+  const ids = [...new Set(students.map((s) => String(s.id)))];
+  const coachIds = [...new Set(students.map((s) => s.coach_id).filter(Boolean).map(String))];
+  const coachNames = new Map();
+  if (coachIds.length) {
+    const { data } = await supabaseAdmin.from('coaches').select('id, name').in('id', coachIds);
+    for (const c of data || []) coachNames.set(String(c.id), c.name || '');
+  }
+  const classesByStudent = new Map();
+  for (let i = 0; i < ids.length; i += 300) {
+    const { data: links } = await supabaseAdmin
+      .from('class_students')
+      .select('student_id, class_id')
+      .in('student_id', ids.slice(i, i + 300));
+    const classIds = [...new Set((links || []).map((l) => l.class_id).filter(Boolean))];
+    const names = new Map();
+    for (let j = 0; j < classIds.length; j += 300) {
+      const { data: cls } = await supabaseAdmin.from('classes').select('id, name').in('id', classIds.slice(j, j + 300));
+      for (const c of cls || []) names.set(String(c.id), c.name || '');
+    }
+    for (const l of links || []) {
+      const nm = names.get(String(l.class_id));
+      if (!nm) continue;
+      const list = classesByStudent.get(String(l.student_id)) || [];
+      if (!list.includes(nm)) list.push(nm);
+      classesByStudent.set(String(l.student_id), list);
+    }
+  }
+  return (s) => ({
+    id: s.id,
+    name: s.name,
+    class_level: s.class_level || '',
+    branch: s.branch || '',
+    coach_name: coachNames.get(String(s.coach_id)) || '',
+    classes: (classesByStudent.get(String(s.id)) || []).sort((a, b) => a.localeCompare(b, 'tr'))
+  });
+}
+
+/** phone_key → { user, account } */
+async function loadAccountsByKeys(keys) {
+  const out = new Map();
+  for (let i = 0; i < keys.length; i += 300) {
+    const chunk = keys.slice(i, i + 300);
+    const { data: acs, error: aErr } = await supabaseAdmin
+      .from('parent_accounts')
+      .select('user_id, phone_key, must_change_password, credentials_sent_at, credentials_send_status, credentials_send_error')
+      .in('phone_key', chunk);
+    if (aErr) throw aErr;
+    const userIds = (acs || []).map((a) => a.user_id);
+    const users = new Map();
+    if (userIds.length) {
+      const { data: us, error: uErr } = await supabaseAdmin
+        .from('users')
+        .select('id, is_active, last_login_at, created_at')
+        .in('id', userIds);
+      if (uErr) throw uErr;
+      for (const u of us || []) users.set(u.id, u);
+    }
+    for (const a of acs || []) out.set(a.phone_key, { account: a, user: users.get(a.user_id) || null });
+  }
+  return out;
 }
 
 function sendError(res, e) {
@@ -84,36 +168,23 @@ export default async function handler(req, res) {
     const op = String((req.method === 'GET' ? req.query?.op : req.body?.op) || '').trim();
 
     if (req.method === 'GET' && op === 'accounts') {
-      const groups = await loadScopedGroups(scope);
-      const keys = [...groups.keys()];
-      const userIds = keys.map(parentUserIdForPhoneKey);
-      const users = new Map();
-      const accounts = new Map();
-      for (let i = 0; i < userIds.length; i += 300) {
-        const chunk = userIds.slice(i, i + 300);
-        const [{ data: us, error: uErr }, { data: acs, error: aErr }] = await Promise.all([
-          supabaseAdmin.from('users').select('id, is_active, last_login_at, created_at').in('id', chunk),
-          supabaseAdmin
-            .from('parent_accounts')
-            .select('user_id, must_change_password, credentials_sent_at, credentials_send_status, credentials_send_error')
-            .in('user_id', chunk)
-        ]);
-        if (uErr) throw uErr;
-        if (aErr) throw aErr;
-        for (const u of us || []) users.set(u.id, u);
-        for (const a of acs || []) accounts.set(a.user_id, a);
-      }
-      const instNames = await loadInstitutionNames([...groups.values()].map((g) => g.institutionId));
+      const active = (await loadActiveStudents(scope.institutionId)).filter((st) => studentInScope(scope, st));
+      const groups = groupStudentsByParentPhone(active);
+      const grouped = new Set([...groups.values()].flatMap((g) => g.students.map((st) => String(st.id))));
+      const problemsRaw = active.filter((st) => !grouped.has(String(st.id)));
+      const decorate = await loadStudentDecorations(active);
+      const accounts = await loadAccountsByKeys([...groups.keys()]);
+      const instNames = await loadInstitutionNames(active.map((st) => st.institution_id));
       const rows = [...groups.values()].map((g) => {
-        const uid = parentUserIdForPhoneKey(g.phoneKey);
-        const u = users.get(uid);
-        const a = accounts.get(uid);
+        const hit = accounts.get(g.phoneKey);
+        const u = hit?.user || null;
+        const a = hit?.account || null;
         return {
           phone_key: g.phoneKey,
           phone: formatPhoneKeyTr(g.phoneKey),
           parent_name: g.parentName || '',
           institution_name: instNames.get(String(g.institutionId)) || '',
-          students: g.students.map((s) => ({ id: s.id, name: s.name, class_level: s.class_level || '' })),
+          students: g.students.map(decorate),
           has_account: Boolean(u),
           is_active: u ? u.is_active !== false : null,
           last_login_at: u?.last_login_at || null,
@@ -123,8 +194,26 @@ export default async function handler(req, res) {
           credentials_send_error: a?.credentials_send_error || null
         };
       });
-      rows.sort((x, y) => String(x.parent_name || x.students[0]?.name || '').localeCompare(String(y.parent_name || y.students[0]?.name || ''), 'tr'));
-      return res.status(200).json({ data: rows });
+      rows.sort((x, y) =>
+        String(x.parent_name || x.students[0]?.name || '').localeCompare(String(y.parent_name || y.students[0]?.name || ''), 'tr')
+      );
+      const problems = problemsRaw
+        .map((st) => {
+          const raw = String(st.parent_phone || '').trim();
+          return {
+            ...decorate(st),
+            institution_name: instNames.get(String(st.institution_id)) || '',
+            parent_name: st.parent_name || '',
+            parent_phone_raw: raw,
+            reason: raw ? 'invalid' : 'missing'
+          };
+        })
+        .sort((x, y) => String(x.name || '').localeCompare(String(y.name || ''), 'tr'));
+      return res.status(200).json({
+        data: rows,
+        problems,
+        viewer: { scope: scope.isCoach ? 'coach' : scope.isSuper ? 'super_admin' : 'admin' }
+      });
     }
 
     if (req.method === 'POST' && op === 'send_credentials') {
@@ -132,13 +221,19 @@ export default async function handler(req, res) {
       if (!key) return res.status(400).json({ error: 'Geçersiz telefon.' });
       const groups = await loadScopedGroups(scope);
       const group = groups.get(key);
-      if (!group) return res.status(404).json({ error: 'Bu telefona bağlı aktif öğrenci yok (ya da sizin kurumunuzda değil).' });
+      if (!group) {
+        return res.status(404).json({
+          error: scope.isCoach
+            ? 'Bu veli sizin öğrencilerinizden birine bağlı değil.'
+            : 'Bu telefona bağlı aktif öğrenci yok (ya da sizin kurumunuzda değil).'
+        });
+      }
 
       // Veli şifresini kendisi değiştirmişse onu WhatsApp'tan geri gönderemeyiz: yeni geçici şifre.
       const { data: acc } = await supabaseAdmin
         .from('parent_accounts')
         .select('must_change_password')
-        .eq('user_id', parentUserIdForPhoneKey(key))
+        .eq('phone_key', key)
         .maybeSingle();
       const reset = req.body?.reset === true || (acc && acc.must_change_password === false);
 
@@ -178,20 +273,24 @@ export default async function handler(req, res) {
     }
 
     if (req.method === 'POST' && op === 'set_active') {
+      requireAdminScope(scope);
       const key = parentPhoneKey(req.body?.phone_key);
       if (!key) return res.status(400).json({ error: 'Geçersiz telefon.' });
       const groups = await loadScopedGroups(scope);
       if (!groups.has(key)) return res.status(404).json({ error: 'Veli bulunamadı.' });
+      const { data: acc } = await supabaseAdmin.from('parent_accounts').select('user_id').eq('phone_key', key).maybeSingle();
+      if (!acc?.user_id) return res.status(404).json({ error: 'Veli hesabı henüz açılmamış.' });
       const { error } = await supabaseAdmin
         .from('users')
         .update({ is_active: req.body?.active === true, updated_at: new Date().toISOString() })
-        .eq('id', parentUserIdForPhoneKey(key))
+        .eq('id', acc.user_id)
         .eq('role', 'parent');
       if (error) throw error;
       return res.status(200).json({ ok: true });
     }
 
     if (req.method === 'GET' && op === 'requests') {
+      requireAdminScope(scope);
       let q = supabaseAdmin
         .from('parent_requests')
         .select('id, parent_user_id, student_id, institution_id, category, message, status, admin_reply, replied_by, replied_at, created_at')
@@ -226,6 +325,7 @@ export default async function handler(req, res) {
     }
 
     if (req.method === 'POST' && op === 'request_update') {
+      requireAdminScope(scope);
       const id = String(req.body?.id || '').trim();
       if (!id) return res.status(400).json({ error: 'id gerekli' });
       const { data: row, error: rErr } = await supabaseAdmin.from('parent_requests').select('*').eq('id', id).maybeSingle();

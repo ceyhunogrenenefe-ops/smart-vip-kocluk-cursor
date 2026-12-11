@@ -15,27 +15,43 @@ import {
   humanizeParentSendError
 } from './parent-portal-core.js';
 
-test('veli telefon anahtarı: önekten bağımsız son 10 hane', () => {
-  for (const v of ['0532 123 45 67', '+90 532 123 4567', '905321234567', '5321234567', '(0532) 123-45-67']) {
-    assert.equal(parentPhoneKey(v), '5321234567', v);
+test('veli telefon anahtarı: TR önekten bağımsız, ülke kodlu', () => {
+  for (const v of ['0532 123 45 67', '+90 532 123 4567', '905321234567', '5321234567', '(0532) 123-45-67', '0090 532 123 45 67']) {
+    assert.equal(parentPhoneKey(v), '905321234567', v);
   }
   assert.equal(parentPhoneKey(''), null);
   assert.equal(parentPhoneKey('0212 123 45 67'), null, 'sabit hat veli hesabı olmaz');
   assert.equal(parentPhoneKey('12345'), null);
 });
 
+test('yurt dışı veli numarası Türk numarası sanılmaz', () => {
+  // Eski hata: son 10 hane '5567049427' → +90 556… (yanlış kişi)
+  assert.equal(parentPhoneKey('4915567049427'), '4915567049427');
+  assert.equal(parentPhoneKey('+49 176 65383551'), '4917665383551');
+  assert.equal(formatPhoneKeyTr('4917665383551'), '+49 17665383551');
+});
+
+test('hatalı numaralar hesap açmaz', () => {
+  assert.equal(parentPhoneKey('+054644823595'), null, 'bir hane fazla');
+  assert.equal(parentPhoneKey('0533929930'), null, 'bir hane eksik');
+  assert.equal(parentPhoneKey('1767938574'), null);
+  assert.equal(parentPhoneKey('admin@smartkocluk.com'), null);
+  assert.equal(parentPhoneKey('9053212345'), null, '90 ile başlayıp TR cep değil');
+});
+
 test('giriş alanı: telefon mu e-posta mı', () => {
   assert.equal(looksLikePhoneLogin('0532 123 45 67'), true);
   assert.equal(looksLikePhoneLogin('5321234567'), true);
+  assert.equal(looksLikePhoneLogin('+49 176 65383551'), true);
   assert.equal(looksLikePhoneLogin('veli@ornek.com'), false);
   assert.equal(looksLikePhoneLogin('ogrenci123'), false);
   assert.equal(looksLikePhoneLogin(''), false);
 });
 
 test('veli kimliği ve iç e-posta öğrencininkiyle çakışmaz', () => {
-  assert.equal(parentUserIdForPhoneKey('5321234567'), 'parent-5321234567');
-  assert.equal(parentInternalEmail('5321234567'), 'veli-5321234567@veli.smartkocluk.local');
-  assert.equal(formatPhoneKeyTr('5321234567'), '0532 123 45 67');
+  assert.equal(parentUserIdForPhoneKey('905321234567'), 'parent-905321234567');
+  assert.equal(parentInternalEmail('905321234567'), 'veli-905321234567@veli.smartkocluk.local');
+  assert.equal(formatPhoneKeyTr('905321234567'), '0532 123 45 67');
 });
 
 test('ilk şifre 6 haneli rakam', () => {
@@ -53,20 +69,20 @@ test('kardeşler aynı veli altında toplanır, arşivdekiler dahil edilmez', ()
     { id: 's5', name: 'Başka', parent_phone: '05559998877', institution_id: 'i2' }
   ]);
   assert.equal(groups.size, 2);
-  const g = groups.get('5321234567');
+  const g = groups.get('905321234567');
   assert.deepEqual(
     g.students.map((s) => s.id),
     ['s2', 's1']
   );
   assert.equal(g.parentName, 'Ayşe Yılmaz');
-  assert.equal(groups.get('5559998877').students.length, 1);
+  assert.equal(groups.get('905559998877').students.length, 1);
 });
 
 test('giriş bilgisi mesajı kullanıcı adı ve şifreyi içerir', () => {
   const msg = buildParentCredentialsMessage({
     parentName: 'Ayşe Yılmaz',
     studentNames: ['Ali', 'Zeynep'],
-    phoneKey: '5321234567',
+    phoneKey: '905321234567',
     password: '482913',
     loginUrl: 'https://www.dersonlinevipkocluk.com/login',
     institutionName: 'Smart Koçluk'

@@ -1,24 +1,36 @@
 /**
  * Veli paneli — saf yardımcılar (DB yok, test edilebilir).
  *
- * Kullanıcı adı = velinin cep telefonu. Kimlik anahtarı telefonun son 10 hanesidir
- * (5xxxxxxxxx); 0532…, +90 532…, 90532… hepsi aynı hesaba düşer.
+ * Kullanıcı adı = velinin cep telefonu. Kimlik anahtarı ülke kodlu rakamlardır
+ * (905321234567, 4917623847552); 0532…, +90 532…, 90532… hepsi aynı hesaba düşer.
  */
 import crypto from 'crypto';
 
-/** Telefon → '5xxxxxxxxx' (TR cep) veya null. */
+/**
+ * Veli telefonu → ülke kodlu rakamlar (E.164, + olmadan) ya da null.
+ *  - TR cep: 0532…, 532…, +90 532…, 0090 532… → '905321234567'
+ *  - Yurt dışı: + ya da ülke koduyla yazılmış 11–15 hane (ör. +49 176…) → '49176…'
+ * Bir hanesi eksik/fazla TR numarası, e-posta, 0 ile başlayan yabancı yerel numara → null
+ * (yanlış kişiye şifre gitmesin; Veli Hesapları ekranında "telefon hatalı" olarak listelenir).
+ */
 export function parentPhoneKey(raw) {
-  const digits = String(raw ?? '').replace(/\D/g, '');
-  if (digits.length < 10) return null;
-  const last10 = digits.slice(-10);
-  return /^5\d{9}$/.test(last10) ? last10 : null;
+  const s = String(raw ?? '').trim();
+  if (!s || s.includes('@')) return null;
+  if (!/^[\d\s()+\-./]+$/.test(s)) return null;
+  let d = s.replace(/\D/g, '');
+  if (d.startsWith('00')) d = d.slice(2);
+  if (/^05\d{9}$/.test(d)) return `90${d.slice(1)}`;
+  if (/^5\d{9}$/.test(d)) return `90${d}`;
+  if (d.startsWith('90')) return /^905\d{9}$/.test(d) ? d : null;
+  if (d.startsWith('0')) return null;
+  if (d.length >= 11 && d.length <= 15) return d;
+  return null;
 }
 
-/** Giriş alanına yazılan değer telefon mu? (e-posta değil, en az 10 rakam) */
+/** Giriş alanına yazılan değer telefon mu? (e-posta değil, geçerli bir veli numarası) */
 export function looksLikePhoneLogin(identifier) {
   const s = String(identifier ?? '').trim();
   if (!s || s.includes('@')) return false;
-  if (!/^[\d\s()+\-.]+$/.test(s)) return false;
   return parentPhoneKey(s) !== null;
 }
 
@@ -31,11 +43,20 @@ export function parentInternalEmail(phoneKey) {
   return `veli-${phoneKey}@veli.smartkocluk.local`;
 }
 
-/** '5321234567' → '0532 123 45 67' */
+/** '905321234567' → '0532 123 45 67'; yurt dışı → '+49 17623847552' */
 export function formatPhoneKeyTr(phoneKey) {
   const k = String(phoneKey || '');
-  if (!/^5\d{9}$/.test(k)) return k;
-  return `0${k.slice(0, 3)} ${k.slice(3, 6)} ${k.slice(6, 8)} ${k.slice(8, 10)}`;
+  if (/^905\d{9}$/.test(k)) {
+    const t = k.slice(2);
+    return `0${t.slice(0, 3)} ${t.slice(3, 6)} ${t.slice(6, 8)} ${t.slice(8, 10)}`;
+  }
+  if (/^49\d+$/.test(k)) return `+49 ${k.slice(2)}`;
+  return k ? `+${k}` : '';
+}
+
+/** Gateway / Meta için alıcı: '+905321234567' */
+export function phoneKeyToE164(phoneKey) {
+  return `+${phoneKey}`;
 }
 
 /** 6 haneli, baştaki sıfırı olmayan rastgele ilk şifre (WhatsApp'tan okunması kolay). */

@@ -52,7 +52,12 @@ async function loadParentContext(actor) {
     e.status = 403;
     throw e;
   }
-  const phoneKey = parentPhoneKey(parent.phone) || parentPhoneKey(String(parent.id).replace(/^parent-/, ''));
+  const { data: acc } = await supabaseAdmin
+    .from('parent_accounts')
+    .select('phone_key')
+    .eq('user_id', parent.id)
+    .maybeSingle();
+  const phoneKey = acc?.phone_key || parentPhoneKey(parent.phone);
   const children = phoneKey ? await loadChildrenForPhoneKey(phoneKey) : [];
   return { parent, phoneKey, children };
 }

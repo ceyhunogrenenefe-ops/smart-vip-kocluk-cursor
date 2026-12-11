@@ -148,7 +148,7 @@ export const ROUTE_ALLOWED_ROLES = {
   '/kitap-odeme': ['student', 'parent', 'super_admin', 'admin'],
   // Veli paneli (kullanıcı adı = veli telefonu) ve yönetim ekranları
   '/veli-paneli': ['parent'],
-  '/veli-hesaplari': ['super_admin', 'admin'],
+  '/veli-hesaplari': ['super_admin', 'admin', 'coach'],
   '/veli-talepleri': ['super_admin', 'admin'],
   // Satıcı paneli
   '/vendor-panel': ['vendor_admin', 'super_admin'],

@@ -47,3 +47,10 @@ alter table public.written_exams add column if not exists entered_by_role text;
 -- Tablolar yalnız sunucudan (service role) okunur/yazılır.
 alter table public.parent_accounts enable row level security;
 alter table public.parent_requests enable row level security;
+
+-- 2026-12-11 (2): yurt dışı (ör. +49) veli numaraları. phone_key artık ülke kodlu rakamlar
+-- (905321234567). Mevcut hesapların kullanıcı kimliği (parent-5xxxxxxxxx) korunur; hesap
+-- phone_key üzerinden bulunur.
+alter table public.parent_accounts drop constraint if exists parent_accounts_phone_key_chk;
+update public.parent_accounts set phone_key = '90' || phone_key, updated_at = now() where phone_key ~ '^5[0-9]{9}$';
+alter table public.parent_accounts add constraint parent_accounts_phone_key_chk check (phone_key ~ '^[1-9][0-9]{10,14}$');

@@ -149,8 +149,8 @@ export default function Login() {
                 className="w-full px-4 py-3 border border-gray-200 rounded-xl focus:outline-none focus:ring-2 focus:ring-red-500 focus:border-transparent transition-all"
               />
               <p className="mt-1.5 text-xs text-gray-500">
-                Veliler: kullanıcı adınız telefon numaranızdır. Şifrenizi unuttuysanız kurumumuzdan WhatsApp ile yeniden
-                göndermesini isteyin.
+                Veliler: kullanıcı adınız telefon numaranızdır (yurt dışı numaralar ülke koduyla, ör. +49 …). Şifrenizi
+                unuttuysanız kurumumuzdan WhatsApp ile yeniden göndermesini isteyin.
               </p>
             </div>
 

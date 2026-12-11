@@ -40,6 +40,15 @@ export async function loadStudentsWithParentPhone(institutionId = null) {
   }, 'parent_students');
 }
 
+/** Arşivde olmayan tüm öğrenciler (veli telefonu eksik/hatalı olanları listelemek için). */
+export async function loadActiveStudents(institutionId = null) {
+  return fetchAll(() => {
+    let q = supabaseAdmin.from('students').select(STUDENT_COLUMNS).is('deleted_at', null).order('id');
+    if (institutionId) q = q.eq('institution_id', institutionId);
+    return q;
+  }, 'parent_active_students');
+}
+
 /** Bu telefona bağlı aktif çocuklar (kardeşler dahil). */
 export async function loadChildrenForPhoneKey(phoneKey) {
   const all = await loadStudentsWithParentPhone(null);
@@ -47,14 +56,20 @@ export async function loadChildrenForPhoneKey(phoneKey) {
   return group ? group.students : [];
 }
 
+const PARENT_USER_COLUMNS =
+  'id, name, email, phone, role, password_hash, institution_id, is_active, created_at, last_login_at';
+
+/** Hesap, parent_accounts.phone_key ile bulunur (eski hesapların kimliği parent-5xxxxxxxxx). */
 export async function loadParentUserByPhoneKey(phoneKey) {
+  const { data: acc, error: accErr } = await withDbTimeout(
+    supabaseAdmin.from('parent_accounts').select('user_id').eq('phone_key', phoneKey).maybeSingle(),
+    8000,
+    'parent_account_lookup'
+  );
+  if (accErr) throw accErr;
+  const userId = acc?.user_id || parentUserIdForPhoneKey(phoneKey);
   const { data, error } = await withDbTimeout(
-    supabaseAdmin
-      .from('users')
-      .select('id, name, email, phone, role, password_hash, institution_id, is_active, created_at, last_login_at')
-      .eq('id', parentUserIdForPhoneKey(phoneKey))
-      .eq('role', 'parent')
-      .maybeSingle(),
+    supabaseAdmin.from('users').select(PARENT_USER_COLUMNS).eq('id', userId).eq('role', 'parent').maybeSingle(),
     8000,
     'parent_user_lookup'
   );
@@ -75,9 +90,9 @@ export async function loadParentAccountRow(userId) {
 export async function ensureParentAccount({ phoneKey, parentName, institutionId, createdBy, resetPassword = false }) {
   const key = parentPhoneKey(phoneKey);
   if (!key) throw new Error('invalid_phone');
-  const userId = parentUserIdForPhoneKey(key);
   const now = new Date().toISOString();
   let user = await loadParentUserByPhoneKey(key);
+  const userId = user?.id || parentUserIdForPhoneKey(key);
   let created = false;
   let password = user?.password_hash || '';
 
@@ -87,7 +102,7 @@ export async function ensureParentAccount({ phoneKey, parentName, institutionId,
       id: userId,
       email: parentInternalEmail(key),
       name: String(parentName || '').trim() || 'Veli',
-      phone: `+90${key}`,
+      phone: `+${key}`,
       role: 'parent',
       roles: ['parent'],
       password_hash: password,

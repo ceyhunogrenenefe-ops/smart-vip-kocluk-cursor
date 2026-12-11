@@ -678,6 +678,7 @@ export function getFlatMenuForRoles(tags: UserRole[]): FlatNavItem[] {
     { path: '/toplantilarim', icon: ClipboardCheck, label: 'Toplantılarım' },
     { path: '/veli-memnuniyet', icon: PhoneCall, label: 'Veli Memnuniyet ve Takip' },
     { path: '/students', icon: GraduationCap, label: 'Öğrenciler' },
+    NAV_VELI_HESAPLARI,
     { path: '/teachers', icon: GraduationCap, label: 'Öğretmenler' },
     { path: '/weekly-planner', icon: Calendar, label: 'Haftalık plan' },
     { path: '/academic-center', icon: Sparkles, label: 'Akademik Merkez' },

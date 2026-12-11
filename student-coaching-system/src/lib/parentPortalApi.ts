@@ -139,12 +139,28 @@ export function parentCreateRequest(input: { student_id?: string; category: Pare
 
 // ── Yönetim ────────────────────────────────────────────────
 
+export type ParentAccountStudent = {
+  id: string;
+  name: string;
+  class_level: string;
+  branch: string;
+  coach_name: string;
+  classes: string[];
+};
+
+export type ParentPhoneProblem = ParentAccountStudent & {
+  institution_name: string;
+  parent_name: string;
+  parent_phone_raw: string;
+  reason: 'missing' | 'invalid';
+};
+
 export type ParentAccountRow = {
   phone_key: string;
   phone: string;
   parent_name: string;
   institution_name: string;
-  students: { id: string; name: string; class_level: string }[];
+  students: ParentAccountStudent[];
   has_account: boolean;
   is_active: boolean | null;
   last_login_at: string | null;
@@ -164,9 +180,19 @@ export type ParentRequestAdminRow = ParentRequest & {
   replied_by_name: string;
 };
 
-export async function adminListParentAccounts(): Promise<ParentAccountRow[]> {
-  const r = await readJson<{ data: ParentAccountRow[] }>(await apiFetch('/api/parent-admin?op=accounts'));
-  return r.data || [];
+export type ParentAccountsResult = {
+  rows: ParentAccountRow[];
+  problems: ParentPhoneProblem[];
+  viewer: 'super_admin' | 'admin' | 'coach';
+};
+
+export async function adminListParentAccounts(): Promise<ParentAccountsResult> {
+  const r = await readJson<{
+    data: ParentAccountRow[];
+    problems?: ParentPhoneProblem[];
+    viewer?: { scope?: ParentAccountsResult['viewer'] };
+  }>(await apiFetch('/api/parent-admin?op=accounts'));
+  return { rows: r.data || [], problems: r.problems || [], viewer: r.viewer?.scope || 'admin' };
 }
 
 async function adminPost<T>(body: Record<string, unknown>): Promise<T> {

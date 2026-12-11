@@ -7,7 +7,7 @@ import { supabaseAdmin } from './supabase-admin.js';
 import { sendGatewayTextMessage, resolveSuperAdminGatewaySession } from './whatsapp-gateway-send.js';
 
 export async function sendParentWhatsApp({ phoneKey, text, institutionId, actorSub }) {
-  const phone = `+90${phoneKey}`;
+  const phone = `+${phoneKey}`;
   let inst = null;
   if (institutionId) {
     try {
