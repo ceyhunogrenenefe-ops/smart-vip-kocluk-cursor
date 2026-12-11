@@ -328,6 +328,9 @@ export async function sendMetaTemplateMessage({
   documentFilename = '',
   buttonParameters = []
 }) {
+  // Panelde kayıtlı güncel hat (commerce_settings.meta.whatsapp) Vercel env'deki eski hattı ezer.
+  // Soğuk başlayan cron'larda bu yüklenmeden gönderim eski 0850 kimliğiyle deneniyordu.
+  await loadMetaWhatsAppSecretsFromDb();
   if (await recipientBlockedForAutomation(arguments[0]?.toE164)) throw mutedRecipientError();
   const pid = phoneNumberId();
   const tok = token();
@@ -479,6 +482,9 @@ export async function sendMetaTemplateMessage({
  * institutionId verilirse o kurumun kendi Meta hesabı kullanılır (platform dışı kurumlar).
  */
 export async function sendMetaTextMessage({ toE164, text, institutionId = null }) {
+  // Panelde kayıtlı güncel hat (commerce_settings.meta.whatsapp) Vercel env'deki eski hattı ezer.
+  // Soğuk başlayan cron'larda bu yüklenmeden gönderim eski 0850 kimliğiyle deneniyordu.
+  await loadMetaWhatsAppSecretsFromDb();
   if (await recipientBlockedForAutomation(arguments[0]?.toE164)) throw mutedRecipientError();
   const viaGateway = await sendTextViaGatewayIfRequired(toE164, text);
   if (viaGateway) return viaGateway;
@@ -546,6 +552,9 @@ export async function sendMetaMediaMessage({
   kind,
   institutionId = null
 }) {
+  // Panelde kayıtlı güncel hat (commerce_settings.meta.whatsapp) Vercel env'deki eski hattı ezer.
+  // Soğuk başlayan cron'larda bu yüklenmeden gönderim eski 0850 kimliğiyle deneniyordu.
+  await loadMetaWhatsAppSecretsFromDb();
   if (await recipientBlockedForAutomation(arguments[0]?.toE164)) throw mutedRecipientError();
   const viaGateway = await sendMediaViaGatewayIfRequired({
     toE164,
@@ -647,6 +656,9 @@ async function sendMediaViaGatewayIfRequired({ toE164, buffer, mimeType, filenam
  * Interactive reddedilirse çağıran taraf düz metne düşer.
  */
 export async function sendMetaInteractiveMessage({ toE164, interactive, institutionId = null }) {
+  // Panelde kayıtlı güncel hat (commerce_settings.meta.whatsapp) Vercel env'deki eski hattı ezer.
+  // Soğuk başlayan cron'larda bu yüklenmeden gönderim eski 0850 kimliğiyle deneniyordu.
+  await loadMetaWhatsAppSecretsFromDb();
   if (await recipientBlockedForAutomation(arguments[0]?.toE164)) throw mutedRecipientError();
   await blockIfGatewayOnly(toE164, 'interactive');
   const own = await resolveInstitutionWhatsApp(institutionId);
@@ -704,6 +716,9 @@ export async function sendMetaDocumentWithLink({
   filename = 'document.pdf',
   caption = ''
 }) {
+  // Panelde kayıtlı güncel hat (commerce_settings.meta.whatsapp) Vercel env'deki eski hattı ezer.
+  // Soğuk başlayan cron'larda bu yüklenmeden gönderim eski 0850 kimliğiyle deneniyordu.
+  await loadMetaWhatsAppSecretsFromDb();
   if (await recipientBlockedForAutomation(arguments[0]?.toE164)) throw mutedRecipientError();
   {
     const cap = String(caption || '').trim();
@@ -808,6 +823,9 @@ export async function sendMetaDocumentMessage({
   caption = '',
   mimeType = 'application/pdf'
 }) {
+  // Panelde kayıtlı güncel hat (commerce_settings.meta.whatsapp) Vercel env'deki eski hattı ezer.
+  // Soğuk başlayan cron'larda bu yüklenmeden gönderim eski 0850 kimliğiyle deneniyordu.
+  await loadMetaWhatsAppSecretsFromDb();
   if (await recipientBlockedForAutomation(arguments[0]?.toE164)) throw mutedRecipientError();
   await blockIfGatewayOnly(toE164, 'document');
   const pid = phoneNumberId();
