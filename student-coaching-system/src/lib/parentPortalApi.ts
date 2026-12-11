@@ -1,4 +1,5 @@
 import { apiFetch } from './session';
+import type { CoachWeeklyGoalRow, WeeklyPlannerEntryRow, WeeklyEntryApiRow } from './weeklyPlannerApi';
 
 export type ParentChild = {
   id: string;
@@ -26,6 +27,8 @@ export type ParentAttendanceItem = {
 
 export type ParentExam = {
   id: string;
+  /** Edesis'ten gelen denemede karne / hata karnesi açılabilir */
+  has_karne?: boolean;
   name: string;
   type: string;
   date: string | null;
@@ -143,6 +146,66 @@ export function parentUpsertWritten(input: {
 
 export function parentCreateRequest(input: { student_id?: string; category: ParentRequest['category']; message: string }) {
   return parentPost<{ data: ParentRequest }>({ op: 'request_create', ...input });
+}
+
+export type ParentWeekLesson = {
+  date: string;
+  start: string;
+  end: string;
+  subject: string;
+  teacher: string;
+  class_name: string;
+  status: string;
+  attendance: string | null;
+};
+
+export type ParentScheduleWeek = {
+  student_id: string;
+  week_start: string;
+  week_end: string;
+  lessons: ParentWeekLesson[];
+};
+
+export async function parentGetScheduleWeek(studentId: string, weekStart: string): Promise<ParentScheduleWeek> {
+  const qs = new URLSearchParams({ op: 'schedule_week', student_id: studentId, week_start: weekStart });
+  const r = await readJson<{ data: ParentScheduleWeek }>(await apiFetch(`/api/parent-portal?${qs.toString()}`));
+  return r.data;
+}
+
+export type ParentWeeklyStudy = {
+  student_id: string;
+  from: string;
+  to: string;
+  goals: CoachWeeklyGoalRow[];
+  planner: WeeklyPlannerEntryRow[];
+  entries: WeeklyEntryApiRow[];
+};
+
+export async function parentGetWeeklyStudy(studentId: string, weekStart: string): Promise<ParentWeeklyStudy> {
+  const qs = new URLSearchParams({ op: 'weekly_study', student_id: studentId, week_start: weekStart });
+  const r = await readJson<{ data: ParentWeeklyStudy }>(await apiFetch(`/api/parent-portal?${qs.toString()}`));
+  return r.data;
+}
+
+/** Deneme karnesi (kind=karne) ya da hata karnesi (kind=hata): açılacak adres (PDF blob ya da link). */
+export async function parentOpenExamReport(input: {
+  student_id: string;
+  exam_result_id: string;
+  kind: 'karne' | 'hata';
+}): Promise<string> {
+  const res = await apiFetch('/api/parent-portal', {
+    method: 'POST',
+    headers: { Accept: 'application/pdf,application/json' },
+    body: JSON.stringify({ op: 'exam_report', ...input })
+  });
+  const type = res.headers.get('content-type') || '';
+  if (res.ok && type.includes('application/pdf')) {
+    const blob = await res.blob();
+    return URL.createObjectURL(blob);
+  }
+  const j = await readJson<{ url?: string }>(res);
+  if (!j.url) throw new Error('Karne bulunamadı.');
+  return j.url;
 }
 
 // ── Yönetim ────────────────────────────────────────────────

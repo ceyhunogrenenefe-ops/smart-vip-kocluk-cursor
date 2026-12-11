@@ -22,6 +22,9 @@ import {
   PARENT_REQUEST_CATEGORIES,
   formatPhoneKeyTr
 } from '../api/_lib/parent-portal-core.js';
+import { getIstanbulDateString, isoWeekdayMon1Istanbul, addCalendarDaysYmd } from '../api/_lib/istanbul-time.js';
+import { listGoalsForRange } from './coach-weekly-goals.js';
+import { getEdesisConfig, generateEdesisExamReport, loadEdesisHataKarnesiPdf } from '../api/_lib/edesis-client.js';
 import {
   loadChildrenForPhoneKey,
   loadParentAccountRow,
@@ -135,6 +138,7 @@ async function loadExams(studentId) {
       : [];
     return {
       id: r.id,
+      has_karne: Boolean(String(p.edesisExamId || '').trim()),
       name: r.exam_name || p.examTitle || 'Deneme',
       type: p.examType || '',
       date: r.date,
@@ -218,6 +222,99 @@ async function loadSchedule(studentId) {
   }));
 }
 
+const YMD_RE = /^\d{4}-\d{2}-\d{2}$/;
+
+/** Verilen günün haftasının pazartesisi (İstanbul); geçersizse bu hafta. */
+function mondayOf(ymdRaw) {
+  const ymd = YMD_RE.test(String(ymdRaw || '')) ? String(ymdRaw) : getIstanbulDateString();
+  const wd = isoWeekdayMon1Istanbul(ymd) || 1;
+  return addCalendarDaysYmd(ymd, -(wd - 1));
+}
+
+/** Haftalık ders takvimi: iptaller dahil, geçmiş derslerde yoklama durumu. */
+async function loadScheduleWeek(studentId, weekStart) {
+  const from = weekStart;
+  const to = addCalendarDaysYmd(weekStart, 6);
+  const { data: links, error } = await supabaseAdmin
+    .from('class_students')
+    .select('class_id, subjects')
+    .eq('student_id', studentId);
+  if (error) throw error;
+  const classIds = [...new Set((links || []).map((l) => l.class_id).filter(Boolean))];
+  if (!classIds.length) return { week_start: from, week_end: to, lessons: [] };
+  const subjByClass = new Map((links || []).map((l) => [String(l.class_id), l.subjects]));
+  const [{ data: sessions, error: sErr }, { data: classes }] = await Promise.all([
+    supabaseAdmin
+      .from('class_sessions')
+      .select('id, class_id, lesson_date, start_time, end_time, subject, teacher_id, status')
+      .in('class_id', classIds)
+      .gte('lesson_date', from)
+      .lte('lesson_date', to)
+      .order('lesson_date')
+      .order('start_time')
+      .limit(500),
+    supabaseAdmin.from('classes').select('id, name').in('id', classIds)
+  ]);
+  if (sErr) throw sErr;
+  const classNames = new Map((classes || []).map((c) => [String(c.id), c.name || '']));
+  const visible = (sessions || []).filter((x) => studentHasClassSubject(subjByClass.get(String(x.class_id)), x.subject));
+  const teacherIds = [...new Set(visible.map((x) => x.teacher_id).filter(Boolean))];
+  const sessionIds = visible.map((x) => x.id);
+  const [{ data: ts }, { data: att }] = await Promise.all([
+    teacherIds.length ? supabaseAdmin.from('users').select('id, name').in('id', teacherIds) : Promise.resolve({ data: [] }),
+    sessionIds.length
+      ? supabaseAdmin
+          .from('class_session_attendance')
+          .select('session_id, status')
+          .eq('student_id', studentId)
+          .in('session_id', sessionIds)
+      : Promise.resolve({ data: [] })
+  ]);
+  const teacherNames = new Map((ts || []).map((t) => [String(t.id), t.name || '']));
+  const attBySession = new Map((att || []).map((a) => [String(a.session_id), String(a.status || '').toLowerCase()]));
+  return {
+    week_start: from,
+    week_end: to,
+    lessons: visible.map((x) => ({
+      date: x.lesson_date,
+      start: String(x.start_time || '').slice(0, 5),
+      end: String(x.end_time || '').slice(0, 5),
+      subject: x.subject || '',
+      teacher: teacherNames.get(String(x.teacher_id)) || '',
+      class_name: classNames.get(String(x.class_id)) || '',
+      status: x.status || 'scheduled',
+      attendance: attBySession.get(String(x.id)) || null
+    }))
+  };
+}
+
+/** Haftalık hedef / plan / günlük kayıt: öğrencinin «Analizlerim» ekranıyla aynı ham veri. */
+async function loadWeeklyStudy(studentId, from, to) {
+  const [goals, { data: planner, error: pErr }, { data: entries, error: eErr }] = await Promise.all([
+    listGoalsForRange(studentId, from, to),
+    supabaseAdmin
+      .from('weekly_planner_entries')
+      .select('*')
+      .eq('student_id', studentId)
+      .gte('planner_date', from)
+      .lte('planner_date', to)
+      .order('planner_date')
+      .order('start_time'),
+    supabaseAdmin
+      .from('weekly_entries')
+      .select(
+        'id, student_id, date, subject, topic, target_questions, solved_questions, correct, wrong, blank, notes, reading_minutes, pages_read, screen_time_minutes, study_minutes, book_id, book_title, created_at'
+      )
+      .eq('student_id', studentId)
+      .gte('date', from)
+      .lte('date', to)
+      .order('date')
+  ]);
+  if (pErr) throw pErr;
+  if (eErr) throw eErr;
+  return { from, to, goals: goals || [], planner: planner || [], entries: entries || [] };
+}
+
 function sendError(res, e) {
   const msg = errorMessage(e);
   const status =
@@ -268,6 +365,62 @@ export default async function handler(req, res) {
         loadSchedule(child.id)
       ]);
       return res.status(200).json({ data: { student_id: child.id, attendance, exams, written, schedule } });
+    }
+
+    if (req.method === 'GET' && op === 'schedule_week') {
+      const child = pickChild(ctx, req.query?.student_id);
+      const data = await loadScheduleWeek(child.id, mondayOf(req.query?.week_start));
+      return res.status(200).json({ data: { student_id: child.id, ...data } });
+    }
+
+    if (req.method === 'GET' && op === 'weekly_study') {
+      const child = pickChild(ctx, req.query?.student_id);
+      const from = mondayOf(req.query?.week_start);
+      const to = addCalendarDaysYmd(from, 6);
+      const data = await loadWeeklyStudy(child.id, from, to);
+      return res.status(200).json({ data: { student_id: child.id, ...data } });
+    }
+
+    if (req.method === 'POST' && op === 'exam_report') {
+      const child = pickChild(ctx, req.body?.student_id);
+      const kind = req.body?.kind === 'hata' ? 'hata' : 'karne';
+      const { data: row, error: rErr } = await supabaseAdmin
+        .from('exam_results')
+        .select('id, student_id, app_payload')
+        .eq('id', String(req.body?.exam_result_id || ''))
+        .maybeSingle();
+      if (rErr) throw rErr;
+      if (!row || String(row.student_id) !== String(child.id)) return res.status(404).json({ error: 'Deneme bulunamadı.' });
+      const p = row.app_payload && typeof row.app_payload === 'object' ? row.app_payload : {};
+      const examId = String(p.edesisExamId || '').trim();
+      if (!examId) return res.status(400).json({ error: 'Bu deneme Edesis üzerinden gelmediği için karnesi yok.' });
+      let edesisStudentId = String(p.edesisStudentId || '').trim();
+      if (!edesisStudentId) {
+        const { data: st } = await supabaseAdmin.from('students').select('edesis_ogrenci_id').eq('id', child.id).maybeSingle();
+        edesisStudentId = String(st?.edesis_ogrenci_id || '').trim();
+      }
+      if (!edesisStudentId) return res.status(400).json({ error: 'Öğrencinin Edesis eşlemesi yok; kurumla iletişime geçin.' });
+      const cfg = getEdesisConfig();
+      if (!cfg.apiKey) return res.status(503).json({ error: 'Karne servisi şu an kullanılamıyor.' });
+      if (kind === 'karne') {
+        const report = await generateEdesisExamReport(
+          { examId, termId: null, studentIds: [edesisStudentId], reportCodes: [102], forceNew: false },
+          cfg
+        );
+        if (!report?.reportUrl) {
+          return res.status(502).json({ error: report?.message || 'Karne şu an hazırlanamadı, biraz sonra tekrar deneyin.' });
+        }
+        return res.status(200).json({ ok: true, url: report.reportUrl });
+      }
+      const pdf = await loadEdesisHataKarnesiPdf({ examId, edesisStudentId }, cfg);
+      if (pdf?.buf && pdf.looksPdf) {
+        res.setHeader('Content-Type', 'application/pdf');
+        res.setHeader('Content-Disposition', 'inline; filename="hata-karnesi.pdf"');
+        res.setHeader('Cache-Control', 'private, max-age=120');
+        return res.status(200).send(pdf.buf);
+      }
+      if (pdf?.reportUrl) return res.status(200).json({ ok: true, url: pdf.reportUrl });
+      return res.status(404).json({ error: pdf?.hint || pdf?.message || 'Bu deneme için hata karnesi bulunamadı.' });
     }
 
     if (req.method === 'GET' && op === 'requests') {

@@ -118,7 +118,7 @@ async function listGoalsForWeek(studentId, weekStart, weekEnd) {
   }
 }
 
-async function listGoalsForRange(studentId, rangeFrom, rangeTo) {
+export async function listGoalsForRange(studentId, rangeFrom, rangeTo) {
   try {
     const [{ data: overlap, error: e1 }, { data: legacyOpen, error: e2 }] = await Promise.all([
       supabaseAdmin

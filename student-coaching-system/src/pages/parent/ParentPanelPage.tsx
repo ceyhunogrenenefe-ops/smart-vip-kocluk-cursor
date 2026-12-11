@@ -12,12 +12,14 @@ import {
   Loader2,
   MessageSquareText,
   ShoppingBag,
+  Target,
   TrendingUp,
   UserX
 } from 'lucide-react';
 import { cn } from '../../lib/utils';
 import { isIosApp } from '../../lib/nativeApp';
 import { formatClassLevelLabel } from '../../types';
+import { WeekScheduleTab, WeeklyStudyTab } from './ParentWeekTabs';
 import {
   parentGetMe,
   parentGetOverview,
@@ -25,6 +27,7 @@ import {
   parentChangePassword,
   parentUpsertWritten,
   parentCreateRequest,
+  parentOpenExamReport,
   PARENT_REQUEST_CATEGORY_LABELS,
   PARENT_REQUEST_STATUS_LABELS,
   type ParentMe,
@@ -32,14 +35,15 @@ import {
   type ParentRequest
 } from '../../lib/parentPortalApi';
 
-type TabKey = 'ozet' | 'devamsizlik' | 'denemeler' | 'yazililar' | 'program' | 'istek';
+type TabKey = 'ozet' | 'devamsizlik' | 'program' | 'calisma' | 'denemeler' | 'yazililar' | 'istek';
 
 const TABS: { key: TabKey; label: string; icon: React.ComponentType<{ className?: string }> }[] = [
   { key: 'ozet', label: 'Özet', icon: TrendingUp },
+  { key: 'program', label: 'Ders Programı', icon: CalendarDays },
+  { key: 'calisma', label: 'Haftalık Çalışma', icon: Target },
   { key: 'devamsizlik', label: 'Devamsızlık', icon: UserX },
   { key: 'denemeler', label: 'Denemeler', icon: ClipboardList },
   { key: 'yazililar', label: 'Yazılılar', icon: FileCheck },
-  { key: 'program', label: 'Ders Programı', icon: CalendarDays },
   { key: 'istek', label: 'İstek / Soru', icon: MessageSquareText }
 ];
 
@@ -291,8 +295,26 @@ function AttendanceTab({ data }: { data: ParentOverview }) {
   );
 }
 
-function ExamsTab({ data }: { data: ParentOverview }) {
+function ExamsTab({ data, studentId }: { data: ParentOverview; studentId: string }) {
   const [open, setOpen] = useState<string | null>(null);
+  const [busy, setBusy] = useState<string | null>(null);
+
+  const openReport = async (examId: string, kind: 'karne' | 'hata') => {
+    // Açılır pencere engellenmesin: pencereyi tıklama anında aç, adres gelince yönlendir
+    const win = window.open('', '_blank');
+    setBusy(`${examId}-${kind}`);
+    try {
+      const url = await parentOpenExamReport({ student_id: studentId, exam_result_id: examId, kind });
+      if (win) win.location.href = url;
+      else window.location.href = url;
+    } catch (e) {
+      win?.close();
+      toast.error(e instanceof Error ? e.message : 'Karne açılamadı.');
+    } finally {
+      setBusy(null);
+    }
+  };
+
   if (!data.exams.length) return <Card><Empty>Henüz deneme sonucu yok.</Empty></Card>;
   const chrono = [...data.exams].filter((e) => e.net !== null).reverse().slice(-12);
   const max = Math.max(1, ...chrono.map((e) => Number(e.net) || 0));
@@ -334,6 +356,28 @@ function ExamsTab({ data }: { data: ParentOverview }) {
                 </div>
                 <span className="shrink-0 text-lg font-bold text-slate-900">{fmtNet(e.net)}</span>
               </button>
+              {e.has_karne ? (
+                <div className="mt-2 flex flex-wrap gap-2">
+                  <button
+                    type="button"
+                    disabled={Boolean(busy)}
+                    onClick={() => void openReport(e.id, 'karne')}
+                    className="inline-flex items-center gap-1.5 rounded-lg bg-red-600 px-3 py-1.5 text-xs font-semibold text-white hover:bg-red-700 disabled:opacity-60"
+                  >
+                    {busy === `${e.id}-karne` ? <Loader2 className="h-3.5 w-3.5 animate-spin" /> : <FileCheck className="h-3.5 w-3.5" />}
+                    Karne (PDF)
+                  </button>
+                  <button
+                    type="button"
+                    disabled={Boolean(busy)}
+                    onClick={() => void openReport(e.id, 'hata')}
+                    className="inline-flex items-center gap-1.5 rounded-lg border border-slate-200 px-3 py-1.5 text-xs font-medium text-slate-700 hover:bg-slate-50 disabled:opacity-60"
+                  >
+                    {busy === `${e.id}-hata` ? <Loader2 className="h-3.5 w-3.5 animate-spin" /> : null}
+                    Hata karnesi
+                  </button>
+                </div>
+              ) : null}
               {open === e.id && e.subjects.length ? (
                 <table className="mt-2 w-full text-sm">
                   <thead>
@@ -486,44 +530,6 @@ function WrittenTab({ data, studentId, onSaved }: { data: ParentOverview; studen
         </table>
         <p className="mt-2 text-xs text-slate-400">V: veli tarafından girilen not</p>
       </Card>
-    </div>
-  );
-}
-
-function ScheduleTab({ data }: { data: ParentOverview }) {
-  const byDay = useMemo(() => {
-    const m = new Map<string, ParentOverview['schedule']>();
-    for (const it of data.schedule) {
-      const list = m.get(it.date) || [];
-      list.push(it);
-      m.set(it.date, list);
-    }
-    return [...m.entries()];
-  }, [data.schedule]);
-  if (!byDay.length) return <Card><Empty>Önümüzdeki 2 haftada planlı canlı ders yok.</Empty></Card>;
-  return (
-    <div className="space-y-3">
-      {byDay.map(([day, items]) => (
-        <Card key={day}>
-          <p className="mb-2 text-sm font-semibold text-slate-800">{fmtDate(day, true)}</p>
-          <ul className="divide-y divide-slate-100">
-            {items.map((it, i) => (
-              <li key={`${day}-${it.start}-${i}`} className="flex items-center gap-3 py-2">
-                <span className="w-24 shrink-0 text-sm font-medium tabular-nums text-slate-700">
-                  {it.start}
-                  {it.end ? `–${it.end}` : ''}
-                </span>
-                <div className="min-w-0">
-                  <p className="truncate font-medium text-slate-800">{it.subject || 'Ders'}</p>
-                  <p className="truncate text-xs text-slate-500">
-                    {[it.teacher, it.class_name].filter(Boolean).join(' · ')}
-                  </p>
-                </div>
-              </li>
-            ))}
-          </ul>
-        </Card>
-      ))}
     </div>
   );
 }
@@ -775,6 +781,10 @@ export default function ParentPanelPage() {
 
       {tab === 'istek' ? (
         <RequestsTab studentId={childId} />
+      ) : tab === 'program' && childId ? (
+        <WeekScheduleTab key={childId} studentId={childId} />
+      ) : tab === 'calisma' && childId ? (
+        <WeeklyStudyTab key={childId} studentId={childId} />
       ) : loading && !overview ? (
         <div className="flex justify-center py-16">
           <Loader2 className="h-8 w-8 animate-spin text-slate-400" />
@@ -783,9 +793,8 @@ export default function ParentPanelPage() {
         <>
           {tab === 'ozet' ? <SummaryTab data={overview} onGo={setTab} /> : null}
           {tab === 'devamsizlik' ? <AttendanceTab data={overview} /> : null}
-          {tab === 'denemeler' ? <ExamsTab data={overview} /> : null}
+          {tab === 'denemeler' ? <ExamsTab data={overview} studentId={childId} /> : null}
           {tab === 'yazililar' ? <WrittenTab key={childId} data={overview} studentId={childId} onSaved={loadOverview} /> : null}
-          {tab === 'program' ? <ScheduleTab data={overview} /> : null}
         </>
       ) : loading ? (
         <div className="flex justify-center py-16">
