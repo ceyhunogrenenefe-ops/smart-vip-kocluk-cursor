@@ -176,6 +176,7 @@ export function humanizeParentSendError(err) {
   const raw = String(err || '').trim();
   const low = raw.toLowerCase();
   if (!raw) return 'Gönderilemedi.';
+  if (raw.startsWith('Koçun ')) return raw; // koç hattı mesajı zaten açıklayıcı (koç adıyla)
   if (low === 'bad-request' || low.includes('bad-request') || low.includes('bad request')) {
     return 'WhatsApp mesajı reddetti (bad-request). Birkaç dakika sonra tekrar deneyin; sürerse WhatsApp bağlantı sunucusunun kontrol edilmesi gerekir.';
   }

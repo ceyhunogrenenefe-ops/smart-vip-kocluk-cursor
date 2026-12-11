@@ -208,7 +208,7 @@ async function adminPost<T>(body: Record<string, unknown>): Promise<T> {
 }
 
 export function adminSendParentCredentials(phoneKey: string, reset = false) {
-  return adminPost<{ ok: boolean; skipped?: boolean; error: string | null; phone_key: string }>({
+  return adminPost<{ ok: boolean; skipped?: boolean; error: string | null; phone_key: string; via_coach?: string | null }>({
     op: 'send_credentials',
     phone_key: phoneKey,
     reset,

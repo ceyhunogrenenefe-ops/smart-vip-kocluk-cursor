@@ -228,7 +228,7 @@ export default function ParentAccountsPage() {
       prev ? { ...prev, rows: prev.rows.map((r) => (r.phone_key === key ? { ...r, ...patch } : r)) } : prev
     );
 
-  const sendOne = async (r: ParentAccountRow, reset = false): Promise<boolean> => {
+  const sendOne = async (r: ParentAccountRow, reset = false): Promise<{ ok: boolean; via: string | null; error: string | null }> => {
     setBusy((b) => ({ ...b, [r.phone_key]: true }));
     try {
       const res = await adminSendParentCredentials(r.phone_key, reset);
@@ -240,22 +240,23 @@ export default function ParentAccountsPage() {
         credentials_send_error: res.ok ? null : res.error,
         credentials_sent_at: res.ok ? new Date().toISOString() : r.credentials_sent_at
       });
-      return res.ok;
+      return { ok: res.ok, via: res.via_coach || null, error: res.error };
     } catch (e) {
+      const msg = e instanceof Error ? e.message : 'Gönderilemedi';
       patchRow(r.phone_key, {
         credentials_send_status: 'failed',
-        credentials_send_error: e instanceof Error ? e.message : 'Gönderilemedi'
+        credentials_send_error: msg
       });
-      return false;
+      return { ok: false, via: null, error: msg };
     } finally {
       setBusy((b) => ({ ...b, [r.phone_key]: false }));
     }
   };
 
   const sendSingle = async (r: ParentAccountRow, reset = false) => {
-    const ok = await sendOne(r, reset);
-    if (ok) toast.success(`${r.phone} numarasına gönderildi.`);
-    else toast.error(`${r.phone}: gönderilemedi.`);
+    const res = await sendOne(r, reset);
+    if (res.ok) toast.success(`${r.phone} numarasına gönderildi${res.via ? ` (${res.via} hattından)` : ''}.`);
+    else toast.error(`${r.phone}: ${res.error || 'gönderilemedi.'}`);
   };
 
   const toggleActive = async (r: ParentAccountRow) => {
@@ -289,7 +290,7 @@ export default function ParentAccountsPage() {
     setBulk({ done: 0, total: targets.length, ok, fail });
     for (let i = 0; i < targets.length; i += 1) {
       if (stopRef.current) break;
-      const success = await sendOne(targets[i]);
+      const success = (await sendOne(targets[i])).ok;
       if (success) ok += 1;
       else fail += 1;
       setBulk({ done: i + 1, total: targets.length, ok, fail });
@@ -309,7 +310,8 @@ export default function ParentAccountsPage() {
           <p className="max-w-2xl text-sm text-slate-600">
             {isCoach ? 'Kendi öğrencilerinizin velileri. ' : ''}
             Kullanıcı adı velinin telefon numarasıdır. "Gönder" hesabı açar (yoksa) ve kullanıcı adı ile geçici şifreyi
-            WhatsApp'tan iletir; veli ilk girişte kendi şifresini belirler. Kardeşler aynı telefondaysa tek hesapta toplanır.
+            öğrencinin koçunun WhatsApp hattından iletir; veli ilk girişte kendi şifresini belirler. Kardeşler aynı
+            telefondaysa tek hesapta toplanır.
           </p>
         </div>
         <div className="flex gap-2">

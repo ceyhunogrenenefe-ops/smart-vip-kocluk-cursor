@@ -260,7 +260,8 @@ export default async function handler(req, res) {
         phoneKey: key,
         text,
         institutionId: group.institutionId,
-        actorSub: scope.actor.sub
+        actorSub: scope.actor.sub,
+        coachIds: group.students.map((st) => st.coach_id)
       });
       const sendErr = sent?.ok ? null : humanizeParentSendError(sent?.error);
       await recordCredentialsSend(user.id, { ok: Boolean(sent?.ok), error: sendErr });
@@ -268,6 +269,7 @@ export default async function handler(req, res) {
         ok: Boolean(sent?.ok),
         skipped: Boolean(sent?.skipped),
         error: sendErr,
+        via_coach: sent?.via_coach || null,
         phone_key: key
       });
     }
@@ -362,11 +364,17 @@ export default async function handler(req, res) {
           .maybeSingle();
         const key = parentPhoneKey(parent?.phone);
         if (key) {
+          let coachIds = [];
+          if (row.student_id) {
+            const { data: st } = await supabaseAdmin.from('students').select('coach_id').eq('id', row.student_id).maybeSingle();
+            if (st?.coach_id) coachIds = [st.coach_id];
+          }
           const sent = await sendParentWhatsApp({
             phoneKey: key,
             text: buildParentRequestReplyMessage({ parentName: parent?.name, reply, loginUrl: loginUrlFrom(req) }),
             institutionId: row.institution_id,
-            actorSub: scope.actor.sub
+            actorSub: scope.actor.sub,
+            coachIds
           });
           notify = { ok: Boolean(sent?.ok), error: sent?.ok ? null : humanizeParentSendError(sent?.error) };
         } else {

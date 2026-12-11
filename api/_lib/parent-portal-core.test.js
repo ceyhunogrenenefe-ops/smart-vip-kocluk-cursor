@@ -115,6 +115,8 @@ test('veli gönderim hatası Türkçe açıklanır', () => {
   assert.match(humanizeParentSendError('bad-request'), /WhatsApp mesajı reddetti/);
   assert.match(humanizeParentSendError('session_not_connected'), /hattı bağlı değil/);
   assert.equal(humanizeParentSendError(''), 'Gönderilemedi.');
+  const koc = 'Koçun (Ayşe Kaya) WhatsApp hattı bağlı değil. Koç, WhatsApp merkezinden kendi numarasını QR ile bağlamalı.';
+  assert.equal(humanizeParentSendError(koc), koc, 'koç adı kaybolmasın');
   const own = 'Bağlı WhatsApp numaranıza gateway ile mesaj gönderilemez';
   assert.equal(humanizeParentSendError(own), own);
 });
