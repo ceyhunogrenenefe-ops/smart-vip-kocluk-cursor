@@ -195,3 +195,28 @@ describe('edesis-auto-enroll classroom pick', () => {
     expect(findInTermRows(rows, { name: 'Emir Kökmen', email: 'x@y.com' })).toBeNull();
   });
 });
+
+describe('şube bulunamadı yedeği', () => {
+  it('hata metni tanınır', async () => {
+    const { isEdesisClassroomMissingError } = await import('./edesis-auto-enroll.js');
+    expect(
+      isEdesisClassroomMissingError(
+        new Error('Unprocessable Entity {"title":"Unprocessable Entity","status":422,"detail":"Belirtilen şube bu kurumda bulunamadı."}')
+      )
+    ).toBe(true);
+    expect(isEdesisClassroomMissingError(new Error('Bu email adresi ile zaten kayıt var'))).toBe(false);
+  });
+
+  it('önce dönemde öğrencisi olan aynı seviye şube, denenen atlanır', async () => {
+    const { fallbackEdesisClassrooms } = await import('./edesis-auto-enroll.js');
+    const rooms = [
+      { id: 900, name: 'A', gradeName: '9Y' },
+      { id: 500, name: 'B', gradeName: '9Y' },
+      { id: 400, name: 'A', gradeName: '9Y' },
+      { id: 300, name: 'A', gradeName: '10Y' },
+      { id: 950, name: 'Bursluluk', gradeName: '9Y' }
+    ];
+    const out = fallbackEdesisClassrooms(rooms, { classLevel: '9', validIds: [400, 300], triedIds: [900] });
+    expect(out.map((r) => r.id)).toEqual([400, 500]);
+  });
+});
