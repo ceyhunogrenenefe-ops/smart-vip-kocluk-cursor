@@ -11,7 +11,8 @@ import {
   groupStudentsByParentPhone,
   buildParentCredentialsMessage,
   resolveParentLoginUrl,
-  normalizeParentWrittenExamInput
+  normalizeParentWrittenExamInput,
+  humanizeParentSendError
 } from './parent-portal-core.js';
 
 test('veli telefon anahtarı: önekten bağımsız son 10 hane', () => {
@@ -92,4 +93,12 @@ test('veli yazılı notu doğrulaması', () => {
   assert.ok(normalizeParentWrittenExamInput({ subject: 'Matematik', semester: 3, exam_type: '1. Yazılı', score: 50 }).error);
   assert.ok(normalizeParentWrittenExamInput({ subject: '', semester: 1, exam_type: '1. Yazılı', score: 50 }).error);
   assert.ok(normalizeParentWrittenExamInput({ subject: 'Fen', semester: 1, exam_type: '3. Yazılı', score: 50 }).error);
+});
+
+test('veli gönderim hatası Türkçe açıklanır', () => {
+  assert.match(humanizeParentSendError('bad-request'), /WhatsApp mesajı reddetti/);
+  assert.match(humanizeParentSendError('session_not_connected'), /hattı bağlı değil/);
+  assert.equal(humanizeParentSendError(''), 'Gönderilemedi.');
+  const own = 'Bağlı WhatsApp numaranıza gateway ile mesaj gönderilemez';
+  assert.equal(humanizeParentSendError(own), own);
 });

@@ -149,3 +149,23 @@ export function normalizeParentWrittenExamInput(body) {
   }
   return { value: { subject, semester, exam_type: examType, score } };
 }
+
+/** Gateway / WhatsApp hata kodlarını yöneticinin anlayacağı Türkçeye çevirir (veli gönderimi). */
+export function humanizeParentSendError(err) {
+  const raw = String(err || '').trim();
+  const low = raw.toLowerCase();
+  if (!raw) return 'Gönderilemedi.';
+  if (low === 'bad-request' || low.includes('bad-request') || low.includes('bad request')) {
+    return 'WhatsApp mesajı reddetti (bad-request). Birkaç dakika sonra tekrar deneyin; sürerse WhatsApp bağlantı sunucusunun kontrol edilmesi gerekir.';
+  }
+  if (low.includes('session_not_connected') || low.includes('bağlı değil')) {
+    return 'Gönderecek WhatsApp hattı bağlı değil. WhatsApp ayarlarından hattı QR ile bağlayıp tekrar deneyin.';
+  }
+  if (low.includes('number_not_on_whatsapp')) {
+    return 'Bu numara WhatsApp kullanmıyor görünüyor. Öğrenci kartındaki veli telefonunu kontrol edin.';
+  }
+  if (low.includes('timeout') || low.includes('zaman aşımı')) {
+    return 'WhatsApp zamanında yanıt vermedi. Birkaç dakika sonra tekrar deneyin.';
+  }
+  return raw;
+}

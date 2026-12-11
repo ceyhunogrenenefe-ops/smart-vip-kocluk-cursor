@@ -21,6 +21,7 @@ import {
   buildParentCredentialsMessage,
   buildParentRequestReplyMessage,
   resolveParentLoginUrl,
+  humanizeParentSendError,
   PARENT_REQUEST_STATUSES
 } from '../api/_lib/parent-portal-core.js';
 import {
@@ -166,11 +167,12 @@ export default async function handler(req, res) {
         institutionId: group.institutionId,
         actorSub: scope.actor.sub
       });
-      await recordCredentialsSend(user.id, { ok: Boolean(sent?.ok), error: sent?.error });
+      const sendErr = sent?.ok ? null : humanizeParentSendError(sent?.error);
+      await recordCredentialsSend(user.id, { ok: Boolean(sent?.ok), error: sendErr });
       return res.status(200).json({
         ok: Boolean(sent?.ok),
         skipped: Boolean(sent?.skipped),
-        error: sent?.ok ? null : sent?.error || 'Gönderilemedi',
+        error: sendErr,
         phone_key: key
       });
     }
@@ -266,7 +268,7 @@ export default async function handler(req, res) {
             institutionId: row.institution_id,
             actorSub: scope.actor.sub
           });
-          notify = { ok: Boolean(sent?.ok), error: sent?.ok ? null : sent?.error || 'Gönderilemedi' };
+          notify = { ok: Boolean(sent?.ok), error: sent?.ok ? null : humanizeParentSendError(sent?.error) };
         } else {
           notify = { ok: false, error: 'Veli telefonu yok.' };
         }

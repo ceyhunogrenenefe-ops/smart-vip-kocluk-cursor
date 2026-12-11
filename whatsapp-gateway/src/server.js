@@ -362,9 +362,20 @@ function invalidateWaVersionCache() {
   waVersionCache = { version: null, source: null, at: 0 };
 }
 
+/**
+ * 2026-12-11: Baileys deposu 6 Aralık'ta sürümü 2.3000.1057620564'e çıkardı; bu sürümle birebir
+ * gönderimde ön-anahtar sorgusu (assertSessions) 400 «bad-request» ile reddedildi ve 7 Aralık'tan
+ * itibaren gateway mesajlarının neredeyse tamamı gitmedi. Çalışan sürüm sabitlendi; en yeni sürümü
+ * otomatik almak için WA_WEB_VERSION=latest, belirli bir sürüm için WA_WEB_VERSION=2,3000,XXXX.
+ */
+const PINNED_WA_VERSION = [2, 3000, 1056491763];
+
 async function resolveWaVersion() {
   const envVersion = parseWaVersionEnv();
   if (envVersion) return { version: envVersion, source: 'env' };
+  if (String(process.env.WA_WEB_VERSION || '').trim().toLowerCase() !== 'latest') {
+    return { version: PINNED_WA_VERSION, source: 'pinned' };
+  }
   if (waVersionCache.version && Date.now() - waVersionCache.at < WA_VERSION_CACHE_MS) {
     return { version: waVersionCache.version, source: waVersionCache.source };
   }
