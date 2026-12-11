@@ -94,7 +94,15 @@ export const PARENT_REQUEST_STATUS_LABELS: Record<ParentRequest['status'], strin
 
 async function readJson<T>(res: Response): Promise<T> {
   const body = (await res.json().catch(() => ({}))) as { error?: string } & T;
-  if (!res.ok) throw new Error(String(body?.error || `İstek başarısız (${res.status})`));
+  if (!res.ok) {
+    const code = String(body?.error || '');
+    if (code === 'parent_token_not_allowed') {
+      throw new Error(
+        'Bu tarayıcıda şu an bir veli hesabıyla oturum açık. Çıkış yapıp kendi hesabınızla tekrar girin (veli girişini denemek için gizli pencere kullanın).'
+      );
+    }
+    throw new Error(code || `İstek başarısız (${res.status})`);
+  }
   return body;
 }
 

@@ -1,5 +1,5 @@
 // Türkçe: Yetkilendirme Context'i - Supabase Entegrasyonlu
-import React, { createContext, useContext, useState, useEffect, useCallback, ReactNode } from 'react';
+import React, { createContext, useContext, useState, useEffect, useCallback, useRef, ReactNode } from 'react';
 import { supabase } from '../lib/supabase';
 import type { Student } from '../types';
 import {
@@ -328,6 +328,25 @@ export function AuthProvider({ children }: { children: ReactNode }) {
   const effectiveUser = impersonationTarget
     ? applyTrialAccountCoachOnly(impersonationTarget)
     : user;
+
+  /**
+   * Aynı tarayıcıda başka sekmede farklı hesapla giriş/çıkış yapılırsa (ör. yönetici veli hesabını
+   * denedi) bu sekme eski kullanıcının ekranında kalıp yeni hesabın token'ıyla istek atıyordu
+   * («parent_token_not_allowed»). Oturum sahibi değişince sayfayı yenile.
+   */
+  const sessionUserIdRef = useRef<string | null>(null);
+  sessionUserIdRef.current = user?.id ?? null;
+  useEffect(() => {
+    const onStorage = (e: StorageEvent) => {
+      if (e.key !== null && e.key !== 'coaching_auth_token') return;
+      const current = sessionUserIdRef.current;
+      if (!current) return;
+      const nextSub = peekJwtClaims(e.key === null ? null : e.newValue)?.sub ?? null;
+      if (nextSub !== current) window.location.reload();
+    };
+    window.addEventListener('storage', onStorage);
+    return () => window.removeEventListener('storage', onStorage);
+  }, []);
   const isImpersonating = impersonationTarget !== null;
 
   const userRef = React.useRef(user);
