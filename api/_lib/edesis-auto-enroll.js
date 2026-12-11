@@ -226,6 +226,33 @@ export function pickEdesisClassroom(classrooms, { classLevel, branch, termKind, 
   return newestClassroom(usable);
 }
 
+/** Edesis: "Belirtilen şube bu kurumda bulunamadı" ve benzeri (geçersiz classroomId). */
+export function isEdesisClassroomMissingError(err) {
+  const msg = err instanceof Error ? err.message : String(err || '');
+  return /şube[^"]{0,40}bulunamad|sube[^"]{0,40}bulunamad|classroom[^"]{0,40}not\s*found/i.test(msg);
+}
+
+/**
+ * İlk seçilen şube Edesis'te reddedilince denenecek yedek şubeler.
+ * Önce bu dönemde gerçekten öğrencisi olan (kurumda geçerli olduğu kanıtlı) aynı seviye şubeler,
+ * sonra aynı seviyedeki diğer şubeler (yenisi önce). Denenmiş olanlar atlanır.
+ */
+export function fallbackEdesisClassrooms(classrooms, { classLevel, termKind, validIds, triedIds, max = 4 } = {}) {
+  const list = Array.isArray(classrooms) ? classrooms : [];
+  const grade = edesisGradeFromClassLevel(classLevel);
+  const kind = termKind || edesisTermKindFromClassLevel(classLevel);
+  const gradeNames = kind === 'summer' && grade !== 'YÖS' ? [`${grade}Y`, grade] : [grade];
+  const tried = new Set((triedIds || []).map((id) => String(id)));
+  const valid = new Set((validIds || []).map((id) => String(id)));
+  const inGrade = list.filter(
+    (c) => c?.id != null && gradeNames.includes(String(c.gradeName || '')) && isUsableClassroom(c, kind) && !tried.has(String(c.id))
+  );
+  const byNewest = (a, b) => Number(b.id || 0) - Number(a.id || 0);
+  const proven = inGrade.filter((c) => valid.has(String(c.id))).sort(byNewest);
+  const rest = inGrade.filter((c) => !valid.has(String(c.id))).sort(byNewest);
+  return [...proven, ...rest].slice(0, Math.max(0, max));
+}
+
 export function pickCreatedEdesisId(item) {
   if (item == null) return '';
   if (typeof item === 'number' || typeof item === 'string') {
@@ -708,7 +735,7 @@ async function provisionEdesisStudentInner({
     };
   }
 
-  const classroom = pickEdesisClassroom(catalog.rooms || [], {
+  let classroom = pickEdesisClassroom(catalog.rooms || [], {
     classLevel: source.class_level,
     branch: source.branch,
     termKind: kind,
@@ -718,7 +745,7 @@ async function provisionEdesisStudentInner({
     return { ok: false, error: 'edesis_classroom_not_found', term, marker: EDESIS_AUTO_ENROLL_MARKER };
   }
 
-  const classroomInfo = {
+  let classroomInfo = {
     id: classroom.id,
     name: classroom.fullName || classroom.name,
     gradeName: classroom.gradeName
@@ -756,7 +783,41 @@ async function provisionEdesisStudentInner({
 
   let created;
   try {
-    created = await createEdesisStudentWithFallback(source, classroom.id, cfg, term.id);
+    try {
+      created = await createEdesisStudentWithFallback(source, classroom.id, cfg, term.id);
+    } catch (firstErr) {
+      if (!isEdesisClassroomMissingError(firstErr)) throw firstErr;
+      // Seçilen şube bu kurumda yok (silinmiş / başka kuruma ait). Bu dönemde öğrencisi olan
+      // şubelerle yeniden dene; hiçbiri olmazsa ilk hatayı göster.
+      let validRows = inTermRows;
+      if (!validRows) {
+        try {
+          validRows = (await fetchEdesisStudentsList({}, { TermId: term.id })).rows || [];
+        } catch {
+          validRows = [];
+        }
+      }
+      const candidates = fallbackEdesisClassrooms(catalog.rooms || [], {
+        classLevel: source.class_level,
+        termKind: kind,
+        validIds: classroomIdsFromStudentRows(validRows),
+        triedIds: [classroom.id]
+      });
+      let lastErr = firstErr;
+      for (const alt of candidates) {
+        try {
+          created = await createEdesisStudentWithFallback(source, alt.id, cfg, term.id);
+          classroom = alt;
+          classroomInfo = { id: alt.id, name: alt.fullName || alt.name, gradeName: alt.gradeName };
+          lastErr = null;
+          break;
+        } catch (altErr) {
+          lastErr = altErr;
+          if (!isEdesisClassroomMissingError(altErr)) break;
+        }
+      }
+      if (lastErr) throw isEdesisClassroomMissingError(lastErr) ? firstErr : lastErr;
+    }
   } catch (e) {
     const again =
       (await findExistingEdesisStudent(source, term.id)) || (await findExistingEdesisStudent(source));
