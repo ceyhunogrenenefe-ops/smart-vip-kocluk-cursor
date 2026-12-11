@@ -825,6 +825,7 @@ export type EdesisAllExam = EdesisSyncedExam & {
 export type EdesisAllExamsQuery = {
   q?: string;
   examType?: string;
+  grade?: string;
   assigned?: 'all' | 'yes' | 'no';
   dateFrom?: string;
   dateTo?: string;
@@ -960,7 +961,7 @@ export async function unassignEdesisExam(assignmentId: string): Promise<{ ok: bo
 export async function fetchEdesisAssignTargets(): Promise<{
   ok: boolean;
   classes: Array<{ id: string; name: string; class_level?: string | null }>;
-  students: Array<{ id: string; name: string; email?: string | null }>;
+  students: Array<{ id: string; name: string; email?: string | null; class_level?: string | null }>;
   memberships: Array<{ class_id: string; student_id: string }>;
 }> {
   const res = await apiFetch('/api/edesis-sync?op=list-assign-targets');

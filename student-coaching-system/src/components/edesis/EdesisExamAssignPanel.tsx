@@ -23,6 +23,7 @@ import {
   type EdesisExamAssignmentRow,
   type EdesisSyncedExam,
 } from '../../lib/edesis/edesisApi';
+import { EDESIS_EXAM_GRADE_OPTIONS, edesisExamGradeLevel } from '../../lib/edesis/examGrade';
 
 type AssignClass = { id: string; name: string; class_level?: string | null };
 type AssignStudent = {
@@ -30,6 +31,7 @@ type AssignStudent = {
   name: string;
   email?: string | null;
   class_name?: string | null;
+  class_level?: string | null;
 };
 
 function fmtDate(value: string | null | undefined): string {
@@ -59,6 +61,7 @@ export function EdesisExamAssignPanel({ mode = 'synced' }: { mode?: PanelMode } 
   const [schemaHint, setSchemaHint] = useState<string | null>(null);
   const [exams, setExams] = useState<EdesisSyncedExam[]>([]);
   const [query, setQuery] = useState('');
+  const [gradeFilter, setGradeFilter] = useState('');
 
   const [assignExam, setAssignExam] = useState<EdesisSyncedExam | null>(null);
   const [targetMode, setTargetMode] = useState<'class' | 'student'>('class');
@@ -91,7 +94,7 @@ export function EdesisExamAssignPanel({ mode = 'synced' }: { mode?: PanelMode } 
 
   useEffect(() => {
     if (isAll) setAllPage(1);
-  }, [isAll, debouncedQuery, typeFilter, assignedFilter, dateFrom, dateTo]);
+  }, [isAll, debouncedQuery, typeFilter, gradeFilter, assignedFilter, dateFrom, dateTo]);
 
   const loadAll = useCallback(async () => {
     if (!isAll) return;
@@ -101,6 +104,7 @@ export function EdesisExamAssignPanel({ mode = 'synced' }: { mode?: PanelMode } 
       const res = await fetchAllEdesisExams({
         q: debouncedQuery,
         examType: typeFilter,
+        grade: gradeFilter,
         assigned: assignedFilter,
         dateFrom,
         dateTo,
@@ -120,7 +124,7 @@ export function EdesisExamAssignPanel({ mode = 'synced' }: { mode?: PanelMode } 
     } finally {
       setBusy(false);
     }
-  }, [isAll, debouncedQuery, typeFilter, assignedFilter, dateFrom, dateTo, allPage]);
+  }, [isAll, debouncedQuery, typeFilter, gradeFilter, assignedFilter, dateFrom, dateTo, allPage]);
 
   useEffect(() => {
     if (isAll) void loadAll();
@@ -157,14 +161,15 @@ export function EdesisExamAssignPanel({ mode = 'synced' }: { mode?: PanelMode } 
 
   const filteredExams = useMemo(() => {
     const needle = query.trim().toLocaleLowerCase('tr');
-    if (!needle) return exams;
-    return exams.filter((ex) => {
+    const byGrade = gradeFilter ? exams.filter((ex) => edesisExamGradeLevel(ex) === (gradeFilter === 'none' ? '' : gradeFilter)) : exams;
+    if (!needle) return byGrade;
+    return byGrade.filter((ex) => {
       const hay = `${ex.title || ''} ${ex.exam_type || ''} ${ex.edesis_exam_id} ${ex.grade_name || ''}`.toLocaleLowerCase(
         'tr',
       );
       return hay.includes(needle);
     });
-  }, [exams, query]);
+  }, [exams, query, gradeFilter]);
 
   const onSync = async () => {
     setSyncing(true);
@@ -246,7 +251,7 @@ export function EdesisExamAssignPanel({ mode = 'synced' }: { mode?: PanelMode } 
     const needle = studentQuery.trim().toLocaleLowerCase('tr');
     if (!needle) return students;
     return students.filter((s) => {
-      const hay = `${s.name || ''} ${s.class_name || ''} ${s.email || ''}`.toLocaleLowerCase('tr');
+      const hay = `${s.name || ''} ${s.class_name || ''} ${s.class_level || ''} ${s.email || ''}`.toLocaleLowerCase('tr');
       return hay.includes(needle);
     });
   }, [students, studentQuery]);
@@ -392,11 +397,24 @@ export function EdesisExamAssignPanel({ mode = 'synced' }: { mode?: PanelMode } 
           {busy ? <Loader2 className="h-4 w-4 animate-spin" /> : <RefreshCw className="h-4 w-4" />}
           Listeyi yenile
         </button>
+        <select
+          value={gradeFilter}
+          onChange={(e) => setGradeFilter(e.target.value)}
+          aria-label="Sınıf"
+          className="ml-auto rounded-lg border border-slate-200 bg-white px-2 py-2 text-sm"
+        >
+          <option value="">Tüm sınıflar</option>
+          {EDESIS_EXAM_GRADE_OPTIONS.map((o) => (
+            <option key={o.value} value={o.value}>
+              {o.label}
+            </option>
+          ))}
+        </select>
         <input
           value={query}
           onChange={(e) => setQuery(e.target.value)}
           placeholder="Deneme ara…"
-          className="ml-auto min-w-[12rem] flex-1 rounded-lg border border-slate-200 px-3 py-2 text-sm"
+          className="min-w-[12rem] flex-1 rounded-lg border border-slate-200 px-3 py-2 text-sm"
         />
       </div>
 
@@ -447,11 +465,12 @@ export function EdesisExamAssignPanel({ mode = 'synced' }: { mode?: PanelMode } 
               className="rounded-lg border border-slate-200 px-2 py-1.5"
             />
           </label>
-          {typeFilter || assignedFilter !== 'all' || dateFrom || dateTo || query ? (
+          {typeFilter || gradeFilter || assignedFilter !== 'all' || dateFrom || dateTo || query ? (
             <button
               type="button"
               onClick={() => {
                 setTypeFilter('');
+                setGradeFilter('');
                 setAssignedFilter('all');
                 setDateFrom('');
                 setDateTo('');
@@ -487,7 +506,7 @@ export function EdesisExamAssignPanel({ mode = 'synced' }: { mode?: PanelMode } 
                 <td colSpan={isAll ? 7 : 6} className="px-3 py-8 text-center text-slate-500">
                   {busy
                     ? 'Yükleniyor…'
-                    : isAll && allTotalAll > 0
+                    : (isAll && allTotalAll > 0) || (!isAll && exams.length > 0)
                       ? 'Filtrelere uyan deneme yok.'
                       : 'Senkronize edilmiş deneme yok. Önce senkronize edin.'}
                 </td>
@@ -635,7 +654,14 @@ export function EdesisExamAssignPanel({ mode = 'synced' }: { mode?: PanelMode } 
                             onChange={() => toggleId(selectedStudentIds, s.id, setSelectedStudentIds)}
                           />
                           <span className="text-sm font-medium text-slate-800">{s.name}</span>
-                          <span className="text-xs text-slate-400">{s.class_name || ''}</span>
+                          <span className="text-xs text-slate-400">
+                            {s.class_name ||
+                              (s.class_level
+                                ? /^\d+$/.test(String(s.class_level))
+                                  ? `${s.class_level}. sınıf`
+                                  : s.class_level
+                                : '')}
+                          </span>
                         </label>
                       ))
                     )}

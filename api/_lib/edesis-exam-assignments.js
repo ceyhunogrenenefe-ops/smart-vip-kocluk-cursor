@@ -21,6 +21,7 @@ import {
   storageUpsertExams,
   storagePruneExamsNotInCatalog
 } from './edesis-exam-assignments-storage.js';
+import { edesisExamGradeLevel } from './edesis-exam-grade.js';
 
 const EDESIS_ASSIGN_SCHEMA_SQL = `
 create table if not exists public.edesis_exams (
@@ -589,6 +590,7 @@ export async function listAllEdesisExams({
   institutionId,
   q = '',
   examType = '',
+  grade = '',
   assigned = 'all',
   dateFrom = '',
   dateTo = '',
@@ -706,6 +708,8 @@ export async function listAllEdesisExams({
   }
   const type = String(examType || '').trim();
   if (type) list = list.filter((r) => String(r.exam_type || '').trim() === type);
+  const gradeWant = String(grade || '').trim();
+  if (gradeWant) list = list.filter((r) => edesisExamGradeLevel(r) === (gradeWant === 'none' ? '' : gradeWant));
   const isAssigned = (r) => r.assigned_class_count + r.assigned_student_count > 0;
   if (assigned === 'yes') list = list.filter(isAssigned);
   else if (assigned === 'no') list = list.filter((r) => !isAssigned(r));
