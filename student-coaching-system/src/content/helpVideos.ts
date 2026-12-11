@@ -14,8 +14,8 @@ export const STUDENT_HELP_VIDEOS: HelpVideo[] = [
     title: 'Deneme sınavına nasıl girilir?',
     description:
       'Akademik Merkez üzerinden deneme sınavı sınıfına nasıl katılacağınızı adım adım gösteren kısa video.',
-    viewUrl: 'https://youtu.be/He-7YtJ5gr0',
-    embedUrl: 'https://www.youtube.com/embed/He-7YtJ5gr0'
+    viewUrl: 'https://youtu.be/Q7vO4ERoLVc',
+    embedUrl: 'https://www.youtube.com/embed/Q7vO4ERoLVc'
   },
   {
     id: 'haftalik-rapor',

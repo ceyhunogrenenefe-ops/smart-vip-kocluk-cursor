@@ -191,7 +191,7 @@ function ExamRulesModal(props: {
               ))}
             </ul>
             <a
-              href="https://youtu.be/He-7YtJ5gr0"
+              href="https://youtu.be/Q7vO4ERoLVc"
               target="_blank"
               rel="noopener noreferrer"
               className="mt-4 flex items-center gap-2 rounded-xl border border-teal-200 bg-teal-50 px-3 py-2.5 text-sm font-semibold text-teal-900 transition hover:bg-teal-100"
@@ -590,7 +590,7 @@ export default function AcademicCenter() {
                 </h2>
               ) : null}
               <a
-                href="https://youtu.be/He-7YtJ5gr0"
+                href="https://youtu.be/Q7vO4ERoLVc"
                 target="_blank"
                 rel="noopener noreferrer"
                 className="flex items-start gap-3 rounded-2xl border border-teal-200 bg-gradient-to-r from-teal-50 to-emerald-50 p-4 shadow-sm transition hover:brightness-[0.98]"
