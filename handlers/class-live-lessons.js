@@ -71,6 +71,7 @@ import {
   patchBulkClassStudentSubjects
 } from '../api/_lib/class-student-subjects.js';
 import { buildClassSessionAttendanceRoster } from '../api/_lib/class-session-attendance-roster.js';
+import { loadCoachSummaryFullRows } from '../api/_lib/coach-summary-full-rows.js';
 import {
   loadTrialStudents,
   sendTrialLessonReport,
@@ -2987,8 +2988,18 @@ export default async function handler(req, res) {
       }
       const trialIds = new Set(trialStudents.keys());
       // Koç özetinde deneme öğrencileri "(Deneme dersi)" etiketiyle görünsün
-      const coachRows = prepared.map((r) =>
-        trialIds.has(String(r.student_id))
+      // Koç özeti: yalnız bu istekteki satırlar değil, dersin tam listesi (kayıtlı + işaretlenmemiş)
+      let coachBaseRows = prepared;
+      let rosterTrialIds = new Set();
+      try {
+        const full = await loadCoachSummaryFullRows({ session, prepared });
+        if (full.rows.length) coachBaseRows = full.rows;
+        rosterTrialIds = full.trialIds;
+      } catch (e) {
+        console.warn('[class-live-lessons] koç özeti tam liste:', e?.message || e);
+      }
+      const coachRows = coachBaseRows.map((r) =>
+        trialIds.has(String(r.student_id)) || rosterTrialIds.has(String(r.student_id))
           ? {
               ...r,
               student_name: `${r.student_name || trialStudents.get(String(r.student_id))?.name || 'Öğrenci'} (${TRIAL_LABEL})`
@@ -2999,7 +3010,7 @@ export default async function handler(req, res) {
       /** Yoklama DB'de; koç özeti önce (timeout’ta kaybolmasın), sonra veli bildirimleri */
       const runNotices = async () => {
         const warnings = [];
-        const studentIdsForCoach = prepared.map((r) => r.student_id);
+        const studentIdsForCoach = coachRows.map((r) => r.student_id);
 
         /** @type {object|null} */
         let coach_whatsapp = null;
