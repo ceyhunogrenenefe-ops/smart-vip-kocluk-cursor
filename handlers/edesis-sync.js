@@ -62,6 +62,7 @@ import {
   rewriteBookletFilesForBrowser,
   pickEdesisBookletLessons,
   matchIncomingToBookletLessons,
+  remapSayisalAnswersToSozelBooklet,
   listEdesisBookletCodes,
   denemeOnlyBookletCodes,
   kitapcikAllowedForExam,
@@ -3081,9 +3082,36 @@ export default async function handler(req, res) {
         dersCevaplari.push({
           lessonId: lesson.lessonId,
           dersGrupId: lesson.dersGrupId,
-          cevaplar
+          cevaplar,
+          lessonName: lesson.lessonName || hit?.lessonName || ''
         });
       }
+
+      /**
+       * LGS sözel ≠ sayısal kitapçık: Edesis ingest satır başına tek kitapçık türüyle puanlıyor,
+       * kitapcikTuruSay'ı dikkate almayabiliyor. Sayısal cevaplar sözel kitapçığın soru sırasına
+       * çevrilir ve tek kitapçık türüyle gönderilir. Çeviri yapılamazsa eski davranış sürer.
+       */
+      const kitapcikSayNorm = kitapcikTuruSay ? normalizeKitapcikCode(kitapcikTuruSay) || kitapcikTuruSay : '';
+      let sendKitapcikTuruSay = kitapcikSayNorm;
+      let dualRemapNote = null;
+      if (kitapcikSayNorm && kitapcikSayNorm !== kitapcikNorm) {
+        const remap = remapSayisalAnswersToSozelBooklet({
+          answerKeyQuestions: structure.answerKeyQuestions || [],
+          sozelBooklet: kitapcikNorm,
+          sayisalBooklet: kitapcikSayNorm,
+          dersCevaplari
+        });
+        if (remap.ok && remap.changed) {
+          dersCevaplari.splice(0, dersCevaplari.length, ...remap.dersCevaplari);
+          sendKitapcikTuruSay = '';
+          dualRemapNote = `Sayısal ${kitapcikSayNorm} cevapları ${kitapcikNorm} sırasına çevrildi (${remap.remappedLessons.join(', ')})`;
+        } else if (!remap.ok) {
+          dualRemapNote = `Sayısal kitapçık çevrilemedi: ${remap.reason}`;
+          console.warn('[edesis submit-exam] dual booklet remap skipped', { examId, kitapcikNorm, kitapcikSayNorm, reason: remap.reason });
+        }
+      }
+      for (const d of dersCevaplari) delete d.lessonName;
 
       const submissionLogId = await recordSubmissionStart({
         institutionId: actor?.institution_id || studentSelf?.institution_id || null,
@@ -3106,7 +3134,7 @@ export default async function handler(req, res) {
             {
               ogrenciId: Number(edesisStudentId),
               kitapcikTuru: kitapcikNorm,
-              ...(kitapcikTuruSay ? { kitapcikTuruSay: normalizeKitapcikCode(kitapcikTuruSay) || kitapcikTuruSay } : {}),
+              ...(sendKitapcikTuruSay ? { kitapcikTuruSay: sendKitapcikTuruSay } : {}),
               dersCevaplari
             }
           ]
@@ -3199,6 +3227,7 @@ export default async function handler(req, res) {
         rejected: ingest.rejected,
         jobId: ingest.jobId,
         statusUrl: ingest.statusUrl,
+        ...(dualRemapNote ? { bookletNote: dualRemapNote } : {}),
         job,
         localImport,
         message: ingest.message
