@@ -284,6 +284,21 @@ export const csStaffGiftOrder = (params: StaffGiftOrderParams) =>
     vendor_whatsapp: { ok?: boolean; reason?: string | null } | null;
   }>('staff.gift_order', params);
 
+/** Sepetteki tüm ürünleri tek hediye siparişi olarak gönderir (admin / CRM temsilcisi). */
+export type StaffGiftCartParams = Omit<StaffGiftOrderParams, 'vendor_offer_id' | 'package_id' | 'quantity'>;
+
+export const csStaffGiftCart = (params: StaffGiftCartParams) =>
+  post<{
+    ok: true;
+    gift: true;
+    order_id: string;
+    order_number: string;
+    student_name: string | null;
+    gift_value_kurus: number;
+    shipment_count: number;
+    vendor_whatsapp: { ok?: boolean; reason?: string | null } | null;
+  }>('staff.gift_cart', params);
+
 export type StaffStoreOrder = {
   id: string;
   order_number: string;

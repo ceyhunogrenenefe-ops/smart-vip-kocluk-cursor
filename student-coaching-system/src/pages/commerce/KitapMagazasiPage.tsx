@@ -63,8 +63,7 @@ import type { CommerceBookPackage, CommerceSettings, CommerceStudentBookAssignme
 import { COMMERCE_ORDER_STATUS_LABELS, formatCommerceTry } from '../../types/commerce.types';
 import { useAuth } from '../../context/AuthContext';
 import BookCoverImage from '../../components/commerce/BookCoverImage';
-import GiftOrderModal from '../../components/commerce/GiftOrderModal';
-import { userHasAnyRole } from '../../config/rolePermissions';
+import { GIFT_SENDER_ROLES, userHasAnyRole } from '../../config/rolePermissions';
 
 type Tab = 'tum-kitaplar' | 'onerilen' | 'paketler' | 'atanmis' | 'siparisler';
 
@@ -1106,10 +1105,10 @@ function PaketlerTab({ classLevel, staffRole }: { classLevel?: string; staffRole
   const [loading, setLoading] = useState(true);
   const [addingId, setAddingId] = useState<string | null>(null);
   const [editing, setEditing] = useState<CommerceBookPackage | null>(null);
-  const [giftPkg, setGiftPkg] = useState<CommerceBookPackage | null>(null);
   const { effectiveUser } = useAuth();
-  // Hediye gönderme yalnız yöneticide.
-  const canGift = userHasAnyRole(effectiveUser, ['super_admin', 'admin']);
+  const navigate = useNavigate();
+  // Hediye: admin / süper admin / CRM temsilcisi. Paket sepete eklenir, sepette hediye seçili açılır.
+  const canGift = userHasAnyRole(effectiveUser, GIFT_SENDER_ROLES);
 
   const reload = useCallback(() => {
     setLoading(true);
@@ -1131,6 +1130,18 @@ function PaketlerTab({ classLevel, staffRole }: { classLevel?: string; staffRole
     finally { setAddingId(null); }
   };
 
+  const handleGiftPackage = async (pkgId: string) => {
+    setAddingId(pkgId);
+    try {
+      await csAddToCart(undefined, pkgId, 1);
+      toast.success('Hediye sepetine eklendi');
+      navigate('/sepet?hediye=1');
+    } catch (e: unknown) {
+      toast.error((e as Error).message);
+      setAddingId(null);
+    }
+  };
+
   if (loading) return <div className="flex justify-center p-10"><Loader2 className="animate-spin w-6 h-6 text-gray-400" /></div>;
   if (packages.length === 0) return (
     <div className="text-center py-12 text-gray-400">
@@ -1142,15 +1153,6 @@ function PaketlerTab({ classLevel, staffRole }: { classLevel?: string; staffRole
 
   return (
     <>
-      {canGift && giftPkg && (
-        <GiftOrderModal
-          open={Boolean(giftPkg)}
-          onClose={() => setGiftPkg(null)}
-          title={giftPkg.name}
-          packageId={giftPkg.id}
-          priceKurus={giftPkg.price_kurus ?? null}
-        />
-      )}
       {staffRole && (
         <p className="text-xs text-indigo-700 bg-indigo-50 border border-indigo-100 rounded-xl px-3 py-2 mb-3">
           Yanlış paket: karttaki <b>Düzenle</b> ile düzeltin. Veliye göndermek için <b>Link</b> ile paylaşım URL’sini kopyalayın — veli giriş yapmadan satın alabilir.
@@ -1195,9 +1197,10 @@ function PaketlerTab({ classLevel, staffRole }: { classLevel?: string; staffRole
                     {canGift && (
                       <button
                         type="button"
-                        onClick={() => setGiftPkg(pkg)}
+                        onClick={() => void handleGiftPackage(pkg.id)}
+                        disabled={addingId === pkg.id}
                         className="flex items-center gap-1 text-xs font-medium text-rose-700 bg-rose-50 px-2 py-1 rounded-lg"
-                        title="Öğrenciye hediye olarak gönder — ödeme alınmaz, satıcıya düşer"
+                        title="Hediye sepetine ekle — sepette öğrenciyi seçip tek siparişte gönderin"
                       >
                         <Gift className="w-3 h-3" /> Hediye
                       </button>

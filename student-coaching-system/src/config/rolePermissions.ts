@@ -141,10 +141,10 @@ export const ROUTE_ALLOWED_ROLES = {
   '/hata-karnesi': ['student', 'super_admin', 'admin', 'coach', 'teacher'],
   // Deneme sınav takvimi — öğrenci yalnız kendi sınıfı (sunucu filtreler)
   '/deneme-takvimi': ['student', 'super_admin', 'admin', 'coach', 'teacher'],
-  // Öğrenci/Veli Kitap Mağazası
-  '/kitap-magazasi': ['student', 'parent', 'super_admin', 'admin', 'coach', 'teacher'],
-  '/kitap-magazasi/:slug': ['student', 'parent', 'super_admin', 'admin', 'coach', 'teacher'],
-  '/sepet': ['student', 'parent', 'super_admin', 'admin'],
+  // Öğrenci/Veli Kitap Mağazası. CRM temsilcisi: yalnız hediye göndermek için (sepette kart/IBAN görmez).
+  '/kitap-magazasi': ['student', 'parent', 'super_admin', 'admin', 'coach', 'teacher', 'crm_agent'],
+  '/kitap-magazasi/:slug': ['student', 'parent', 'super_admin', 'admin', 'coach', 'teacher', 'crm_agent'],
+  '/sepet': ['student', 'parent', 'super_admin', 'admin', 'crm_agent'],
   '/kitap-odeme': ['student', 'parent', 'super_admin', 'admin'],
   // Veli paneli (kullanıcı adı = veli telefonu) ve yönetim ekranları
   '/veli-paneli': ['parent'],
@@ -160,6 +160,12 @@ export const ROUTE_ALLOWED_ROLES = {
 } as const satisfies Record<string, readonly UserRole[]>;
 
 export type ProtectedAppPath = keyof typeof ROUTE_ALLOWED_ROLES;
+
+/** Kitap mağazasında «Hediye olarak gönder» yetkisi. Sunucu: api/_lib/commerce-gift.js GIFT_SENDER_ROLES. */
+export const GIFT_SENDER_ROLES: readonly UserRole[] = ['super_admin', 'admin', 'crm_agent'];
+
+/** Sepette kartla / IBAN ile kendi adına ödeme yapabilen roller (/kitap-odeme ile aynı). */
+export const STORE_BUYER_ROLES: readonly UserRole[] = ['student', 'parent', 'super_admin', 'admin'];
 
 export function rolesForProtectedRoute(path: ProtectedAppPath): UserRole[] {
   return [...ROUTE_ALLOWED_ROLES[path]];

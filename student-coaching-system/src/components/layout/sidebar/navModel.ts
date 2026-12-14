@@ -556,6 +556,8 @@ export function getFlatMenuForRoles(tags: UserRole[]): FlatNavItem[] {
       { path: '/crm/inbox', icon: ClipboardList, label: 'CRM Gelen Kutusu' },
       { path: '/crm/sablonlar', icon: FileText, label: 'WhatsApp Şablonları' },
       { path: '/veli-memnuniyet', icon: PhoneCall, label: 'Veli Memnuniyet ve Takip' },
+      // Öğrenciye hediye kitap/deneme göndermek için
+      { path: '/kitap-magazasi', icon: ShoppingBag, label: 'Kitap Mağazası' },
     ];
   }
 
