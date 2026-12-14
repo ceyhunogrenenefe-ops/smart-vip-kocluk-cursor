@@ -3288,6 +3288,146 @@ export function extractEdesisAnswerKeyLessons(json) {
   return out;
 }
 
+/**
+ * GetDenemeCevapAnahtariLst -> kitapçık x ders x soru düzeyinde cevap anahtarı.
+ * `soruKarsiligi`: aynı sorunun diğer kitapçıktaki ders içi numarası (LGS A↔B).
+ * Yalnız sunucuda kullanılır; cevap harfleri tarayıcıya gönderilmez.
+ * @returns {Array<{kitapcikTuru:string, lessonId:number, dersGrupId:number|null, lessonName:string,
+ *   questions:Array<{soruNo:number|null, dersSoru:number|null, cevap:string, karsilik:number|null, iptal:boolean}>}>}
+ */
+export function extractEdesisAnswerKeyQuestions(json) {
+  if (!json || typeof json !== 'object') return [];
+  const root =
+    json.result && typeof json.result === 'object' && !Array.isArray(json.result) ? json.result : json;
+  const kitapciklar = root?.kitapciklar || root?.Kitapciklar || [];
+  if (!Array.isArray(kitapciklar)) return [];
+  const out = [];
+  for (const k of kitapciklar) {
+    const bookletCode = normalizeKitapcikCode(pickStrCi(k, ['kitapcikTuru', 'kitapcik']));
+    const cevaplar = k?.cevaplar || k?.Cevaplar;
+    if (!bookletCode || !Array.isArray(cevaplar) || !cevaplar.length) continue;
+    const groups = new Map();
+    for (const item of cevaplar) {
+      const row = item?.denemeCevapAnahtar || item?.DenemeCevapAnahtar || item || {};
+      const lessonId = toEdesisInt(row.lessonId ?? row.LessonId);
+      const dersGrupId = toEdesisInt(row.dersGrupId ?? row.DersGrupId);
+      if (lessonId == null) continue;
+      const key = `${lessonId}:${dersGrupId}`;
+      if (!groups.has(key)) {
+        groups.set(key, {
+          kitapcikTuru: bookletCode,
+          lessonId,
+          dersGrupId,
+          lessonName: String(item?.lessonLessonName || item?.LessonLessonName || '').trim(),
+          questions: []
+        });
+      }
+      const num = (v) => {
+        const n = Number(v);
+        return Number.isFinite(n) && n > 0 ? n : null;
+      };
+      groups.get(key).questions.push({
+        soruNo: num(row.soruNo ?? row.SoruNo),
+        dersSoru: num(row.dersSoruNumarasi ?? row.DersSoruNumarasi),
+        cevap: String(row.cevap ?? row.Cevap ?? '').trim().toUpperCase(),
+        karsilik: num(row.soruKarsiligi ?? row.SoruKarsiligi),
+        iptal: Boolean(row.iptal ?? row.Iptal)
+      });
+    }
+    for (const g of groups.values()) {
+      g.questions.sort((a, b) => (a.dersSoru ?? a.soruNo ?? 0) - (b.dersSoru ?? b.soruNo ?? 0));
+      out.push(g);
+    }
+  }
+  return out;
+}
+
+/** LGS sayısal oturum dersleri (Matematik, Fen Bilimleri) */
+export function isLgsSayisalLessonName(name) {
+  const n = String(name || '').toLocaleLowerCase('tr');
+  return /matemat|\bmath\b/.test(n) || /(^|[^a-zçğıöşü])fen([^a-zçğıöşü]|$)/.test(n);
+}
+
+/**
+ * LGS'de sözel ve sayısal kitapçık farklıysa sayısal cevapları sözel kitapçığın soru sırasına çevirir.
+ *
+ * Neden: Edesis ingest (POST /exams/{id}/results) satır başına tek `kitapcikTuru` alıyor;
+ * `kitapcikTuruSay` belgede yok ve gönderildiğinde dikkate alınmayabiliyor. Sonuç: sayısal
+ * cevaplar sözel kitapçığın anahtarıyla puanlanıyor, Matematik/Fen netleri yanlış çıkıyordu
+ * (Aralık 2026, deneme 1821004: sözel B / sayısal A → Mat -0,33 yerine 5 net).
+ * Çeviri `soruKarsiligi` ile yapılır; eşleşme birebir değilse ya da şıklar kitapçıklar arasında
+ * farklıysa çeviri yapılmaz (`ok:false`) ve çağıran eski davranışa döner.
+ *
+ * @param {object} p
+ * @param {Array} p.answerKeyQuestions extractEdesisAnswerKeyQuestions çıktısı
+ * @param {string} p.sozelBooklet gönderimdeki kitapcikTuru
+ * @param {string} p.sayisalBooklet öğrencinin sayısal kitapçığı
+ * @param {Array<{lessonId:number, dersGrupId:number|null, cevaplar:string, lessonName?:string}>} p.dersCevaplari
+ *   sözel kitapçığın ders kimlikleriyle, sayısal dersler ÖĞRENCİNİN SAYISAL KİTAPÇIĞI sırasında
+ * @returns {{ok:boolean, changed:boolean, dersCevaplari:Array, reason?:string, remappedLessons?:string[]}}
+ */
+export function remapSayisalAnswersToSozelBooklet({ answerKeyQuestions, sozelBooklet, sayisalBooklet, dersCevaplari }) {
+  const soz = normalizeKitapcikCode(sozelBooklet);
+  const say = normalizeKitapcikCode(sayisalBooklet);
+  const list = Array.isArray(dersCevaplari) ? dersCevaplari : [];
+  if (!soz || !say || soz === say) return { ok: true, changed: false, dersCevaplari: list };
+  const keyRows = Array.isArray(answerKeyQuestions) ? answerKeyQuestions : [];
+  const nameKey = (v) => String(v || '').trim().toLocaleLowerCase('tr');
+  const findLesson = (booklet, lesson) => {
+    const inBook = keyRows.filter((r) => r.kitapcikTuru === booklet);
+    return (
+      inBook.find((r) => r.lessonId === Number(lesson.lessonId) && r.dersGrupId === toEdesisInt(lesson.dersGrupId)) ||
+      inBook.find((r) => r.lessonId === Number(lesson.lessonId)) ||
+      (lesson.lessonName ? inBook.find((r) => nameKey(r.lessonName) === nameKey(lesson.lessonName)) : null) ||
+      null
+    );
+  };
+  const out = [];
+  const remapped = [];
+  for (const d of list) {
+    const target = findLesson(soz, d);
+    const lessonName = d.lessonName || target?.lessonName || '';
+    if (!isLgsSayisalLessonName(lessonName)) {
+      out.push(d);
+      continue;
+    }
+    const source = target ? findLesson(say, { ...d, lessonName: target.lessonName || d.lessonName }) : null;
+    const label = lessonName || `LessonId=${d.lessonId}`;
+    if (!target || !source) {
+      return { ok: false, changed: false, dersCevaplari: list, reason: `${label}: ${!target ? soz : say} kitapçığının cevap anahtarı yok` };
+    }
+    const tq = target.questions;
+    const sq = source.questions;
+    const ans = String(d.cevaplar ?? '');
+    if (tq.length !== sq.length || ans.length !== sq.length) {
+      return { ok: false, changed: false, dersCevaplari: list, reason: `${label}: soru sayıları tutmuyor` };
+    }
+    // Karşılık, hedefin ders içi numarası (dersSoru) ya da genel soru numarası (soruNo) olabilir
+    const byDersSoru = new Map(tq.map((q, i) => [q.dersSoru, i]));
+    const bySoruNo = new Map(tq.map((q, i) => [q.soruNo, i]));
+    const resolve = (map) => sq.map((q) => (q.karsilik != null && map.has(q.karsilik) ? map.get(q.karsilik) : -1));
+    let idx = resolve(byDersSoru);
+    if (idx.some((i) => i < 0) || new Set(idx).size !== idx.length) idx = resolve(bySoruNo);
+    if (idx.some((i) => i < 0) || new Set(idx).size !== idx.length) {
+      return { ok: false, changed: false, dersCevaplari: list, reason: `${label}: soru karşılıkları birebir değil` };
+    }
+    // Şıklar kitapçıklar arasında karışıksa harf olduğu gibi taşınamaz
+    for (let i = 0; i < sq.length; i += 1) {
+      const a = sq[i];
+      const b = tq[idx[i]];
+      if (a.iptal || b.iptal || !a.cevap || !b.cevap) continue;
+      if (a.cevap !== b.cevap) {
+        return { ok: false, changed: false, dersCevaplari: list, reason: `${label}: şıklar kitapçıklar arasında farklı` };
+      }
+    }
+    const chars = new Array(sq.length).fill(' ');
+    for (let i = 0; i < sq.length; i += 1) chars[idx[i]] = ans[i];
+    out.push({ ...d, cevaplar: chars.join('') });
+    remapped.push(label);
+  }
+  return { ok: true, changed: remapped.length > 0, dersCevaplari: out, remappedLessons: remapped };
+}
+
 export function summarizeEdesisAnswerKeyBooklets(json) {
   if (!json || typeof json !== 'object') return [];
   const root =
@@ -3395,7 +3535,7 @@ function extractBookletCodesFromBookletsEndpoint(json) {
 }
 
 export async function fetchEdesisDenemeAnswerKeyInfo(denemeId, localCfg) {
-  const empty = { codes: [], detail: [], lessons: [], error: null, success: null };
+  const empty = { codes: [], detail: [], lessons: [], questions: [], error: null, success: null };
   const id = String(denemeId || '').trim();
   if (!id || !/^\d+$/.test(id)) return empty;
   try {
@@ -3407,6 +3547,7 @@ export async function fetchEdesisDenemeAnswerKeyInfo(denemeId, localCfg) {
       codes: extractEdesisAnswerKeyBookletCodes(r.json),
       detail: summarizeEdesisAnswerKeyBooklets(r.json),
       lessons: extractEdesisAnswerKeyLessons(r.json),
+      questions: extractEdesisAnswerKeyQuestions(r.json),
       error: r.json?.error?.message || (typeof r.json?.error === 'string' ? r.json.error : null),
       success: r.json?.success ?? null
     };
@@ -5371,11 +5512,13 @@ export async function fetchEdesisExamStructure(examId, cfgOverride = {}) {
   let answerKeyBookletCodes = [];
   let answerKeyDetail = [];
   let answerKeyLessons = [];
+  let answerKeyQuestions = [];
   if (denemeId) {
     const keyInfo = await fetchEdesisDenemeAnswerKeyInfo(denemeId, localCfg);
     answerKeyBookletCodes = keyInfo.codes || [];
     answerKeyDetail = keyInfo.detail || [];
     answerKeyLessons = keyInfo.lessons || [];
+    answerKeyQuestions = keyInfo.questions || [];
   }
   if (!answerKeyBookletCodes.length && bookletEndpointCodes.length) {
     answerKeyBookletCodes = bookletEndpointCodes;
@@ -5401,6 +5544,8 @@ export async function fetchEdesisExamStructure(examId, cfgOverride = {}) {
     answerKeyBookletCodes,
     answerKeyDetail,
     answerKeyLessons,
+    // Yalnız sunucu: cevap harfleri içerir, tarayıcıya giden yanıtlara EKLENMEMELİ
+    answerKeyQuestions,
     denemeOnlyBookletCodes: denemeOnlyBookletCodes(structureCtx),
     denemeId: denemeId || null,
     bookletPdfs: resolvedPdfs,
