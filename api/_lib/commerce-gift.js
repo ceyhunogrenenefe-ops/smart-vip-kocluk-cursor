@@ -27,13 +27,41 @@ export function giftStaffOpAllowed(op, roleSet) {
 }
 
 /** Satıcıya görünen not: başta HEDİYE etiketi, sonra yöneticinin notu. */
-export function giftOrderNotes({ studentName, note } = {}) {
+export function giftOrderNotes({ studentName, note, unregistered = false } = {}) {
   const parts = ['HEDİYE (ücretsiz — kurum gönderiyor)'];
-  const name = String(studentName || '').trim();
-  if (name) parts.push(`Öğrenci: ${name}`);
+  const name = cleanStudentName(studentName);
+  if (name) parts.push(`Öğrenci: ${name}${unregistered ? ' (kayıtsız)' : ''}`);
   const extra = String(note || '').replace(/[·|]/g, ' ').replace(/\s{2,}/g, ' ').trim();
   if (extra) parts.push(extra);
   return parts.join(' · ');
+}
+
+function cleanStudentName(v) {
+  return String(v || '')
+    .replace(/[·|]/g, ' ')
+    .replace(/\s+/g, ' ')
+    .trim()
+    .slice(0, 120);
+}
+
+/**
+ * Hediye alacak öğrenci. Kayıtlı öğrenci seçildiyse student_id gelir.
+ * Seçilmediyse (kaydı yok / adı farklı yazılmış) yazılan ad yeterlidir: sipariş
+ * öğrenci kaydına bağlanmaz, ad satıcı notunda «(kayıtsız)» olarak gider.
+ * @returns {{ student_id: string|null, student_name: string, unregistered: boolean }}
+ */
+export function giftRecipientFromBody(body = {}) {
+  const studentId = String(body.student_id || '').trim();
+  const studentName = cleanStudentName(body.student_name);
+  if (studentId) return { student_id: studentId, student_name: studentName, unregistered: false };
+  if (studentName.length < 3) throw new Error('Hediye alacak öğrencinin adını yazın');
+  return { student_id: null, student_name: studentName, unregistered: true };
+}
+
+/** Hediye siparişin notundan öğrenci adı (kayıtsız öğrencide sipariş listesinde göstermek için). */
+export function giftStudentNameFromNotes(notes) {
+  const m = /(?:^|·)\s*Öğrenci:\s*([^·]+?)\s*(?:\(kayıtsız\))?\s*(?:·|$)/.exec(String(notes || ''));
+  return m ? m[1].trim() || null : null;
 }
 
 export function isGiftOrder(order) {

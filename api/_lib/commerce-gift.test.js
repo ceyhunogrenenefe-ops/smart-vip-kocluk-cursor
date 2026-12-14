@@ -4,7 +4,9 @@ import {
   canSendGift,
   giftLineFromBody,
   giftOrderNotes,
+  giftRecipientFromBody,
   giftStaffOpAllowed,
+  giftStudentNameFromNotes,
   GIFT_SENDER_ROLES,
   isGiftOrder,
 } from './commerce-gift.js';
@@ -72,5 +74,27 @@ describe('commerce-gift', () => {
     assert.equal(b.package_id, 'p1');
     assert.equal(b.quantity, 20);
     assert.throws(() => giftLineFromBody({}));
+  });
+
+  it('accepts an unregistered student by typed name (no student_id)', () => {
+    // Canlıda: «İbrahim Mirza Karayılan» listede çıkmadı, buton kilitli kaldı.
+    assert.deepEqual(giftRecipientFromBody({ student_name: '  İbrahim  Mirza Karayılan ' }), {
+      student_id: null,
+      student_name: 'İbrahim Mirza Karayılan',
+      unregistered: true,
+    });
+    const reg = giftRecipientFromBody({ student_id: 's1', student_name: 'Ali' });
+    assert.equal(reg.student_id, 's1');
+    assert.equal(reg.unregistered, false);
+    assert.throws(() => giftRecipientFromBody({}), /adını yazın/);
+    assert.throws(() => giftRecipientFromBody({ student_name: ' a ' }), /adını yazın/);
+  });
+
+  it('marks unregistered student in seller note and reads the name back', () => {
+    const notes = giftOrderNotes({ studentName: 'İbrahim Mirza Karayılan', note: 'PTT ile', unregistered: true });
+    assert.equal(notes, 'HEDİYE (ücretsiz — kurum gönderiyor) · Öğrenci: İbrahim Mirza Karayılan (kayıtsız) · PTT ile');
+    assert.equal(giftStudentNameFromNotes(notes), 'İbrahim Mirza Karayılan');
+    assert.equal(giftStudentNameFromNotes(giftOrderNotes({ studentName: 'Ali Veli' })), 'Ali Veli');
+    assert.equal(giftStudentNameFromNotes('IBAN havale'), null);
   });
 });
