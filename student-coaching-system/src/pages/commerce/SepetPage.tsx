@@ -91,10 +91,13 @@ export default function SepetPage() {
   const [checkoutLoading, setCheckoutLoading] = useState(false);
   const [payMethod, setPayMethod] = useState<'card' | 'iban' | 'gift'>('card');
   const [giftStudent, setGiftStudent] = useState<StaffRosterStudent | null>(null);
+  // Kutuya yazılan öğrenci adı. Listeden seçilmese de (kayıtsız öğrenci) hediye gönderilebilir.
+  const [giftStudentName, setGiftStudentName] = useState('');
   const [giftShip, setGiftShip] = useState(EMPTY_GIFT_SHIP);
   const [giftDone, setGiftDone] = useState<{
     order_number: string;
     student_name: string | null;
+    unregistered_student: boolean;
     gift_value_kurus: number;
     shipment_count: number;
   } | null>(null);
@@ -299,20 +302,32 @@ export default function SepetPage() {
     }
   };
 
+  // Buton koşulu: öğrenci adı + teslimat bilgileri dolu. Kayıtlı öğrenci seçmek zorunlu değil.
+  const giftStudentTyped = giftStudentName.trim();
+  const giftFormReady =
+    (Boolean(giftStudent) || giftStudentTyped.length >= 3) &&
+    giftShip.name.trim().length >= 3 &&
+    giftShip.phone.replace(/\D/g, '').length >= 10 &&
+    Boolean(giftShip.line1.trim()) &&
+    Boolean(giftShip.district.trim()) &&
+    Boolean(giftShip.city.trim());
+
   const handleGiftSend = async () => {
     if (items.some((i) => i.out_of_stock) || items.length === 0) return;
-    if (!giftStudent) {
-      toast.error('Hediye alacak öğrenciyi seçin');
+    if (!giftStudent && giftStudentTyped.length < 3) {
+      toast.error('Hediye alacak öğrencinin adını yazın');
       return;
     }
     if (!assertClassReady()) return;
     if (giftShip.name.trim().length < 3) return void toast.error('Teslim alacak kişinin adını girin');
     if (giftShip.phone.replace(/\D/g, '').length < 10) return void toast.error('Geçerli telefon girin');
-    if (!giftShip.line1.trim() || !giftShip.city.trim()) return void toast.error('Teslimat adresi ve il girin');
+    if (!giftShip.line1.trim() || !giftShip.district.trim() || !giftShip.city.trim()) {
+      return void toast.error('Teslimat adresi, ilçe ve il girin');
+    }
     setCheckoutLoading(true);
     try {
       const r = await csStaffGiftCart({
-        student_id: giftStudent.id,
+        ...(giftStudent ? { student_id: giftStudent.id } : { student_name: giftStudentTyped }),
         ...(studentClass ? { student_class: studentClass } : {}),
         customer_name: giftShip.name.trim(),
         customer_phone: giftShip.phone.trim(),
@@ -328,10 +343,12 @@ export default function SepetPage() {
       setItems([]);
       setCoupon(null);
       setGiftStudent(null);
+      setGiftStudentName('');
       setGiftShip(EMPTY_GIFT_SHIP);
       setGiftDone({
         order_number: r.order_number,
         student_name: r.student_name,
+        unregistered_student: Boolean(r.unregistered_student),
         gift_value_kurus: r.gift_value_kurus,
         shipment_count: r.shipment_count || 1,
       });
@@ -431,7 +448,12 @@ export default function SepetPage() {
       <Gift className="w-14 h-14 mx-auto mb-4 text-rose-500" />
       <h2 className="text-lg font-semibold text-gray-800 mb-2">Hediye gönderildi</h2>
       <p className="text-sm text-gray-600 mb-1">Sipariş no: <b>{giftDone.order_number}</b></p>
-      {giftDone.student_name && <p className="text-sm text-gray-600 mb-1">Öğrenci: <b>{giftDone.student_name}</b></p>}
+      {giftDone.student_name && (
+        <p className="text-sm text-gray-600 mb-1">
+          Öğrenci: <b>{giftDone.student_name}</b>
+          {giftDone.unregistered_student ? ' (kayıtsız öğrenci)' : ''}
+        </p>
+      )}
       <p className="text-sm text-gray-600 mb-1">Hediye değeri: <b>{formatCommerceTry(giftDone.gift_value_kurus)}</b> (kurum öder)</p>
       <p className="text-sm text-gray-600 mb-5">
         {giftDone.shipment_count > 1
@@ -767,7 +789,12 @@ export default function SepetPage() {
                     </span>
                   </div>
                 )}
-                <GiftStudentPicker value={giftStudent} onChange={chooseGiftStudent} />
+                <GiftStudentPicker
+                  query={giftStudentName}
+                  onQueryChange={setGiftStudentName}
+                  value={giftStudent}
+                  onChange={chooseGiftStudent}
+                />
                 <OrderSinifSelect
                   value={studentClass}
                   onChange={setStudentClass}
@@ -799,7 +826,7 @@ export default function SepetPage() {
                 <div className="grid grid-cols-2 gap-2">
                   <input
                     className="w-full border border-rose-200 rounded-lg px-2.5 py-1.5 text-sm bg-white"
-                    placeholder="İlçe"
+                    placeholder="İlçe *"
                     value={giftShip.district}
                     onChange={(e) => setGiftShip({ ...giftShip, district: e.target.value })}
                   />
@@ -819,7 +846,7 @@ export default function SepetPage() {
                 <button
                   type="button"
                   onClick={() => void handleGiftSend()}
-                  disabled={checkoutLoading || items.some((i) => i.out_of_stock) || items.length === 0 || !giftStudent}
+                  disabled={checkoutLoading || items.some((i) => i.out_of_stock) || items.length === 0 || !giftFormReady}
                   className="w-full bg-rose-600 text-white py-3 rounded-xl font-semibold text-sm hover:bg-rose-700 disabled:opacity-50 transition-colors inline-flex items-center justify-center gap-2"
                 >
                   {checkoutLoading ? <Loader2 className="w-4 h-4 animate-spin" /> : <Gift className="w-4 h-4" />}

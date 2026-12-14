@@ -110,6 +110,9 @@ import { queueCrmWebsiteOrderSync, syncCommerceOrderById } from '../api/_lib/crm
 import {
   canSendGift,
   giftStaffOpAllowed,
+  giftRecipientFromBody,
+  giftStudentNameFromNotes,
+  isGiftOrder,
   GIFT_COUPON_CODE,
   GIFT_PROVIDER,
   giftLineFromBody,
@@ -1480,10 +1483,16 @@ async function resolveAssignableStudentIds(actor, roleSet, body) {
   return [...ids];
 }
 
-/** Hediye alacak öğrenci: var olmalı ve (süper admin değilse) gönderenin kurumunda olmalı. */
+/**
+ * Hediye alacak öğrenci. Kayıtlı öğrenci seçildiyse var olmalı ve (süper admin değilse)
+ * gönderenin kurumunda olmalı. Seçilmediyse yazılan ad ile kayıtsız öğrenci olarak devam edilir.
+ */
 async function loadGiftStudent(body, roleSet, institutionId) {
-  const studentId = String(body.student_id || '').trim();
-  if (!studentId) throw new Error('Hediye gönderilecek öğrenciyi seçin');
+  const recipient = giftRecipientFromBody(body);
+  if (!recipient.student_id) {
+    return { id: null, name: recipient.student_name, class_level: null, unregistered: true };
+  }
+  const studentId = recipient.student_id;
   const { data: student } = await supabaseAdmin
     .from('students')
     .select('id, name, class_level, institution_id')
@@ -1501,9 +1510,14 @@ async function loadGiftStudent(body, roleSet, institutionId) {
  * «ödendi» sayılıp satıcıya (panel + WhatsApp) düşer. Satıcı hakedişi gerçek fiyatta kalır.
  */
 async function createGiftOrder({ body, actor, student, guestItems, clearCartOfUserId }) {
-  const notes = giftOrderNotes({ studentName: student.name, note: body.note ?? body.notes });
+  const notes = giftOrderNotes({
+    studentName: student.name,
+    note: body.note ?? body.notes,
+    unregistered: Boolean(student.unregistered),
+  });
   const giftBody = {
-    student_id: student.id,
+    // Kayıtsız öğrencide null: sipariş öğrenci kaydına bağlanmaz, kurum üzerinden listelenir.
+    student_id: student.id || null,
     student_class: body.student_class || student.class_level || '',
     customer_name: body.customer_name,
     customer_phone: body.customer_phone,
@@ -1537,7 +1551,13 @@ async function createGiftOrder({ body, actor, student, guestItems, clearCartOfUs
     {
       provider: GIFT_PROVIDER,
       ref: prepared.payment_ref,
-      raw: { method: GIFT_PROVIDER, gifted_by: actor.sub, student_id: student.id },
+      raw: {
+        method: GIFT_PROVIDER,
+        gifted_by: actor.sub,
+        student_id: student.id || null,
+        student_name: student.name || null,
+        unregistered_student: Boolean(student.unregistered),
+      },
     }
   );
 
@@ -1552,6 +1572,7 @@ async function createGiftOrder({ body, actor, student, guestItems, clearCartOfUs
     order_id: prepared.order_id,
     order_number: prepared.order_number,
     student_name: student.name,
+    unregistered_student: Boolean(student.unregistered),
     gift_value_kurus: fullAmount,
     shipment_count: (vos || []).length || 1,
     vendor_whatsapp: paid.vendor_whatsapp || null,
@@ -1764,7 +1785,9 @@ async function handleStaff(op, body, actor) {
 
       return {
         ...decorated,
-        student_name: nameById.get(row.student_id) || null,
+        // Kayıtsız öğrenciye hediyede ad sipariş notundadır.
+        student_name:
+          nameById.get(row.student_id) || (isGiftOrder(row) ? giftStudentNameFromNotes(row.notes) : null) || null,
         student_class_level: levelById.get(row.student_id) || null,
         class_id: cid,
         class_name: cid ? classNameById.get(cid) || null : null,
