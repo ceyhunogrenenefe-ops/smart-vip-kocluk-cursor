@@ -22,8 +22,7 @@ import type { CommerceBook, CommerceVendorOffer } from '../../types/commerce.typ
 import { formatCommerceTry } from '../../types/commerce.types';
 import { useAuth } from '../../context/AuthContext';
 import BookCoverImage from '../../components/commerce/BookCoverImage';
-import GiftOrderModal from '../../components/commerce/GiftOrderModal';
-import { userHasAnyRole } from '../../config/rolePermissions';
+import { GIFT_SENDER_ROLES, userHasAnyRole } from '../../config/rolePermissions';
 import { copyTextToClipboard, kitapBookShareUrl } from '../../lib/kitapShareLinks';
 import {
   isMultiClassLevels,
@@ -51,9 +50,10 @@ export default function KitapDetayPage() {
   const [cartAdded, setCartAdded] = useState(false);
   const [buyingNow, setBuyingNow] = useState(false);
   const [studentClass, setStudentClass] = useState('');
-  const [giftOpen, setGiftOpen] = useState(false);
-  // Hediye gönderme yalnız yöneticide.
-  const canGift = userHasAnyRole(effectiveUser, ['super_admin', 'admin']);
+  const [giftAdding, setGiftAdding] = useState(false);
+  // Hediye: admin / süper admin / CRM temsilcisi. Ürün sepete eklenir, sepette «Hediye olarak gönder» seçilir;
+  // böylece birden çok ürün tek hediye siparişinde birleşir.
+  const canGift = userHasAnyRole(effectiveUser, GIFT_SENDER_ROLES);
 
   useEffect(() => {
     if (!slug) return;
@@ -95,6 +95,21 @@ export default function KitapDetayPage() {
       toast.success('Sepete eklendi');
     } catch (e: unknown) { toast.error((e as Error).message); }
     finally { setAddingCart(false); }
+  };
+
+  const handleGift = async () => {
+    if (!selectedOfferId || !selectedOffer || selectedOffer.stock_quantity === 0) return;
+    if (studentClass) rememberStoreClass(studentClass);
+    setGiftAdding(true);
+    try {
+      await csAddToCart(selectedOfferId, undefined, 1);
+      setCartAdded(true);
+      toast.success('Hediye sepetine eklendi — başka ürün de ekleyebilirsiniz');
+      navigate('/sepet?hediye=1');
+    } catch (e: unknown) {
+      toast.error((e as Error).message);
+      setGiftAdding(false);
+    }
   };
 
   const handleBuyNow = async () => {
@@ -296,11 +311,11 @@ export default function KitapDetayPage() {
                 {canGift && (
                   <button
                     type="button"
-                    onClick={() => setGiftOpen(true)}
-                    disabled={!selectedOffer || selectedOffer.stock_quantity === 0}
+                    onClick={() => void handleGift()}
+                    disabled={giftAdding || !selectedOffer || selectedOffer.stock_quantity === 0}
                     className="w-full flex items-center justify-center gap-2 border border-rose-200 bg-rose-50 text-rose-700 py-3 rounded-xl font-semibold hover:bg-rose-100 disabled:opacity-50 transition-colors"
                   >
-                    <Gift className="w-5 h-5" /> Hediye olarak gönder
+                    {giftAdding ? <Loader2 className="w-5 h-5 animate-spin" /> : <Gift className="w-5 h-5" />} Hediye olarak gönder
                   </button>
                 )}
                 <button
@@ -341,16 +356,6 @@ export default function KitapDetayPage() {
           )}
         </div>
       </div>
-      {canGift && book && (
-        <GiftOrderModal
-          open={giftOpen}
-          onClose={() => setGiftOpen(false)}
-          title={book.title}
-          vendorOfferId={selectedOfferId}
-          priceKurus={selectedOffer?.price_kurus ?? null}
-          classLevels={book.class_levels ?? null}
-        />
-      )}
     </div>
   );
 }

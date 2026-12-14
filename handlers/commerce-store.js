@@ -16,7 +16,8 @@
  *  catalog.settings      — genel mağaza ayarları (kargo eşiği vs)
  *  staff.roster          — sınıf/öğrenci listesi (öğretmen/koç/admin)
  *  staff.assign          — sınıfa veya kişiye kitap öner/ata
- *  staff.gift_order      — öğrenciye HEDİYE kitap/paket (yalnız admin; ödemesiz, satıcıya düşer)
+ *  staff.gift_order      — öğrenciye HEDİYE tek kitap/paket (admin / CRM temsilcisi; ödemesiz, satıcıya düşer)
+ *  staff.gift_cart       — sepetteki TÜM ürünleri tek hediye siparişi olarak gönderir (aynı yetki)
  *  staff.orders          — koç/öğretmen kapsamındaki öğrenci mağaza siparişleri
  *  staff.orders_delete   — kapsam içi siparişleri tek/toplu sil
  *  staff.package_create  — sınıf paketi oluştur
@@ -108,6 +109,7 @@ import {
 import { queueCrmWebsiteOrderSync, syncCommerceOrderById } from '../api/_lib/crm-website-orders.js';
 import {
   canSendGift,
+  giftStaffOpAllowed,
   GIFT_COUPON_CODE,
   GIFT_PROVIDER,
   giftLineFromBody,
@@ -1439,10 +1441,11 @@ async function handleCheckout(op, body, req) {
   throw new Error(`Bilinmeyen operasyon: ${op}`);
 }
 
-async function requireStoreStaff(actor) {
+async function requireStoreStaff(actor, op) {
   if (!actor?.sub || actor.sub === 'anonymous') throw new Error('Giriş gerekli');
   const roleSet = await actorRoleSet(actor);
-  if (!staffCanManageStore(roleSet)) throw new Error('Yetki yok');
+  // CRM temsilcisi mağaza personeli değildir; yalnız hediye için gereken işlemlere girer.
+  if (!staffCanManageStore(roleSet) && !giftStaffOpAllowed(op, roleSet)) throw new Error('Yetki yok');
   return roleSet;
 }
 
@@ -1477,8 +1480,86 @@ async function resolveAssignableStudentIds(actor, roleSet, body) {
   return [...ids];
 }
 
+/** Hediye alacak öğrenci: var olmalı ve (süper admin değilse) gönderenin kurumunda olmalı. */
+async function loadGiftStudent(body, roleSet, institutionId) {
+  const studentId = String(body.student_id || '').trim();
+  if (!studentId) throw new Error('Hediye gönderilecek öğrenciyi seçin');
+  const { data: student } = await supabaseAdmin
+    .from('students')
+    .select('id, name, class_level, institution_id')
+    .eq('id', studentId)
+    .maybeSingle();
+  if (!student) throw new Error('Öğrenci bulunamadı');
+  if (!roleSet.has('super_admin') && institutionId && student.institution_id && student.institution_id !== institutionId) {
+    throw new Error('Bu öğrenci kurumunuzda değil');
+  }
+  return student;
+}
+
+/**
+ * Hediye siparişi: normal sipariş gibi hazırlanır, veliden tahsilat 0 yapılır,
+ * «ödendi» sayılıp satıcıya (panel + WhatsApp) düşer. Satıcı hakedişi gerçek fiyatta kalır.
+ */
+async function createGiftOrder({ body, actor, student, guestItems, clearCartOfUserId }) {
+  const notes = giftOrderNotes({ studentName: student.name, note: body.note ?? body.notes });
+  const giftBody = {
+    student_id: student.id,
+    student_class: body.student_class || student.class_level || '',
+    customer_name: body.customer_name,
+    customer_phone: body.customer_phone,
+    customer_email: body.customer_email,
+    address: body.address,
+    notes,
+  };
+  const prepared = await prepareCheckout(giftBody, actor, {
+    ...(guestItems ? { guestItems } : {}),
+    provider: GIFT_PROVIDER,
+    requireShipping: true,
+    requireEmail: false,
+    skipRedirect: true,
+    orderPatch: { notes },
+  });
+
+  const fullAmount = Number(prepared.subtotal_kurus || 0) + Number(prepared.shipping_kurus || 0);
+  await supabaseAdmin
+    .from('commerce_orders')
+    .update({
+      discount_kurus: fullAmount,
+      total_kurus: 0,
+      coupon_code: GIFT_COUPON_CODE,
+      updated_at: new Date().toISOString(),
+    })
+    .eq('id', prepared.order_id);
+  await supabaseAdmin.from('commerce_payments').update({ amount_kurus: 0 }).eq('order_id', prepared.order_id);
+
+  const paid = await fulfillPaidOrder(
+    { id: prepared.order_id, user_id: clearCartOfUserId || null, payment_status: 'pending', order_number: prepared.order_number },
+    {
+      provider: GIFT_PROVIDER,
+      ref: prepared.payment_ref,
+      raw: { method: GIFT_PROVIDER, gifted_by: actor.sub, student_id: student.id },
+    }
+  );
+
+  const { data: vos } = await supabaseAdmin
+    .from('commerce_vendor_orders')
+    .select('id')
+    .eq('order_id', prepared.order_id);
+
+  return {
+    ok: true,
+    gift: true,
+    order_id: prepared.order_id,
+    order_number: prepared.order_number,
+    student_name: student.name,
+    gift_value_kurus: fullAmount,
+    shipment_count: (vos || []).length || 1,
+    vendor_whatsapp: paid.vendor_whatsapp || null,
+  };
+}
+
 async function handleStaff(op, body, actor) {
-  const roleSet = await requireStoreStaff(actor);
+  const roleSet = await requireStoreStaff(actor, op);
   const source = assignmentSourceFromRoles(roleSet);
   const institutionId = actor.institution_id || body.institution_id || null;
 
@@ -1780,72 +1861,20 @@ async function handleStaff(op, body, actor) {
   }
 
   if (op === 'staff.gift_order') {
-    // Hediye: yalnız admin / super_admin. Ödeme yok, sipariş doğrudan satıcıya düşer.
-    if (!canSendGift(roleSet)) throw new Error('Hediye gönderme yetkisi yalnız yöneticidedir');
-    const studentId = String(body.student_id || '').trim();
-    if (!studentId) throw new Error('Hediye gönderilecek öğrenciyi seçin');
-    const { data: student } = await supabaseAdmin
-      .from('students')
-      .select('id, name, class_level, institution_id')
-      .eq('id', studentId)
-      .maybeSingle();
-    if (!student) throw new Error('Öğrenci bulunamadı');
-    if (!roleSet.has('super_admin') && institutionId && student.institution_id && student.institution_id !== institutionId) {
-      throw new Error('Bu öğrenci kurumunuzda değil');
-    }
-
+    // Tek ürün/paket hediye (eski akış, korunuyor). Ödeme yok, sipariş doğrudan satıcıya düşer.
+    if (!canSendGift(roleSet)) throw new Error('Hediye gönderme yetkiniz yok');
+    const student = await loadGiftStudent(body, roleSet, institutionId);
     const line = giftLineFromBody(body);
-    const notes = giftOrderNotes({ studentName: student.name, note: body.note ?? body.notes });
-    const giftBody = {
-      student_id: student.id,
-      student_class: body.student_class || student.class_level || '',
-      customer_name: body.customer_name,
-      customer_phone: body.customer_phone,
-      customer_email: body.customer_email,
-      address: body.address,
-      notes,
-    };
-    const prepared = await prepareCheckout(giftBody, actor, {
-      guestItems: [line],
-      provider: GIFT_PROVIDER,
-      requireShipping: true,
-      requireEmail: false,
-      skipRedirect: true,
-      orderPatch: { notes },
-    });
+    // user_id null: gönderenin kendi sepeti silinmesin.
+    return createGiftOrder({ body, actor, student, guestItems: [line], clearCartOfUserId: null });
+  }
 
-    // Veliden tahsilat yok: sipariş tutarı 0. Satıcı hakedişi (vendor_orders) gerçek fiyatta kalır.
-    const fullAmount = Number(prepared.subtotal_kurus || 0) + Number(prepared.shipping_kurus || 0);
-    await supabaseAdmin
-      .from('commerce_orders')
-      .update({
-        discount_kurus: fullAmount,
-        total_kurus: 0,
-        coupon_code: GIFT_COUPON_CODE,
-        updated_at: new Date().toISOString(),
-      })
-      .eq('id', prepared.order_id);
-    await supabaseAdmin.from('commerce_payments').update({ amount_kurus: 0 }).eq('order_id', prepared.order_id);
-
-    const paid = await fulfillPaidOrder(
-      // user_id null: yöneticinin kendi sepeti silinmesin.
-      { id: prepared.order_id, user_id: null, payment_status: 'pending', order_number: prepared.order_number },
-      {
-        provider: GIFT_PROVIDER,
-        ref: prepared.payment_ref,
-        raw: { method: GIFT_PROVIDER, gifted_by: actor.sub, student_id: student.id },
-      }
-    );
-
-    return {
-      ok: true,
-      gift: true,
-      order_id: prepared.order_id,
-      order_number: prepared.order_number,
-      student_name: student.name,
-      gift_value_kurus: fullAmount,
-      vendor_whatsapp: paid.vendor_whatsapp || null,
-    };
+  if (op === 'staff.gift_cart') {
+    // Sepetteki tüm ürünler tek hediye siparişinde. Satıcı başına tek gönderi açılır.
+    if (!canSendGift(roleSet)) throw new Error('Hediye gönderme yetkiniz yok');
+    const student = await loadGiftStudent(body, roleSet, institutionId);
+    // guestItems yok: prepareCheckout gönderenin sepetini okur. Bitince sepet boşalır.
+    return createGiftOrder({ body, actor, student, guestItems: null, clearCartOfUserId: actor.sub });
   }
 
   if (op === 'staff.assign') {

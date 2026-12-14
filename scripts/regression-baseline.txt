@@ -12,7 +12,6 @@ api/_lib/clear-group-class-targets.test.js
 api/_lib/coach-notification-prefs-http.test.js
 api/_lib/commerce-checkout-op.test.js
 api/_lib/commerce-coupon-discount.test.js
-api/_lib/commerce-gift.test.js
 api/_lib/commerce-iban.test.js
 api/_lib/commerce-kitap-form-import.test.js
 api/_lib/commerce-lgs8-catalog.test.js

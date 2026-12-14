@@ -2,7 +2,7 @@
  * Sepet Sayfası — /sepet
  */
 import React, { useEffect, useMemo, useState } from 'react';
-import { useNavigate } from 'react-router-dom';
+import { useNavigate, useSearchParams } from 'react-router-dom';
 import {
   AlertCircle,
   ArrowLeft,
@@ -10,6 +10,7 @@ import {
   CheckCircle2,
   Copy,
   CreditCard,
+  Gift,
   Landmark,
   Loader2,
   MapPin,
@@ -31,9 +32,13 @@ import {
   csGetCart,
   csGetSettings,
   csRemoveFromCart,
+  csStaffGiftCart,
   csUpdateCartItem,
   type CartItem,
+  type StaffRosterStudent,
 } from '../../lib/commerceStoreApi';
+import GiftStudentPicker from '../../components/commerce/GiftStudentPicker';
+import { GIFT_SENDER_ROLES, STORE_BUYER_ROLES, userHasAnyRole } from '../../config/rolePermissions';
 import type { CommerceIbanPayment, CommerceSettings } from '../../types/commerce.types';
 import { formatCommerceTry } from '../../types/commerce.types';
 import { useAuth } from '../../context/AuthContext';
@@ -66,9 +71,15 @@ function fileToDataUrl(file: File): Promise<string> {
   });
 }
 
+const EMPTY_GIFT_SHIP = { name: '', phone: '', line1: '', district: '', city: '', note: '' };
+
 export default function SepetPage() {
   const navigate = useNavigate();
+  const [searchParams] = useSearchParams();
   const { effectiveUser } = useAuth();
+  // Hediye: admin / süper admin / CRM temsilcisi. Kart/IBAN: kendi adına alışveriş yapabilenler.
+  const canGift = userHasAnyRole(effectiveUser, GIFT_SENDER_ROLES);
+  const canBuy = userHasAnyRole(effectiveUser, STORE_BUYER_ROLES);
   const [items, setItems] = useState<CartItem[]>([]);
   const [settings, setSettings] = useState<CommerceSettings | null>(null);
   const [loading, setLoading] = useState(true);
@@ -78,7 +89,16 @@ export default function SepetPage() {
   const [couponLoading, setCouponLoading] = useState(false);
   const [couponError, setCouponError] = useState('');
   const [checkoutLoading, setCheckoutLoading] = useState(false);
-  const [payMethod, setPayMethod] = useState<'card' | 'iban'>('card');
+  const [payMethod, setPayMethod] = useState<'card' | 'iban' | 'gift'>('card');
+  const [giftStudent, setGiftStudent] = useState<StaffRosterStudent | null>(null);
+  const [giftShip, setGiftShip] = useState(EMPTY_GIFT_SHIP);
+  const [giftDone, setGiftDone] = useState<{
+    order_number: string;
+    student_name: string | null;
+    gift_value_kurus: number;
+    shipment_count: number;
+  } | null>(null);
+  const wantsGift = searchParams.get('hediye') === '1';
   const [ibanReceipt, setIbanReceipt] = useState<File | null>(null);
   const [ibanDone, setIbanDone] = useState<{ order_number: string; total_kurus: number; receipt_url: string } | null>(null);
   const [ship, setShip] = useState({
@@ -103,6 +123,12 @@ export default function SepetPage() {
       phone: prev.phone || String(effectiveUser.phone || ''),
     }));
   }, [effectiveUser]);
+
+  // Ürün sayfasındaki «Hediye olarak gönder» → /sepet?hediye=1. Yalnız hediye yetkisi olan (temsilci) hep hediyede.
+  useEffect(() => {
+    if (canGift && (wantsGift || !canBuy)) setPayMethod('gift');
+  }, [canGift, canBuy, wantsGift]);
+  const isGift = payMethod === 'gift' && canGift;
 
   useEffect(() => {
     if (!effectiveUser) return;
@@ -175,6 +201,21 @@ export default function SepetPage() {
   );
   const ibanAccount = settings?.iban_payment?.iban ? settings.iban_payment : FALLBACK_IBAN;
   const ibanEnabled = ibanAccount.enabled !== false;
+  const payOptions = [
+    ...(canBuy ? (['card'] as const) : []),
+    ...(canBuy && ibanEnabled ? (['iban'] as const) : []),
+    ...(canGift ? (['gift'] as const) : []),
+  ];
+  // Satıcı başına ayrı kargo çıkar: farklı satıcılardan ürün varsa hediye tek pakette gitmez.
+  const vendorNames = useMemo(() => {
+    const names = new Map<string, string>();
+    for (const i of items) {
+      const v = i.commerce_vendor_offers?.commerce_vendors;
+      const id = v?.id ?? i.commerce_vendor_offers?.vendor_id;
+      if (id) names.set(String(id), v?.name || 'Satıcı');
+    }
+    return [...names.values()];
+  }, [items]);
 
   const handleUpdateQty = async (itemId: string, qty: number) => {
     setUpdatingId(itemId);
@@ -246,6 +287,59 @@ export default function SepetPage() {
       window.location.href = prepared.checkout_url;
     } catch (e: unknown) {
       toast.error((e as Error).message || 'Ödeme başlatılamadı');
+      setCheckoutLoading(false);
+    }
+  };
+
+  const chooseGiftStudent = (s: StaffRosterStudent | null) => {
+    setGiftStudent(s);
+    if (s) {
+      const fromStudent = toSinifOption(s.class_level, classOptions);
+      if (fromStudent) setStudentClass(fromStudent);
+    }
+  };
+
+  const handleGiftSend = async () => {
+    if (items.some((i) => i.out_of_stock) || items.length === 0) return;
+    if (!giftStudent) {
+      toast.error('Hediye alacak öğrenciyi seçin');
+      return;
+    }
+    if (!assertClassReady()) return;
+    if (giftShip.name.trim().length < 3) return void toast.error('Teslim alacak kişinin adını girin');
+    if (giftShip.phone.replace(/\D/g, '').length < 10) return void toast.error('Geçerli telefon girin');
+    if (!giftShip.line1.trim() || !giftShip.city.trim()) return void toast.error('Teslimat adresi ve il girin');
+    setCheckoutLoading(true);
+    try {
+      const r = await csStaffGiftCart({
+        student_id: giftStudent.id,
+        ...(studentClass ? { student_class: studentClass } : {}),
+        customer_name: giftShip.name.trim(),
+        customer_phone: giftShip.phone.trim(),
+        note: giftShip.note.trim() || undefined,
+        address: {
+          full_name: giftShip.name.trim(),
+          phone: giftShip.phone.trim(),
+          address_line1: giftShip.line1.trim(),
+          district: giftShip.district.trim() || undefined,
+          city: giftShip.city.trim(),
+        },
+      });
+      setItems([]);
+      setCoupon(null);
+      setGiftStudent(null);
+      setGiftShip(EMPTY_GIFT_SHIP);
+      setGiftDone({
+        order_number: r.order_number,
+        student_name: r.student_name,
+        gift_value_kurus: r.gift_value_kurus,
+        shipment_count: r.shipment_count || 1,
+      });
+      const wa = r.vendor_whatsapp?.ok ? ' · satıcıya WhatsApp gitti' : '';
+      toast.success(`Hediye gönderildi · ${r.order_number}${wa}`);
+    } catch (e: unknown) {
+      toast.error((e as Error).message || 'Hediye gönderilemedi');
+    } finally {
       setCheckoutLoading(false);
     }
   };
@@ -331,6 +425,24 @@ export default function SepetPage() {
   );
 
   if (loading) return <div className="flex justify-center p-16"><Loader2 className="animate-spin w-8 h-8 text-indigo-400" /></div>;
+
+  if (items.length === 0 && giftDone) return (
+    <div className="p-6 text-center max-w-md mx-auto mt-10">
+      <Gift className="w-14 h-14 mx-auto mb-4 text-rose-500" />
+      <h2 className="text-lg font-semibold text-gray-800 mb-2">Hediye gönderildi</h2>
+      <p className="text-sm text-gray-600 mb-1">Sipariş no: <b>{giftDone.order_number}</b></p>
+      {giftDone.student_name && <p className="text-sm text-gray-600 mb-1">Öğrenci: <b>{giftDone.student_name}</b></p>}
+      <p className="text-sm text-gray-600 mb-1">Hediye değeri: <b>{formatCommerceTry(giftDone.gift_value_kurus)}</b> (kurum öder)</p>
+      <p className="text-sm text-gray-600 mb-5">
+        {giftDone.shipment_count > 1
+          ? `Ürünler ${giftDone.shipment_count} farklı satıcıdan, ${giftDone.shipment_count} ayrı kargo ile gelecek.`
+          : 'Tüm ürünler tek kargo ile gönderilecek.'}
+      </p>
+      <button onClick={() => navigate('/kitap-magazasi')} className="bg-indigo-600 text-white px-6 py-2.5 rounded-xl text-sm font-medium hover:bg-indigo-700">
+        Mağazaya dön
+      </button>
+    </div>
+  );
 
   if (items.length === 0 && ibanDone) return (
     <div className="p-6 text-center max-w-md mx-auto mt-10">
@@ -444,8 +556,8 @@ export default function SepetPage() {
           <div className="bg-white border border-gray-200 rounded-2xl p-5 sticky top-4">
             <h2 className="font-semibold text-gray-800 mb-4">Sipariş Özeti</h2>
 
-            {/* Kupon */}
-            <div className="mb-4">
+            {/* Kupon (hediyede kullanılmaz) */}
+            <div className={`mb-4 ${isGift ? 'hidden' : ''}`}>
               {coupon ? (
                 <div className="flex items-center gap-2 bg-green-50 border border-green-200 rounded-lg px-3 py-2">
                   <CheckCircle2 className="w-4 h-4 text-green-500 flex-shrink-0" />
@@ -501,10 +613,22 @@ export default function SepetPage() {
                   {formatCommerceTry(settings.free_shipping_threshold_kurus - subtotal)} daha ekleyin, kargo bedava!
                 </div>
               )}
-              <div className="border-t border-gray-200 pt-2 flex justify-between font-bold text-base text-gray-900">
-                <span>Toplam</span>
-                <span className="text-indigo-700">{formatCommerceTry(total)}</span>
-              </div>
+              {isGift ? (
+                <div className="border-t border-gray-200 pt-2">
+                  <div className="flex justify-between font-bold text-base text-gray-900">
+                    <span>Veliden alınacak</span>
+                    <span className="text-rose-700">{formatCommerceTry(0)}</span>
+                  </div>
+                  <p className="text-xs text-gray-500 mt-1">
+                    Hediye değeri {formatCommerceTry(subtotal + shippingCost)} — kurum öder.
+                  </p>
+                </div>
+              ) : (
+                <div className="border-t border-gray-200 pt-2 flex justify-between font-bold text-base text-gray-900">
+                  <span>Toplam</span>
+                  <span className="text-indigo-700">{formatCommerceTry(total)}</span>
+                </div>
+              )}
             </div>
 
             {/* Stok/fiyat uyarısı */}
@@ -515,7 +639,7 @@ export default function SepetPage() {
               </div>
             )}
 
-            {needsShipping && (
+            {needsShipping && !isGift && (
               <div className="mt-4 rounded-xl border border-amber-200 bg-amber-50/70 p-3 space-y-2">
                 <div className="flex items-center gap-1.5 text-xs font-semibold text-amber-900">
                   <MapPin className="w-3.5 h-3.5" /> Teslimat adresi (kargo) *
@@ -588,8 +712,9 @@ export default function SepetPage() {
               </div>
             )}
 
-            {ibanEnabled && (
-              <div className="mt-4 grid grid-cols-2 gap-2">
+            {payOptions.length > 1 && (
+              <div className={`mt-4 grid gap-2 ${payOptions.length === 3 ? 'grid-cols-3' : 'grid-cols-2'}`}>
+                {canBuy && (
                 <button
                   type="button"
                   onClick={() => setPayMethod('card')}
@@ -599,6 +724,8 @@ export default function SepetPage() {
                 >
                   <CreditCard className="w-3.5 h-3.5" /> Kart ile öde
                 </button>
+                )}
+                {canBuy && ibanEnabled && (
                 <button
                   type="button"
                   onClick={() => setPayMethod('iban')}
@@ -608,10 +735,98 @@ export default function SepetPage() {
                 >
                   <Landmark className="w-3.5 h-3.5" /> IBAN ile öde
                 </button>
+                )}
+                {canGift && (
+                  <button
+                    type="button"
+                    onClick={() => setPayMethod('gift')}
+                    className={`rounded-xl border px-3 py-2.5 text-xs font-semibold inline-flex items-center justify-center gap-1.5 ${
+                      payMethod === 'gift' ? 'border-rose-600 bg-rose-50 text-rose-800' : 'border-gray-200 text-gray-600'
+                    }`}
+                  >
+                    <Gift className="w-3.5 h-3.5" /> Hediye olarak gönder
+                  </button>
+                )}
               </div>
             )}
 
-            {payMethod === 'iban' && ibanEnabled ? (
+            {isGift ? (
+              <div className="mt-3 rounded-xl border border-rose-200 bg-rose-50/70 p-3 space-y-2">
+                <div className="flex items-center gap-1.5 text-xs font-semibold text-rose-900">
+                  <Gift className="w-3.5 h-3.5" /> Sepetteki tüm ürünler tek hediye siparişi olarak gider
+                </div>
+                <p className="text-[11px] text-rose-800">
+                  Veliden ödeme alınmaz. Sipariş hemen satıcıya düşer; satıcıya «HEDİYE» notu ile iletilir.
+                </p>
+                {vendorNames.length > 1 && (
+                  <div className="flex items-start gap-1.5 rounded-lg border border-amber-300 bg-amber-50 px-2 py-1.5 text-[11px] text-amber-900">
+                    <AlertCircle className="w-3.5 h-3.5 flex-shrink-0 mt-0.5" />
+                    <span>
+                      Ürünler {vendorNames.length} farklı satıcıdan ({vendorNames.join(', ')}). Her satıcı kendi kargosunu
+                      çıkarır: {vendorNames.length} ayrı kargo gelir. Tek kargo için aynı satıcının ürünlerini seçin.
+                    </span>
+                  </div>
+                )}
+                <GiftStudentPicker value={giftStudent} onChange={chooseGiftStudent} />
+                <OrderSinifSelect
+                  value={studentClass}
+                  onChange={setStudentClass}
+                  options={classOptions}
+                  required={classRequired}
+                  hint={classRequired ? 'Bu ürün birden fazla sınıf için; satıcıya seçtiğiniz sınıf iletilir.' : undefined}
+                />
+                <div className="text-xs font-semibold text-rose-900 pt-1 flex items-center gap-1.5">
+                  <MapPin className="w-3.5 h-3.5" /> Teslimat (kargo) bilgisi *
+                </div>
+                <input
+                  className="w-full border border-rose-200 rounded-lg px-2.5 py-1.5 text-sm bg-white"
+                  placeholder="Teslim alacak kişi (veli adı soyadı) *"
+                  value={giftShip.name}
+                  onChange={(e) => setGiftShip({ ...giftShip, name: e.target.value })}
+                />
+                <input
+                  className="w-full border border-rose-200 rounded-lg px-2.5 py-1.5 text-sm bg-white"
+                  placeholder="Telefon *"
+                  value={giftShip.phone}
+                  onChange={(e) => setGiftShip({ ...giftShip, phone: e.target.value })}
+                />
+                <input
+                  className="w-full border border-rose-200 rounded-lg px-2.5 py-1.5 text-sm bg-white"
+                  placeholder="Mahalle, cadde, kapı no *"
+                  value={giftShip.line1}
+                  onChange={(e) => setGiftShip({ ...giftShip, line1: e.target.value })}
+                />
+                <div className="grid grid-cols-2 gap-2">
+                  <input
+                    className="w-full border border-rose-200 rounded-lg px-2.5 py-1.5 text-sm bg-white"
+                    placeholder="İlçe"
+                    value={giftShip.district}
+                    onChange={(e) => setGiftShip({ ...giftShip, district: e.target.value })}
+                  />
+                  <input
+                    className="w-full border border-rose-200 rounded-lg px-2.5 py-1.5 text-sm bg-white"
+                    placeholder="İl *"
+                    value={giftShip.city}
+                    onChange={(e) => setGiftShip({ ...giftShip, city: e.target.value })}
+                  />
+                </div>
+                <input
+                  className="w-full border border-rose-200 rounded-lg px-2.5 py-1.5 text-sm bg-white"
+                  placeholder="Satıcıya not (isteğe bağlı, ör. derece ödülü)"
+                  value={giftShip.note}
+                  onChange={(e) => setGiftShip({ ...giftShip, note: e.target.value })}
+                />
+                <button
+                  type="button"
+                  onClick={() => void handleGiftSend()}
+                  disabled={checkoutLoading || items.some((i) => i.out_of_stock) || items.length === 0 || !giftStudent}
+                  className="w-full bg-rose-600 text-white py-3 rounded-xl font-semibold text-sm hover:bg-rose-700 disabled:opacity-50 transition-colors inline-flex items-center justify-center gap-2"
+                >
+                  {checkoutLoading ? <Loader2 className="w-4 h-4 animate-spin" /> : <Gift className="w-4 h-4" />}
+                  {checkoutLoading ? 'Hediye gönderiliyor…' : `Hediye olarak gönder (${items.length} ürün)`}
+                </button>
+              </div>
+            ) : payMethod === 'iban' && ibanEnabled ? (
               <div className="mt-3 rounded-xl border border-emerald-200 bg-emerald-50/70 p-3 space-y-2">
                 <p className="text-xs text-emerald-900 font-medium">{ibanAccount.note}</p>
                 <div className="text-sm text-gray-800">
