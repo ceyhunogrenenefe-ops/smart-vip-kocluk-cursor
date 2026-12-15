@@ -25,6 +25,7 @@ import CrmTeacherApplicationBar from '../../components/crm/CrmTeacherApplication
 import CrmAiConversationBar from '../../components/crm/CrmAiConversationBar';
 import CrmAiMasterSwitch from '../../components/crm/CrmAiMasterSwitch';
 import CrmAdSourceCard, { CrmAdChip } from '../../components/crm/CrmAdSourceCard';
+import { CrmCommentOriginChip, CrmOriginTabs, type CrmOrigin } from '../../components/crm/CrmOriginFilter';
 import {
   crmAddNote,
   crmAssignConversation,
@@ -256,6 +257,10 @@ export default function CrmInboxPage() {
   const [markingInternal, setMarkingInternal] = useState(false);
   const internalTabRef = useRef(internalTab);
   internalTabRef.current = internalTab;
+  /** Kaynak: PDF·Yorum / Reklam / Normal mesaj (reklam ve PDF mesajları karışmasın) */
+  const [originFilter, setOriginFilter] = useState<Exclude<CrmOrigin, 'other'> | ''>('');
+  const originFilterRef = useRef(originFilter);
+  originFilterRef.current = originFilter;
   const [draft, setDraft] = useState('');
   const [attachment, setAttachment] = useState<ComposerFile | null>(null);
   const photoInputRef = useRef<HTMLInputElement | null>(null);
@@ -321,7 +326,8 @@ export default function CrmInboxPage() {
         channel: channelFilter || undefined,
         status: statusFilter || undefined,
         internal: internalTab,
-        assigned: assignedFilter || undefined
+        assigned: assignedFilter || undefined,
+        origin: originFilter || undefined
       });
       setConversations(res.data || []);
     } catch (e) {
@@ -329,7 +335,7 @@ export default function CrmInboxPage() {
     } finally {
       setLoadingList(false);
     }
-  }, [q, channelFilter, statusFilter, internalTab, assignedFilter]);
+  }, [q, channelFilter, statusFilter, internalTab, assignedFilter, originFilter]);
 
   const deleteConversation = async (conv: CrmConversation) => {
     const who = conv.contact_name || conv.contact_identifier;
@@ -566,6 +572,11 @@ export default function CrmInboxPage() {
                   c.is_internal !== undefined &&
                   Boolean(c.is_internal) !== wantInternal
                 ) {
+                  map.delete(c.id);
+                  continue;
+                }
+                // Kaynak süzgeci açıksa başka kaynaktan gelen konuşmayı listeye alma
+                if (originFilterRef.current && c.origin && c.origin !== originFilterRef.current) {
                   map.delete(c.id);
                   continue;
                 }
@@ -866,6 +877,13 @@ export default function CrmInboxPage() {
               </button>
             ))}
           </div>
+          <CrmOriginTabs
+            value={originFilter}
+            onChange={(v) => {
+              setOriginFilter(v === 'other' ? '' : v);
+              setSelectedId(null);
+            }}
+          />
           <div className="relative">
             <Search className="pointer-events-none absolute left-2.5 top-2.5 h-4 w-4 text-slate-400" />
             <input
@@ -986,6 +1004,7 @@ export default function CrmInboxPage() {
                         Aday
                       </span>
                     )}
+                    <CrmCommentOriginChip origin={c.origin} />
                     <CrmAdChip data={c.ad_source_data as Record<string, unknown> | null} />
                     {!c.assigned_user_id && (
                       <span className="text-[10px] font-medium text-amber-600">Havuz · atanmamış</span>

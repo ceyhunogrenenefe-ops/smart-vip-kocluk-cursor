@@ -30,6 +30,8 @@ export type CrmChannel = 'whatsapp' | 'instagram' | 'facebook';
 export type CrmStatus = 'open' | 'pending' | 'closed';
 export type CrmSenderType = 'lead' | 'agent' | 'bot' | 'system';
 
+export type CrmConversationOrigin = 'comment' | 'ad' | 'organic';
+
 export type CrmConversation = {
   id: string;
   institution_id?: string | null;
@@ -53,6 +55,8 @@ export type CrmConversation = {
   updated_at?: string;
   /** Mevcut öğrenci / veli / personel — raporlara girmez */
   is_internal?: boolean;
+  /** Kaynak: comment (PDF / yorum otomasyonu) | ad (reklam) | organic (normal mesaj) */
+  origin?: CrmConversationOrigin;
   internal_reason?: string | null;
   /** FAZ 1: Instagram kullanıcı adı / profil fotoğrafı */
   contact_username?: string | null;
@@ -135,6 +139,8 @@ export function crmListConversations(opts: {
   internal?: 'exclude' | 'only' | 'all';
   /** FAZ 2: mine (benimkiler) | unassigned (atanmamış) */
   assigned?: 'mine' | 'unassigned';
+  /** Kaynak: comment (PDF / yorum) | ad (reklam) | organic (normal mesaj) */
+  origin?: CrmConversationOrigin;
 } = {}) {
   return inboxGet<{ data: CrmConversation[] }>('list_conversations', opts);
 }

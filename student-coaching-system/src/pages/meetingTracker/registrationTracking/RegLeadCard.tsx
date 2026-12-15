@@ -9,6 +9,7 @@ import {
   isOverdue,
   leadCardTone
 } from '../../../lib/registrationTrackingConfig';
+import { CrmCommentOriginChip } from '../../../components/crm/CrmOriginFilter';
 
 type Props = {
   lead: RegLead;
@@ -127,6 +128,7 @@ export default function RegLeadCard({
             {TEMPERATURE_LABELS[lead.temperature]}
           </span>
           <ChannelBadge channel={lead.last_inbound_channel} />
+          <CrmCommentOriginChip origin={lead.origin} />
           {lead.ad_source ? (
             <span
               className="inline-flex max-w-full items-center gap-0.5 rounded bg-violet-100 px-1.5 py-0.5 font-medium text-violet-800 dark:bg-violet-900/40 dark:text-violet-200"

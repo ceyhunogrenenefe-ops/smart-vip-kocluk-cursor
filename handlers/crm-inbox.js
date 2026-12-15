@@ -5,6 +5,7 @@ import { runAsManualSend } from '../api/_lib/messaging-send-context.js';
 import { requireAuthenticatedActor, signAuthToken } from '../api/_lib/auth.js';
 import { loadMetaWhatsAppSecretsFromDb } from '../api/_lib/meta-whatsapp.js';
 import { supabaseAdmin } from '../api/_lib/supabase-admin.js';
+import { parseOriginFilter } from '../api/_lib/crm-origin.js';
 import { actorRoleSet, actorIsAdminLike } from '../api/_lib/actor-roles.js';
 import {
   getCrmInboundInstitutionId,
@@ -159,7 +160,7 @@ async function handlerInner(req, res) {
       let query = supabaseAdmin
         .from('crm_conversations')
         .select(
-          'id, institution_id, contact_identifier, channel, contact_name, assigned_user_id, status, lead_id, ad_source_data, last_message_at, last_message_preview, unread_count, metadata, created_at, updated_at, is_internal, internal_reason, contact_username, contact_avatar_url'
+          'id, institution_id, contact_identifier, channel, contact_name, assigned_user_id, status, lead_id, ad_source_data, last_message_at, last_message_preview, unread_count, metadata, created_at, updated_at, is_internal, internal_reason, contact_username, contact_avatar_url, origin'
         )
         .order('last_message_at', { ascending: false, nullsFirst: false })
         .limit(limit);
@@ -174,6 +175,9 @@ async function handlerInner(req, res) {
       if (internal === 'only') query = query.eq('is_internal', true);
       else if (internal !== 'all') query = query.eq('is_internal', false);
       if (status) query = query.eq('status', status);
+      // Kaynak: comment (PDF / yorum otomasyonu) | ad (reklam) | organic (normal mesaj)
+      const origin = parseOriginFilter(req.query?.origin || body.origin);
+      if (origin) query = query.eq('origin', origin);
       if (channel === 'whatsapp' || channel === 'instagram') {
         query = query.eq('channel', channel);
         if (channel === 'instagram') {
@@ -1748,7 +1752,7 @@ async function handlerInner(req, res) {
       let cq = supabaseAdmin
         .from('crm_conversations')
         .select(
-          'id, last_message_at, last_message_preview, unread_count, assigned_user_id, status, channel, contact_name, contact_identifier, updated_at, is_internal, contact_username, contact_avatar_url'
+          'id, last_message_at, last_message_preview, unread_count, assigned_user_id, status, channel, contact_name, contact_identifier, updated_at, is_internal, contact_username, contact_avatar_url, origin'
         )
         .gt('updated_at', since)
         .order('updated_at', { ascending: false })

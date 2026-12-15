@@ -57,6 +57,7 @@ import { istanbulYmd, pipelineDateRange, readPipelineRangePreset } from '../crm/
 import { useAuth } from '../../context/AuthContext';
 import RegLeadDrawer from './registrationTracking/RegLeadDrawer';
 import CrmKanbanBoard from './registrationTracking/CrmKanbanBoard';
+import { CrmOriginTabs, parseCrmOrigin } from '../../components/crm/CrmOriginFilter';
 
 type ViewMode = 'kanban' | 'list';
 
@@ -107,6 +108,8 @@ export default function RegistrationTrackingPanel({ isManager, canAssign, instit
   const debouncedSearch = useDebouncedValue(search);
   const includeLost = params.get('rt_lost') === '1';
   const coachId = params.get('rt_coach') || '';
+  /** Kaynak: PDF·Yorum / Reklam / Normal mesaj / Form-Diğer */
+  const origin = parseCrmOrigin(params.get('rt_origin'), true);
   const dateFrom = params.get('rt_from') || '';
   const dateTo = params.get('rt_to') || '';
   const rangePreset = readPipelineRangePreset(params.get('rt_range'), Boolean(dateFrom || dateTo));
@@ -186,12 +189,13 @@ export default function RegistrationTrackingPanel({ isManager, canAssign, instit
       q.include_lost = '1';
     }
     if (coachId) q.coach_id = coachId;
+    if (origin) q.origin = origin;
     if (activeRange) {
       q.date_from = activeRange.from;
       q.date_to = activeRange.to;
     }
     return q;
-  }, [debouncedSearch, includeLost, quickFilter, coachId, activeRange]);
+  }, [debouncedSearch, includeLost, quickFilter, coachId, origin, activeRange]);
 
   const reload = useCallback(async () => {
     if (!institutionId && !isManager) return;
@@ -473,6 +477,21 @@ export default function RegistrationTrackingPanel({ isManager, canAssign, instit
         onTo={(v) => setDateRange('custom', dateFrom, v)}
         onAgent={() => undefined}
       />
+
+      <div className="flex flex-wrap items-center gap-2">
+        <span className="text-xs font-medium text-slate-500">Kaynak</span>
+        <CrmOriginTabs
+          includeOther
+          className="w-full max-w-xl"
+          value={origin}
+          onChange={(v) =>
+            patchQuery((n) => {
+              if (v) n.set('rt_origin', v);
+              else n.delete('rt_origin');
+            })
+          }
+        />
+      </div>
 
       {/* Toolbar */}
       <div className="flex flex-wrap items-center gap-2">
