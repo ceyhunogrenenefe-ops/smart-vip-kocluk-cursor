@@ -57,6 +57,13 @@ export default async function handler(req, res) {
     } catch (e) {
       result.pdf_update = { ok: false, error: e instanceof Error ? e.message : String(e) };
     }
+    // PDF'ten X saat sonra tek takip mesajı (otomasyonda açıksa)
+    try {
+      const { takipMesajlariniGonder } = await import('../api/_lib/ig-takip-mesaji.js');
+      result.followup = await takipMesajlariniGonder({ limit: 15 });
+    } catch (e) {
+      result.followup = { ok: false, error: e instanceof Error ? e.message : String(e) };
+    }
     await recordCronRun({ jobKey: 'crm_instagram_sync', ok: Boolean(result?.ok), detail: result }).catch(
       () => {}
     );
