@@ -22,6 +22,10 @@ type Automation = {
   follow_button_text?: string | null;
   follow_retry_text?: string | null;
   follow_retry_button_text?: string | null;
+  /** PDF'ten X dakika sonra, kişi yazmadıysa bir kez giden takip mesajı */
+  followup_enabled?: boolean;
+  followup_text?: string | null;
+  followup_delay_minutes?: number | null;
   sent_count?: number;
   last_sent_at?: string | null;
   /** Otomasyonun çalışacağı Instagram hesabı; boş = ana hesap */
@@ -68,6 +72,9 @@ const BOS: Automation = {
   follow_button_text: null,
   follow_retry_text: null,
   follow_retry_button_text: null,
+  followup_enabled: false,
+  followup_text: null,
+  followup_delay_minutes: 180,
   ig_user_id: null
 };
 
@@ -87,7 +94,13 @@ const HAZIR = {
   follow_retry_text:
     'Henüz takip ettiğinizi doğrulayamadık. 😊\n' +
     'PDF\'nize ulaşmak için hesabımızı takip edip tekrar kontrol edebilirsiniz.',
-  follow_retry_button_text: '🔄 Tekrar Kontrol Et'
+  follow_retry_button_text: '🔄 Tekrar Kontrol Et',
+  followup_text:
+    "Merhaba {{username}} 👋 PDF'i inceleme fırsatın oldu mu?\n\n" +
+    "🎁 Sana özel ÜCRETSİZ analiz: Son 3 denemenin sonuç sayfalarını WhatsApp'tan bize gönder, " +
+    'koçumuz analizini çıkarıp seninle 15 dakikalık ücretsiz görüşme yapsın.\n\n' +
+    '📲 WhatsApp / Telefon: 0506 187 74 94\n👉 https://wa.me/905061877494\n\n' +
+    "İstersen WhatsApp numaranı buraya yaz, koçumuz sana ulaşsın 🙌"
 };
 
 function metinSinifi(value: string | null | undefined, hazir: string): string {
@@ -534,6 +547,8 @@ export default function CrmCommentAutomationPanel() {
     setDraft({
       ...a,
       dm_text: doluYoksa(a.dm_text, HAZIR.dm_text),
+      followup_delay_minutes: a.followup_delay_minutes ?? 180,
+      ...(a.followup_enabled ? { followup_text: doluYoksa(a.followup_text, HAZIR.followup_text) } : {}),
       ...(a.follow_gate_enabled
         ? {
             follow_invite_text: doluYoksa(a.follow_invite_text, HAZIR.follow_invite_text),
@@ -574,6 +589,10 @@ export default function CrmCommentAutomationPanel() {
     }
     if (!draft.dm_text.trim()) {
       toast.error('Gönderilecek mesajı yazın');
+      return;
+    }
+    if (draft.followup_enabled && !String(draft.followup_text || '').trim()) {
+      toast.error('Takip mesajı açıkken metnini yazın');
       return;
     }
     if (/https:\/\/…|https:\/\/\.\.\./.test(draft.dm_text)) {
@@ -956,6 +975,64 @@ export default function CrmCommentAutomationPanel() {
                   <b>Gönderilecek özel mesaj</b> alanıdır. Yorum altı yanıtı yalnızca PDF
                   gerçekten gönderildikten sonra verilir.
                 </p>
+              </div>
+            ) : null}
+          </div>
+
+          {/* --- PDF'ten sonra takip mesaji --- */}
+          <div className="rounded-lg border border-slate-200 bg-slate-50 p-3" data-test="takip-mesaji">
+            <label className="flex items-start gap-2 text-xs font-medium text-slate-700">
+              <input
+                type="checkbox"
+                checked={draft.followup_enabled === true}
+                onChange={(e) => {
+                  const acik = e.target.checked;
+                  setDraft({
+                    ...draft,
+                    followup_enabled: acik,
+                    ...(acik ? { followup_text: doluYoksa(draft.followup_text, HAZIR.followup_text) } : {})
+                  });
+                }}
+                className="mt-0.5"
+                data-test="takip-mesaji-ac"
+              />
+              <span>
+                <b>PDF&apos;ten sonra bir takip mesajı gönder</b>
+                <span className="mt-0.5 block text-[11px] font-normal text-slate-500">
+                  PDF gittikten belirlediğiniz süre sonra, kişi o arada size yazmadıysa bu mesaj{' '}
+                  <b>bir kez</b> gider. Instagram yalnız kişinin son mesajından sonraki 24 saat içinde
+                  mesaja izin verir; 23 saati geçen kişiye gönderilmez.
+                </span>
+              </span>
+            </label>
+            {draft.followup_enabled ? (
+              <div className="mt-3 space-y-2">
+                <label className="block text-xs font-medium text-slate-600">
+                  Kaç dakika sonra (15–1200)
+                  <input
+                    type="number"
+                    min={15}
+                    max={1200}
+                    value={draft.followup_delay_minutes ?? 180}
+                    onChange={(e) =>
+                      setDraft({ ...draft, followup_delay_minutes: Number(e.target.value) || 180 })
+                    }
+                    className={input}
+                  />
+                </label>
+                <label className="block text-xs font-medium text-slate-600">
+                  Takip mesajı
+                  <textarea
+                    rows={6}
+                    maxLength={1000}
+                    value={draft.followup_text || ''}
+                    onChange={(e) => setDraft({ ...draft, followup_text: e.target.value })}
+                    className={input + metinSinifi(draft.followup_text, HAZIR.followup_text)}
+                  />
+                  <span className="mt-1 block text-[11px] text-slate-500">
+                    {'{{username}}'} kullanıcı adıyla, {'{{pdf}}'} yukarıdaki PDF bağlantısıyla değişir.
+                  </span>
+                </label>
               </div>
             ) : null}
           </div>

@@ -439,6 +439,24 @@ export default async function handler(req, res) {
         row.ig_user_id = v.value;
       }
 
+      /**
+       * Takip mesajı (PDF'ten X dk sonra tek mesaj). Alanlar yalnız
+       * gönderildiyse yazılır: eski sürüm ekrandan kayıt mevcut ayarı silmesin.
+       */
+      const has = (k) => Object.prototype.hasOwnProperty.call(body, k);
+      if (has('followup_enabled')) row.followup_enabled = body.followup_enabled === true;
+      if (has('followup_text')) row.followup_text = String(body.followup_text || '').trim().slice(0, 1000) || null;
+      if (has('followup_delay_minutes')) {
+        const dk = Math.round(Number(body.followup_delay_minutes));
+        row.followup_delay_minutes = Number.isFinite(dk) ? Math.min(1200, Math.max(15, dk)) : 180;
+      }
+      if (row.followup_enabled === true && !row.followup_text) {
+        return res.status(400).json({
+          error: 'followup_text_required',
+          message: 'Takip mesajı açıkken mesaj metni boş olamaz.'
+        });
+      }
+
       if (!row.keywords.length) return res.status(400).json({ error: 'keywords_required' });
       if (!row.dm_text) {
         return res.status(400).json({
