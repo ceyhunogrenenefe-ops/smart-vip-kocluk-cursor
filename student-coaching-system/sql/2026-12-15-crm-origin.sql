@@ -136,8 +136,13 @@ end $$;
 
 drop trigger if exists trg_registration_leads_set_origin on public.registration_leads;
 create trigger trg_registration_leads_set_origin
-  before insert or update of source on public.registration_leads
+  -- Her güncellemede yeniden hesaplanır: kart ve sohbet aynı anda yazılınca
+  -- (yorum → kart → sohbet) kartın kaynağı eski kalabiliyordu.
+  before insert or update on public.registration_leads
   for each row execute function public.registration_leads_set_origin();
+
+create index if not exists crm_conversations_lead_id_idx
+  on public.crm_conversations (lead_id) where lead_id is not null;
 
 -- 5) Mevcut kayıtları doldur (updated_at değişmez)
 update public.crm_conversations c
