@@ -4,6 +4,7 @@
  */
 import { requireAuthenticatedActor, hasInstitutionAccess } from '../api/_lib/auth.js';
 import { supabaseAdmin } from '../api/_lib/supabase-admin.js';
+import { parseOriginFilter, LEAD_ORIGINS } from '../api/_lib/crm-origin.js';
 import { errorMessage } from '../api/_lib/error-msg.js';
 import { isMissingTableError } from '../api/_lib/supabase-schema.js';
 import { isUuid } from '../api/_lib/uuid.js';
@@ -212,6 +213,11 @@ function applyLeadFilters(q, filters, institutionId) {
   else if (filters.assigned_user_id) query = query.eq('assigned_user_id', filters.assigned_user_id);
   if (filters.academic_period_key) query = query.eq('academic_period_key', filters.academic_period_key);
   if (filters.source) query = query.ilike('source', `%${filters.source}%`);
+  // Kaynak: comment (PDF / yorum) | ad (reklam) | organic (normal mesaj) | other (form, telefon, excel)
+  {
+    const origin = parseOriginFilter(filters.origin, LEAD_ORIGINS);
+    if (origin) query = query.eq('origin', origin);
+  }
 
   if (filters.search) {
     const s = String(filters.search).trim();
