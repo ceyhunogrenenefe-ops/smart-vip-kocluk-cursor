@@ -50,6 +50,13 @@ export default async function handler(req, res) {
     } catch (e) {
       result.follow_gate_recovery = { ok: false, error: e instanceof Error ? e.message : String(e) };
     }
+    // Güncellenen PDF'i eski alıcılara bir kez gönder (tanımlı kampanyalar, son 23 saat)
+    try {
+      const { guncelPdfleriGonder } = await import('../api/_lib/ig-guncel-pdf.js');
+      result.pdf_update = await guncelPdfleriGonder({ limit: 15 });
+    } catch (e) {
+      result.pdf_update = { ok: false, error: e instanceof Error ? e.message : String(e) };
+    }
     await recordCronRun({ jobKey: 'crm_instagram_sync', ok: Boolean(result?.ok), detail: result }).catch(
       () => {}
     );
