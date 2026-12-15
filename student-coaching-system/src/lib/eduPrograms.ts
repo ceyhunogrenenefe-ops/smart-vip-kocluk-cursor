@@ -34,6 +34,33 @@ export const EMPTY_PROGRAM_FILTER: ProgramGroupFilter = { programId: '', level: 
 
 export const NO_PROGRAM = '__none__';
 
+/** Program süzgecinde "Deneme dersi": kayıt durumu deneme dersi olan öğrenciler */
+export const TRIAL_PROGRAM = '__trial__';
+
+export type TrialAttendanceSummary = {
+  student_id: string;
+  attended: number;
+  missed: number;
+  excused: number;
+  last_status: string | null;
+  last_date: string | null;
+};
+
+/** Deneme dersine katılım: katıldı (en az bir ders) / katılmadı / yoklama yok */
+export type TrialAttendanceFilter = 'all' | 'attended' | 'missed' | 'none';
+
+export function trialAttendanceBucket(s?: TrialAttendanceSummary | null): Exclude<TrialAttendanceFilter, 'all'> {
+  if (!s || (!s.attended && !s.missed && !s.excused)) return 'none';
+  return s.attended > 0 ? 'attended' : 'missed';
+}
+
+export function trialAttendanceLabel(s?: TrialAttendanceSummary | null): string {
+  const b = trialAttendanceBucket(s);
+  if (b === 'none') return 'Yoklama yok';
+  if (b === 'attended') return s!.attended > 1 ? `Katıldı (${s!.attended} ders)` : 'Katıldı';
+  return 'Katılmadı';
+}
+
 async function readJson(res: Response): Promise<Record<string, unknown>> {
   return (await res.json().catch(() => ({}))) as Record<string, unknown>;
 }
@@ -76,6 +103,14 @@ export async function updateEduProgram(
   const j = await readJson(res);
   if (!res.ok) throw new Error(String(j.error || 'Program güncellenemedi'));
   return j.data as EduProgram;
+}
+
+/** Kurumun deneme dersi öğrencileri ve yoklama özetleri */
+export async function fetchTrialAttendance(instId?: string | null): Promise<TrialAttendanceSummary[]> {
+  const res = await apiFetch(withInst('/api/class-live-lessons?scope=trial-attendance', instId));
+  const j = await readJson(res);
+  if (!res.ok) throw new Error(String(j.error || 'Deneme dersi katılımı alınamadı'));
+  return Array.isArray(j.data) ? (j.data as TrialAttendanceSummary[]) : [];
 }
 
 export async function fetchProgramClasses(instId?: string | null): Promise<ProgramClass[]> {

@@ -103,7 +103,13 @@ import {
   classesMatchingFilter,
   isFilterActive,
   studentMatchesProgramFilter,
-  type ProgramGroupFilter
+  fetchTrialAttendance,
+  trialAttendanceBucket,
+  trialAttendanceLabel,
+  TRIAL_PROGRAM,
+  type ProgramGroupFilter,
+  type TrialAttendanceFilter,
+  type TrialAttendanceSummary
 } from '../lib/eduPrograms';
 import {
   buildUserExportFilterSummary,
@@ -309,7 +315,7 @@ export default function UserManagement() {
   const isUserManagerOnly = useMemo(
     () =>
       Boolean(authUser) &&
-      userHasAnyRole(authUser, ['user_manager']) &&
+      userHasAnyRole(authUser, ['user_manager', 'crm_agent']) &&
       !userHasAnyRole(authUser, ['admin', 'super_admin']),
     [authUser]
   );
@@ -356,6 +362,30 @@ export default function UserManagement() {
     () => new Set(classesMatchingFilter(programGroups.classes, programFilter).map((c) => c.id)),
     [programGroups.classes, programFilter]
   );
+  /** Program süzgecinde "Deneme dersi" seçili: deneme öğrencileri + katılım süzgeci */
+  const trialMode = programFilter.programId === TRIAL_PROGRAM;
+  const [trialAttendFilter, setTrialAttendFilter] = useState<TrialAttendanceFilter>('all');
+  const [trialAttendance, setTrialAttendance] = useState<Map<string, TrialAttendanceSummary>>(new Map());
+  const [trialAttendanceLoading, setTrialAttendanceLoading] = useState(false);
+  useEffect(() => {
+    if (!trialMode) {
+      setTrialAttendFilter('all');
+      return undefined;
+    }
+    let alive = true;
+    setTrialAttendanceLoading(true);
+    fetchTrialAttendance(programGroups.institutionId || null)
+      .then((rows) => {
+        if (alive) setTrialAttendance(new Map(rows.map((r) => [String(r.student_id), r])));
+      })
+      .catch((e) => console.warn('[UserManagement] deneme dersi katılımı:', e))
+      .finally(() => {
+        if (alive) setTrialAttendanceLoading(false);
+      });
+    return () => {
+      alive = false;
+    };
+  }, [trialMode, programGroups.institutionId]);
 
   useEffect(() => {
     const q = (searchParams.get('q') || '').trim();
@@ -998,7 +1028,17 @@ export default function UserManagement() {
         }
       }
 
-      if (isFilterActive(programFilter)) {
+      if (trialMode) {
+        // Deneme dersi: yalnız kayıt durumu "Deneme dersi" olan (arşivde olmayan) öğrenciler
+        if (!tags.includes('student') || !studentMatchForFilter?.id) return false;
+        if (studentMatchForFilter.enrollmentStatus !== 'trial' || studentMatchForFilter.deletedAt) return false;
+        if (
+          trialAttendFilter !== 'all' &&
+          trialAttendanceBucket(trialAttendance.get(String(studentMatchForFilter.id))) !== trialAttendFilter
+        ) {
+          return false;
+        }
+      } else if (isFilterActive(programFilter)) {
         if (!tags.includes('student') || !studentMatchForFilter?.id) return false;
         if (
           !studentMatchesProgramFilter(
@@ -1055,7 +1095,10 @@ export default function UserManagement() {
     coachesForFilter,
     programFilter,
     programMatchingClassIds,
-    programGroups.membershipIndex
+    programGroups.membershipIndex,
+    trialMode,
+    trialAttendFilter,
+    trialAttendance
   ]);
 
   /** Düzenlenen kullanıcının öğrenci kartı (program üyelikleri için) */
@@ -3406,8 +3449,10 @@ export default function UserManagement() {
                 ))}
             </select>
 
-            {programGroupsEnabled && (programGroups.programs.length > 0 || programGroups.classes.length > 0) ? (
+            {(programGroupsEnabled && (programGroups.programs.length > 0 || programGroups.classes.length > 0)) ||
+            isUserManagerOnly ? (
               <ProgramGroupFilters
+                showTrialOption
                 value={programFilter}
                 onChange={setProgramFilter}
                 programs={programGroups.programs}
@@ -3416,6 +3461,21 @@ export default function UserManagement() {
                 className="contents"
                 selectClassName="w-full px-4 py-2.5 border border-gray-200 rounded-lg focus:outline-none focus:ring-2 focus:ring-red-500 min-h-[44px] xl:min-w-[10rem] xl:w-auto bg-white"
               />
+            ) : null}
+
+            {trialMode ? (
+              <select
+                value={trialAttendFilter}
+                onChange={(e) => setTrialAttendFilter(e.target.value as TrialAttendanceFilter)}
+                className="w-full px-4 py-2.5 border border-amber-300 bg-amber-50 rounded-lg focus:outline-none focus:ring-2 focus:ring-amber-400 min-h-[44px] xl:min-w-[12rem] xl:w-auto"
+                aria-label="Deneme dersi katılımı"
+                title="Deneme dersine katılım (öğretmen yoklamasına göre)"
+              >
+                <option value="all">{trialAttendanceLoading ? 'Katılım yükleniyor…' : 'Deneme: tüm öğrenciler'}</option>
+                <option value="attended">Deneme dersine katılanlar</option>
+                <option value="missed">Deneme dersine katılmayanlar</option>
+                <option value="none">Henüz yoklaması olmayanlar</option>
+              </select>
             ) : null}
 
             <select
@@ -3582,6 +3642,9 @@ export default function UserManagement() {
                                 ? 'Deneme dersi'
                                 : 'Kesin kayıt'}
                           </span>
+                        ) : null}
+                        {trialMode && studentMatch?.id && studentMatch.enrollmentStatus === 'trial' ? (
+                          <TrialAttendanceChip summary={trialAttendance.get(String(studentMatch.id))} />
                         ) : null}
                       </div>
                       <p className="mt-0.5 text-sm text-gray-600 break-all">{user.email}</p>
@@ -3854,6 +3917,9 @@ export default function UserManagement() {
                                 ? 'Deneme'
                                 : 'Kesin'}
                           </span>
+                        ) : null}
+                        {trialMode && studentMatch?.id && studentMatch.enrollmentStatus === 'trial' ? (
+                          <TrialAttendanceChip summary={trialAttendance.get(String(studentMatch.id))} compact />
                         ) : null}
                       </div>
                     </td>
@@ -4839,5 +4905,27 @@ export default function UserManagement() {
         }
       />
     </div>
+  );
+}
+
+/** Deneme dersi katılım rozeti (yoklamaya göre) */
+function TrialAttendanceChip({ summary, compact }: { summary?: TrialAttendanceSummary; compact?: boolean }) {
+  const bucket = trialAttendanceBucket(summary);
+  const cls =
+    bucket === 'attended'
+      ? 'bg-emerald-50 text-emerald-700 ring-emerald-200'
+      : bucket === 'missed'
+        ? 'bg-rose-50 text-rose-700 ring-rose-200'
+        : 'bg-slate-50 text-slate-600 ring-slate-200';
+  const title = summary?.last_date
+    ? `Son deneme dersi: ${summary.last_date.split('-').reverse().join('.')} · katıldı ${summary.attended}, katılmadı ${summary.missed}`
+    : 'Bu öğrenci için henüz yoklama alınmamış';
+  return (
+    <span
+      className={`inline-flex shrink-0 items-center rounded-full px-1.5 py-0.5 ${compact ? 'text-[10px]' : 'text-[11px]'} font-medium normal-case tracking-normal ring-1 ${cls}`}
+      title={title}
+    >
+      {trialAttendanceLabel(summary)}
+    </span>
   );
 }

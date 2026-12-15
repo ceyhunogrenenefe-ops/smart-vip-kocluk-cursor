@@ -43,3 +43,23 @@ test('formatTrialPeriodAlert', () => {
   assert.match(t, /\*Ali\* · 7\. sınıf \/ A · Koç: Mehmet/);
   assert.match(t, /Katıldığı günler \(3\): 01\.12, 03\.12, 05\.12/);
 });
+test('summarizeTrialAttendance: katıldı/katılmadı sayıları ve son ders', async () => {
+  const { summarizeTrialAttendance } = await import('./trial-lesson-report.js');
+  const sessions = new Map([
+    ['s1', { lesson_date: '2026-12-01', start_time: '10:00:00' }],
+    ['s2', { lesson_date: '2026-12-05', start_time: '09:00:00' }],
+    ['s3', { lesson_date: '2026-12-03', start_time: '18:00:00' }]
+  ]);
+  const m = summarizeTrialAttendance(
+    [
+      { session_id: 's1', student_id: 'a', status: 'present' },
+      { session_id: 's2', student_id: 'a', status: 'absent' },
+      { session_id: 's3', student_id: 'b', status: 'late' },
+      { session_id: 's1', student_id: 'c', status: '' }
+    ],
+    sessions
+  );
+  assert.deepEqual(m.get('a'), { attended: 1, missed: 1, excused: 0, last_status: 'absent', last_date: '2026-12-05' });
+  assert.deepEqual(m.get('b'), { attended: 1, missed: 0, excused: 0, last_status: 'late', last_date: '2026-12-03' });
+  assert.equal(m.has('c'), false);
+});
