@@ -59,7 +59,8 @@ export default function ProtectedRoute({ children, allowedRoles }: ProtectedRout
   if (isCrmAgentOnly(effectiveUser)) {
     const path = location.pathname || '';
     // Kurgu ekibine eklenen temsilci, bildirimden Reklam Videoları'nı açabilsin (yetki sunucuda)
-    if (!path.startsWith('/crm') && !path.startsWith('/reklam-videolari')) {
+    // Kullanıcı Yönetimi: temsilci buradan kullanıcı ekleyebilir (kurum kapsamı sunucuda)
+    if (!path.startsWith('/crm') && !path.startsWith('/reklam-videolari') && !path.startsWith('/user-management')) {
       return <Navigate to="/crm/inbox" replace />;
     }
   }

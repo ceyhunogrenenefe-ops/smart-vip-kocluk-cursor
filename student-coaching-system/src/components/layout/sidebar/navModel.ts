@@ -558,6 +558,8 @@ export function getFlatMenuForRoles(tags: UserRole[]): FlatNavItem[] {
       { path: '/veli-memnuniyet', icon: PhoneCall, label: 'Veli Memnuniyet ve Takip' },
       // Öğrenciye hediye kitap/deneme göndermek için
       { path: '/kitap-magazasi', icon: ShoppingBag, label: 'Kitap Mağazası' },
+      // Temsilci Kullanıcı Yönetimi'nden kullanıcı ekleyebilir (kendi kurumu)
+      { path: '/user-management', icon: UserCog, label: 'Kullanıcı Yönetimi' },
     ];
   }
 
@@ -726,7 +728,10 @@ export function getFlatMenuForRoles(tags: UserRole[]): FlatNavItem[] {
     merged = merged.filter((m) => m.path !== '/teacher-panel');
   }
   // Kullanıcı Yönetimi yetkisi (yönetici olmayan personel): Kurum & Sistem altında tek sayfa
-  if ((tags as string[]).includes('user_manager') && !merged.some((m) => m.path === '/user-management')) {
+  if (
+    ((tags as string[]).includes('user_manager') || (tags as string[]).includes('crm_agent')) &&
+    !merged.some((m) => m.path === '/user-management')
+  ) {
     merged = [...merged, { path: '/user-management', icon: UserCog, label: 'Kullanıcı Yönetimi' }];
   }
   if (isCoachPanelUser) {

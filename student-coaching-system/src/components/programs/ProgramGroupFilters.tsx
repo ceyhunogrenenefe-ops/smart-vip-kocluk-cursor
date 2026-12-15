@@ -1,6 +1,7 @@
 import React, { useMemo } from 'react';
 import {
   NO_PROGRAM,
+  TRIAL_PROGRAM,
   groupLabel,
   levelLabel,
   sortLevels,
@@ -17,6 +18,8 @@ type Props = {
   classes: ProgramClass[];
   className?: string;
   selectClassName?: string;
+  /** "Deneme dersi" seçeneği (Kullanıcı Yönetimi): seçilince seviye/grup süzgeçleri kapanır */
+  showTrialOption?: boolean;
 };
 
 /** Program → Sınıf seviyesi → Şube/Grup filtresi (listeler için) */
@@ -27,8 +30,10 @@ export default function ProgramGroupFilters({
   programsById,
   classes,
   className,
-  selectClassName
+  selectClassName,
+  showTrialOption
 }: Props) {
+  const trialMode = value.programId === TRIAL_PROGRAM;
   const hasUnassigned = useMemo(() => classes.some((c) => !c.program_id), [classes]);
 
   const inProgram = useMemo(
@@ -69,13 +74,14 @@ export default function ProgramGroupFilters({
           </option>
         ))}
         {hasUnassigned ? <option value={NO_PROGRAM}>Programsız gruplar</option> : null}
+        {showTrialOption ? <option value={TRIAL_PROGRAM}>Deneme dersi</option> : null}
       </select>
       <select
         aria-label="Sınıf seviyesi"
         value={value.level}
         onChange={(e) => onChange({ ...value, level: e.target.value, classId: '' })}
         className={sel}
-        disabled={!levels.length}
+        disabled={trialMode || !levels.length}
       >
         <option value="">Tüm seviyeler</option>
         {levels.map((l) => (
@@ -89,7 +95,7 @@ export default function ProgramGroupFilters({
         value={value.classId}
         onChange={(e) => onChange({ ...value, classId: e.target.value })}
         className={sel}
-        disabled={!groups.length}
+        disabled={trialMode || !groups.length}
       >
         <option value="">Tüm şube/gruplar</option>
         {groups.map((c) => (

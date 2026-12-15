@@ -77,6 +77,7 @@ import {
   sendTrialLessonReport,
   runTrialPeriodAlerts,
   trialRowsNeedingReport,
+  loadTrialAttendanceSummary,
   TRIAL_LABEL
 } from '../api/_lib/trial-lesson-report.js';
 import {
@@ -1837,6 +1838,24 @@ export default async function handler(req, res) {
           auto_whatsapp_absent: data ? data.auto_whatsapp_absent !== false : true
         }
       });
+    }
+
+    /**
+     * Kullanıcı Yönetimi → program süzgecinde "Deneme dersi": kurumun deneme dersi
+     * öğrencileri ve yoklama özetleri (katıldı / katılmadı / son ders).
+     * Yönetici ile CRM temsilcisi / Kullanıcı Yönetimi yetkilileri görür; yalnız kendi kurumu.
+     */
+    if (scope === 'trial-attendance') {
+      const tagSet = new Set(roleTags);
+      const allowed =
+        seesAllInstitutionClasses(role, roleTags) || tagSet.has('crm_agent') || tagSet.has('user_manager');
+      if (!allowed) return res.status(403).json({ error: 'forbidden' });
+      const isSuper = normalizeRole(role) === 'super_admin' || tagSet.has('super_admin');
+      const inst = isSuper
+        ? resolveScopedInstitutionId(req.query.institution_id, institutionId)
+        : isUuid(String(institutionId || '')) ? String(institutionId) : null;
+      if (!inst) return res.status(200).json({ data: [] });
+      return res.status(200).json({ data: await loadTrialAttendanceSummary(inst) });
     }
 
     if (scope === 'attendance-report') {

@@ -367,3 +367,80 @@ export async function runTrialPeriodAlerts({ studentIds = null } = {}) {
   }
   return { checked: trials.length, due: due.length, alerted: alertedCount, details };
 }
+
+/* ---------- Kullanıcı Yönetimi: deneme dersi katılım özeti ---------- */
+
+/**
+ * Deneme öğrencisi başına yoklama özeti.
+ * rows: class_session_attendance satırları; sessionsById: id → { lesson_date, start_time }
+ * Dönüş: student_id → { attended, missed, excused, last_status, last_date }
+ * "attended" = present/late, "missed" = absent. Yoklaması olmayan öğrenci listede yer almaz.
+ */
+export function summarizeTrialAttendance(rows, sessionsById) {
+  const out = new Map();
+  const when = (r) => {
+    const s = sessionsById?.get(String(r.session_id));
+    const d = String(s?.lesson_date || '').slice(0, 10);
+    const t = String(s?.start_time || '').slice(0, 8);
+    return d ? `${d}T${t || '00:00:00'}` : String(r.marked_at || '');
+  };
+  for (const r of rows || []) {
+    const sid = String(r?.student_id || '').trim();
+    const status = String(r?.status || '').trim().toLowerCase();
+    if (!sid || !status) continue;
+    const cur = out.get(sid) || { attended: 0, missed: 0, excused: 0, last_status: null, last_date: null, _k: '' };
+    if (status === 'present' || status === 'late') cur.attended += 1;
+    else if (status === 'absent') cur.missed += 1;
+    else if (status === 'excused') cur.excused += 1;
+    const k = when(r);
+    if (!cur._k || k > cur._k) {
+      cur._k = k;
+      cur.last_status = status;
+      cur.last_date = k ? k.slice(0, 10) : null;
+    }
+    out.set(sid, cur);
+  }
+  for (const v of out.values()) delete v._k;
+  return out;
+}
+
+/** Kurumun deneme dersi öğrencileri ve yoklama özetleri (Kullanıcı Yönetimi süzgeci için). */
+export async function loadTrialAttendanceSummary(institutionId) {
+  const inst = String(institutionId || '').trim();
+  if (!inst) return [];
+  const { data: studs, error } = await supabaseAdmin
+    .from('students')
+    .select('id, enrollment_status, deleted_at')
+    .eq('institution_id', inst)
+    .eq('enrollment_status', 'trial');
+  if (error) {
+    if (/enrollment_status/i.test(error.message || '')) return [];
+    throw error;
+  }
+  const ids = (studs || []).filter((s) => !s.deleted_at).map((s) => String(s.id));
+  if (!ids.length) return [];
+  const rows = [];
+  for (let i = 0; i < ids.length; i += 200) {
+    const { data, error: aErr } = await supabaseAdmin
+      .from('class_session_attendance')
+      .select('session_id, student_id, status, marked_at')
+      .in('student_id', ids.slice(i, i + 200));
+    if (aErr) throw aErr;
+    rows.push(...(data || []));
+  }
+  const sessionIds = [...new Set(rows.map((r) => String(r.session_id || '')).filter(Boolean))];
+  const sessionsById = new Map();
+  for (let i = 0; i < sessionIds.length; i += 200) {
+    const { data, error: sErr } = await supabaseAdmin
+      .from('class_sessions')
+      .select('id, lesson_date, start_time')
+      .in('id', sessionIds.slice(i, i + 200));
+    if (sErr) throw sErr;
+    for (const s of data || []) sessionsById.set(String(s.id), s);
+  }
+  const summary = summarizeTrialAttendance(rows, sessionsById);
+  return ids.map((id) => ({
+    student_id: id,
+    ...(summary.get(id) || { attended: 0, missed: 0, excused: 0, last_status: null, last_date: null })
+  }));
+}

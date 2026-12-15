@@ -44,8 +44,8 @@ export const ROUTE_ALLOWED_ROLES = {
   '/academic-center': ['super_admin', 'admin', 'coach', 'student', 'teacher'],
   '/academic-center/bbb-join': ['super_admin', 'admin', 'coach', 'student', 'teacher'],
   '/super-admin': ['super_admin', 'admin'],
-  /** user_manager: yönetici olmayan personele yalnız bu sayfa (kurum kapsamı) */
-  '/user-management': ['super_admin', 'admin', 'user_manager'],
+  /** user_manager + CRM temsilcisi: yönetici olmayan personele bu sayfa (kurum kapsamı) */
+  '/user-management': ['super_admin', 'admin', 'user_manager', 'crm_agent'],
   '/private-lesson-assignments': ['super_admin', 'admin'],
   '/subscription': ['super_admin', 'admin'],
   '/system-management': ['super_admin', 'admin'],

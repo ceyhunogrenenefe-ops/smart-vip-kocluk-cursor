@@ -145,6 +145,7 @@ export default function Students() {
     groupName: '',
     institutionId: '',
     whatsappAutomationEnabled: true,
+    enrollmentStatus: 'confirmed' as 'confirmed' | 'trial',
     package: 'trial' as PackageKey,
     startDate: new Date().toISOString().split('T')[0],
     endDate: '',
@@ -258,6 +259,7 @@ export default function Students() {
       groupName: '',
       institutionId: '',
       whatsappAutomationEnabled: true,
+      enrollmentStatus: 'confirmed',
       package: 'trial',
       startDate: new Date().toISOString().split('T')[0],
       endDate: '',
@@ -297,6 +299,7 @@ export default function Students() {
       groupName: '',
       institutionId: '',
       whatsappAutomationEnabled: true,
+      enrollmentStatus: 'confirmed',
       package: 'trial',
       startDate: new Date().toISOString().split('T')[0],
       endDate: '',
@@ -364,6 +367,13 @@ export default function Students() {
           institutionId: canPickInstitution ? formData.institutionId.trim() || undefined : editingStudent.institutionId,
           programId: formData.programName,
           whatsappAutomationEnabled: formData.whatsappAutomationEnabled,
+          // Yalnız değiştiyse gönder: sunucu durum değişiminde hesabı yeniden aktifleştirir.
+          // Arşivdeki öğrencide kayıt durumu buradan değişmez (geri alma ayrı akış).
+          ...(editingStudent.enrollmentStatus !== 'withdrawn' &&
+          !editingStudent.deletedAt &&
+          formData.enrollmentStatus !== (editingStudent.enrollmentStatus === 'trial' ? 'trial' : 'confirmed')
+            ? { enrollmentStatus: formData.enrollmentStatus }
+            : {}),
           package: formData.package,
           startDate: formData.startDate,
           endDate: formData.endDate || undefined,
@@ -419,6 +429,7 @@ export default function Students() {
           institutionId: resolvedInstitution,
           programId: formData.programName,
           whatsappAutomationEnabled: formData.whatsappAutomationEnabled,
+          enrollmentStatus: formData.enrollmentStatus,
           createdAt: new Date().toISOString()
         });
         const enrollErrors: string[] = [];
@@ -486,6 +497,7 @@ export default function Students() {
       groupName: student.groupName || '',
       institutionId: student.institutionId || '',
       whatsappAutomationEnabled: student.whatsappAutomationEnabled !== false,
+      enrollmentStatus: student.enrollmentStatus === 'trial' ? 'trial' : 'confirmed',
       package: pkg,
       startDate,
       endDate,
@@ -965,6 +977,23 @@ export default function Students() {
                     ))}
                   </select>
                 </div>
+
+                {/* Kayıt durumu — Kullanıcı Yönetimi ile aynı (deneme dersi takibi buna bakar) */}
+                {!editingStudent || (editingStudent.enrollmentStatus !== 'withdrawn' && !editingStudent.deletedAt) ? (
+                  <div>
+                    <label className="block text-sm font-medium text-gray-700 mb-1">Kayıt durumu</label>
+                    <select
+                      value={formData.enrollmentStatus}
+                      onChange={(e) =>
+                        setFormData({ ...formData, enrollmentStatus: e.target.value === 'trial' ? 'trial' : 'confirmed' })
+                      }
+                      className="w-full px-4 py-2 border border-gray-200 rounded-lg focus:outline-none focus:ring-2 focus:ring-red-500 bg-white"
+                    >
+                      <option value="confirmed">Kesin kayıt</option>
+                      <option value="trial">Deneme dersi</option>
+                    </select>
+                  </div>
+                ) : null}
 
                 {/* Öğretmen / Koç */}
                 {!canAssignCoach ? (
