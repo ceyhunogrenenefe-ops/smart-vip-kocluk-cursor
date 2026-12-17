@@ -545,3 +545,225 @@ export async function runAdTeacherRoutingJob({ now = Date.now() } = {}) {
   }
   return out;
 }
+
+/* ───────────── Geçmiş adayların listesi (tek seferlik) ───────────── */
+
+export const BACKLOG_EVENT = 'ad_teacher_backlog';
+/** Listeye girmeyen aşamalar: kesin kayıt ve olumsuz sonuçlananlar */
+export const BACKLOG_CLOSED_STAGES = new Set(['confirmed', 'lost']);
+const BACKLOG_STAGE_TR = {
+  new_lead: 'Yeni aday',
+  first_contact_pending: 'İlk görüşme yapılacak',
+  first_contact_completed: 'İlk görüşme yapıldı',
+  presentation_scheduled: 'Tanıtım planlandı',
+  trial_lesson_scheduled: 'Deneme dersi planlandı',
+  trial_lesson_completed: 'Deneme dersi yapıldı',
+  offer_sent: 'Fiyat verildi',
+  considering: 'Veli düşünüyor',
+  follow_up: 'Tekrar aranacak',
+  payment_pending: 'Ödeme bekleniyor',
+  postponed: 'Daha sonra aranacak',
+  needs_identified: 'İhtiyaç belirlendi',
+  program_offered: 'Program önerildi',
+  spouse_discussion: 'Eşiyle görüşecek',
+  registration_pending: 'Kayıt bekliyor',
+  no_response: 'Cevap vermiyor',
+  unreachable: 'Ulaşılamadı',
+  not_interested: 'İlgilenmiyor'
+};
+const BACKLOG_GRADE_TR = {
+  grade_2: '2. sınıf', grade_3: '3. sınıf', grade_4: '4. sınıf', grade_5: '5. sınıf', grade_6: '6. sınıf',
+  grade_7: '7. sınıf', lgs: '8. sınıf', grade_9: '9. sınıf', grade_10: '10. sınıf', grade_11: '11. sınıf',
+  grade_12: '12. sınıf'
+};
+
+/** Yalnız gerçek bir ad (harf içeren, e-posta olmayan); yoksa "İsimsiz" */
+export function backlogName(raw) {
+  const s = String(raw || '').replace(/\s+/g, ' ').trim();
+  if (!/[A-Za-zÇĞİÖŞÜçğıöşü]{2}/.test(s) || s.includes('@')) return 'İsimsiz';
+  return s.slice(0, 40);
+}
+
+/** Türk cep numarası → "0532 123 45 67"; gizli numara (TR.…, IG kimliği) → '' */
+export function backlogPhone(raw) {
+  const d = String(raw || '').replace(/\D/g, '');
+  const n = d.length === 12 && d.startsWith('90') ? d.slice(2) : d.length === 11 && d.startsWith('0') ? d.slice(1) : '';
+  if (n.length !== 10 || !n.startsWith('5')) return '';
+  return `0${n.slice(0, 3)} ${n.slice(3, 6)} ${n.slice(6, 8)} ${n.slice(8)}`;
+}
+
+/** "30.11" (İstanbul saatiyle; Node'un yerel ayar verisine bağlı kalmasın diye elle) */
+export function ddmm(iso) {
+  const [, m, d] = new Intl.DateTimeFormat('en-CA', { timeZone: 'Europe/Istanbul' }).format(new Date(iso)).split('-');
+  return `${d}.${m}`;
+}
+
+/**
+ * Saf: aday satırlarından öğretmene giden liste mesajı.
+ * rows: [{ created_at, name, phone_raw, grade_program, stage }]
+ */
+export function buildBacklogMessage({ teacherName, adLabel, rows }) {
+  const kept = [];
+  let noPhone = 0;
+  let closed = 0;
+  for (const r of rows || []) {
+    const phone = backlogPhone(r.phone_raw);
+    if (!phone) {
+      noPhone += 1;
+      continue;
+    }
+    if (BACKLOG_CLOSED_STAGES.has(String(r.stage || ''))) {
+      closed += 1;
+      continue;
+    }
+    kept.push({ ...r, phone });
+  }
+  kept.sort((a, b) => new Date(a.created_at) - new Date(b.created_at));
+  const first = kept[0] ? ddmm(kept[0].created_at) : '';
+  const last = kept.length ? ddmm(kept[kept.length - 1].created_at) : '';
+  const lines = [
+    `${teacherSalutation(teacherName)}, merhaba.`,
+    `${oneLine(adLabel, 80) || 'Reklamınızdan'} üzerinden ${first && last ? `${first} – ${last} arasında ` : ''}bize yazan velilerin listesi aşağıdadır. Lütfen sırayla arayıp görüşme sonucunu CRM'e giriniz.`,
+    ''
+  ];
+  kept.forEach((r, i) => {
+    const grade = BACKLOG_GRADE_TR[r.grade_program] || '';
+    const stage = BACKLOG_STAGE_TR[r.stage] || '';
+    lines.push(
+      `${i + 1}. ${backlogName(r.name)} – ${r.phone}${grade ? ` – ${grade}` : ''}${stage ? ` – ${stage}` : ''} (${ddmm(r.created_at)})`
+    );
+  });
+  lines.push('', 'Bundan sonra bu reklamdan gelen her yeni veli size otomatik olarak WhatsApp\'tan bildirilecek.');
+  return { text: lines.join('\n'), count: kept.length, skipped_no_phone: noPhone, skipped_closed: closed };
+}
+
+/** Kurala uyan, kural tanımlanmadan ÖNCE gelmiş adaylar (son 90 gün) */
+async function backlogRows(route) {
+  const since = new Date(Date.now() - 90 * 24 * 60 * 60 * 1000).toISOString();
+  const before = route.created_at || new Date().toISOString();
+  const out = [];
+  if (route.match_type === 'web') {
+    const { data: leads } = await supabaseAdmin
+      .from('registration_leads')
+      .select('id, created_at, full_name, parent_full_name, phone, normalized_phone, grade_program, stage, source, notes, interested_package, is_internal, deleted_at')
+      .eq('institution_id', String(route.institution_id))
+      .in('source', [...WEB_SOURCES])
+      .eq('is_internal', false)
+      .is('deleted_at', null)
+      .gte('created_at', since)
+      .lt('created_at', before)
+      .limit(1000);
+    for (const l of leads || []) {
+      if (!routeMatches({ ...route, created_at: null }, { webText: webTextOfLead(l) })) continue;
+      out.push({
+        created_at: l.created_at,
+        name: l.parent_full_name || l.full_name,
+        phone_raw: l.phone || l.normalized_phone,
+        grade_program: l.grade_program,
+        stage: l.stage
+      });
+    }
+    return out;
+  }
+  let q = supabaseAdmin
+    .from('crm_conversations')
+    .select('id, created_at, contact_name, contact_identifier, channel, lead_id, ad_source_data, is_internal')
+    .eq('institution_id', String(route.institution_id))
+    .eq('origin', 'ad')
+    .eq('is_internal', false)
+    .gte('created_at', since)
+    .lt('created_at', before)
+    .limit(2000);
+  if (route.match_type === 'ad_id') q = q.eq('ad_source_data->>ad_id', String(route.match_value));
+  const { data: convs } = await q;
+  const hits = (convs || []).filter((c) => routeMatches({ ...route, created_at: null }, adInfoFromConversation(c)));
+  const leadIds = [...new Set(hits.map((c) => c.lead_id).filter(Boolean))];
+  const leadById = new Map();
+  for (let i = 0; i < leadIds.length; i += 200) {
+    const { data } = await supabaseAdmin
+      .from('registration_leads')
+      .select('id, full_name, parent_full_name, phone, normalized_phone, grade_program, stage, deleted_at, is_internal')
+      .in('id', leadIds.slice(i, i + 200));
+    for (const l of data || []) leadById.set(String(l.id), l);
+  }
+  const seenPhone = new Set();
+  for (const c of hits) {
+    const l = c.lead_id ? leadById.get(String(c.lead_id)) : null;
+    if (l?.deleted_at || l?.is_internal) continue;
+    const phoneRaw = l?.phone || l?.normalized_phone || (c.channel === 'whatsapp' ? c.contact_identifier : '');
+    const key = backlogPhone(phoneRaw) || `conv:${c.id}`;
+    if (seenPhone.has(key)) continue;
+    seenPhone.add(key);
+    out.push({
+      created_at: c.created_at,
+      name: l?.parent_full_name || c.contact_name || l?.full_name,
+      phone_raw: phoneRaw,
+      grade_program: l?.grade_program,
+      stage: l?.stage
+    });
+  }
+  return out;
+}
+
+async function loadRoute(institutionId, routeId) {
+  const { data } = await supabaseAdmin
+    .from('crm_ad_teacher_routes')
+    .select('*')
+    .eq('id', String(routeId))
+    .eq('institution_id', String(institutionId))
+    .maybeSingle();
+  return data || null;
+}
+
+/** Önizleme: gönderilecek metin ve sayılar (hiçbir şey göndermez) */
+export async function previewRouteBacklog(institutionId, routeId) {
+  const route = await loadRoute(institutionId, routeId);
+  if (!route) return { error: 'Kural bulunamadı' };
+  const teacher = await loadTeacher(route.teacher_user_id);
+  if (!teacher) return { error: 'Öğretmen bulunamadı ya da pasif' };
+  const rows = await backlogRows(route);
+  const built = buildBacklogMessage({ teacherName: teacher.name, adLabel: route.label || route.match_value, rows });
+  return { ...built, teacher_name: teacher.name, teacher_has_phone: Boolean(teacher.phone), total: rows.length };
+}
+
+/** Gönder: önizlemeyle aynı metin; aynı kural için günde bir kez */
+export async function sendRouteBacklog(institutionId, routeId, { now = Date.now() } = {}) {
+  const route = await loadRoute(institutionId, routeId);
+  if (!route) return { error: 'Kural bulunamadı' };
+  const teacher = await loadTeacher(route.teacher_user_id);
+  if (!teacher) return { error: 'Öğretmen bulunamadı ya da pasif' };
+  if (!teacher.phone) return { error: 'Öğretmenin telefonu kayıtlı değil' };
+  const rows = await backlogRows(route);
+  const built = buildBacklogMessage({ teacherName: teacher.name, adLabel: route.label || route.match_value, rows });
+  if (!built.count) return { error: 'Gönderilecek aday yok' };
+  const day = new Intl.DateTimeFormat('en-CA', { timeZone: 'Europe/Istanbul' }).format(new Date(now));
+  const { data: logRow, error: insErr } = await supabaseAdmin
+    .from('crm_staff_alert_log')
+    .insert({
+      institution_id: String(institutionId),
+      user_id: teacher.id,
+      event_type: BACKLOG_EVENT,
+      dedupe_key: `${BACKLOG_EVENT}:${route.id}:${day}`,
+      to_phone: teacher.phone,
+      summary: `Geçmiş aday listesi — ${built.count} kişi — ${route.label || route.match_value}`.slice(0, 300),
+      status: 'pending'
+    })
+    .select('id')
+    .single();
+  if (insErr) {
+    if (String(insErr.code) === '23505') return { error: 'Bu liste bugün bu öğretmene zaten gönderildi' };
+    throw insErr;
+  }
+  try {
+    const { sendCrmGatewayText } = await import('./crm-gateway-send.js');
+    const sent = await sendCrmGatewayText({ phone: teacher.phone, message: built.text });
+    if (!sent.ok) throw new Error(sent.error || 'gateway_send_failed');
+    await supabaseAdmin.from('crm_staff_alert_log').update({ status: 'sent', meta_message_id: sent.sid || null }).eq('id', logRow.id);
+    return { ok: true, count: built.count, teacher_name: teacher.name };
+  } catch (e) {
+    const msg = e instanceof Error ? e.message : String(e);
+    // Başarısız kayıt silinir ki aynı gün yeniden denenebilsin
+    await supabaseAdmin.from('crm_staff_alert_log').delete().eq('id', logRow.id);
+    return { error: `WhatsApp mesajı gönderilemedi: ${msg}` };
+  }
+}

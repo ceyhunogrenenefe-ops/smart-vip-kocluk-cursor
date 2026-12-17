@@ -103,3 +103,37 @@ test('gece 23:00–08:00 bekletilir', () => {
   assert.equal(isAdTeacherQuietHour(Date.parse('2026-12-17T05:00:00Z')), false); // 08:00
   assert.equal(isAdTeacherQuietHour(Date.parse('2026-12-17T15:00:00Z')), false); // 18:00
 });
+
+import { backlogName, backlogPhone, buildBacklogMessage } from './crm-ad-teacher-routes.js';
+
+test('geçmiş liste: gizli numara, kesin kayıt ve olumsuz çıkarılır; sıra tarihe göre', () => {
+  const rows = [
+    { created_at: '2026-12-05T09:00:00Z', name: 'İmren Sarıkaya', phone_raw: '905304127725', grade_program: 'grade_9', stage: 'offer_sent' },
+    { created_at: '2026-11-30T07:29:00Z', name: 'Emine Akçay', phone_raw: '905432143432', grade_program: 'grade_6', stage: 'considering' },
+    { created_at: '2026-12-03T12:15:00Z', name: 'Ahmet', phone_raw: '905354912336', grade_program: 'private_lesson', stage: 'confirmed' },
+    { created_at: '2026-12-13T05:22:00Z', name: 'Suzy', phone_raw: '905555200205', stage: 'lost' },
+    { created_at: '2026-12-07T08:11:00Z', name: 'Yolcu', phone_raw: 'TR.1689472966207773', stage: null },
+    { created_at: '2026-12-06T08:53:00Z', name: '🔵💙🔴', phone_raw: '905352684561', grade_program: 'private_lesson', stage: 'no_response' }
+  ];
+  const m = buildBacklogMessage({ teacherName: 'Merve Yurdakul', adLabel: 'Matematik reklamı', rows });
+  assert.equal(m.count, 3);
+  assert.equal(m.skipped_closed, 2);
+  assert.equal(m.skipped_no_phone, 1);
+  const lines = m.text.split('\n');
+  assert.equal(lines[0], 'Merve Hocam, merhaba.');
+  assert.match(m.text, /30\.11 – 06\.12 arasında/);
+  assert.equal(lines[3], '1. Emine Akçay – 0543 214 34 32 – 6. sınıf – Veli düşünüyor (30.11)');
+  assert.equal(lines[4], '2. İmren Sarıkaya – 0530 412 77 25 – 9. sınıf – Fiyat verildi (05.12)');
+  assert.equal(lines[5], '3. İsimsiz – 0535 268 45 61 – Cevap vermiyor (06.12)');
+  assert.doesNotMatch(m.text, /Ahmet|Suzy|Yolcu/);
+});
+
+test('geçmiş liste yardımcıları', () => {
+  assert.equal(backlogPhone('905432143432'), '0543 214 34 32');
+  assert.equal(backlogPhone('05432143432'), '0543 214 34 32');
+  assert.equal(backlogPhone('TR.1689472966207773'), '');
+  assert.equal(backlogPhone('1198859226016370'), '');
+  assert.equal(backlogName('yigithatice1985@gmail.com'), 'İsimsiz');
+  assert.equal(backlogName('...'), 'İsimsiz');
+  assert.equal(backlogName('Sevgi'), 'Sevgi');
+});

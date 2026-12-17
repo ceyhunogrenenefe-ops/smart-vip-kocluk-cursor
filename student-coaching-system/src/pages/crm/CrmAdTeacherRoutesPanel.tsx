@@ -1,8 +1,10 @@
 import { useEffect, useMemo, useState } from 'react';
-import { Loader2, Megaphone, Plus, Trash2 } from 'lucide-react';
+import { ListChecks, Loader2, Megaphone, Plus, Send, Trash2, X } from 'lucide-react';
 import { toast } from 'sonner';
 import {
+  crmAdminAdTeacherBacklog,
   crmAdminAdTeacherRoutes,
+  type CrmAdTeacherBacklog,
   type CrmAdTeacherRoute,
   type CrmAdTeacherRoutesData
 } from '../../lib/crmInboxApi';
@@ -44,6 +46,7 @@ export default function CrmAdTeacherRoutesPanel() {
   const [data, setData] = useState<CrmAdTeacherRoutesData | null>(null);
   const [busy, setBusy] = useState<string | null>(null);
   const [draft, setDraft] = useState<Draft>(EMPTY);
+  const [backlog, setBacklog] = useState<{ route: CrmAdTeacherRoute; data: CrmAdTeacherBacklog } | null>(null);
 
   const run = async (key: string, body?: Record<string, unknown>, okMsg?: string) => {
     setBusy(key);
@@ -103,6 +106,33 @@ export default function CrmAdTeacherRoutesPanel() {
   const remove = (r: CrmAdTeacherRoute) => {
     if (!window.confirm('Bu kural silinsin mi? Daha önce gönderilen mesajlar etkilenmez.')) return;
     void run(`d-${r.id}`, { action: 'delete', id: r.id }, 'Kural silindi');
+  };
+
+  const openBacklog = async (r: CrmAdTeacherRoute) => {
+    setBusy(`b-${r.id}`);
+    try {
+      const res = await crmAdminAdTeacherBacklog(r.id, false);
+      setBacklog({ route: r, data: res.data.backlog });
+    } catch (e) {
+      toast.error(e instanceof Error ? e.message : 'Liste hazırlanamadı');
+    } finally {
+      setBusy(null);
+    }
+  };
+
+  const sendBacklog = async () => {
+    if (!backlog) return;
+    setBusy('backlog-send');
+    try {
+      const res = await crmAdminAdTeacherBacklog(backlog.route.id, true);
+      toast.success(`${res.data.backlog.count} kişilik liste ${res.data.backlog.teacher_name || 'öğretmene'} gönderildi`);
+      setBacklog(null);
+      await run('load');
+    } catch (e) {
+      toast.error(e instanceof Error ? e.message : 'Gönderilemedi');
+    } finally {
+      setBusy(null);
+    }
   };
 
   const routeTitle = (r: CrmAdTeacherRoute) => {
@@ -279,6 +309,16 @@ export default function CrmAdTeacherRoutesPanel() {
                       </p>
                     </div>
                     <div className="flex shrink-0 items-center gap-2">
+                      <button
+                        type="button"
+                        disabled={busy != null}
+                        onClick={() => void openBacklog(r)}
+                        className="inline-flex items-center gap-1 rounded-lg border border-indigo-200 px-2 py-0.5 text-xs text-indigo-700 hover:bg-indigo-50 disabled:opacity-50"
+                        title="Bu kural kurulmadan önce bu reklamdan gelen adayların listesini öğretmene gönderir"
+                      >
+                        {busy === `b-${r.id}` ? <Loader2 className="h-3.5 w-3.5 animate-spin" /> : <ListChecks className="h-3.5 w-3.5" />}
+                        Geçmiş adayları gönder
+                      </button>
                       <label className="flex items-center gap-1 text-xs text-slate-600">
                         <input
                           type="checkbox"
@@ -329,6 +369,52 @@ export default function CrmAdTeacherRoutesPanel() {
           )}
         </div>
       </div>
+      {backlog ? (
+        <div className="fixed inset-0 z-50 flex items-center justify-center bg-slate-900/40 p-4">
+          <div className="flex max-h-[85vh] w-full max-w-2xl flex-col rounded-2xl bg-white shadow-xl">
+            <div className="flex items-start justify-between gap-3 border-b border-slate-100 p-4">
+              <div>
+                <h4 className="font-semibold text-slate-900">
+                  {backlog.data.teacher_name || 'Öğretmen'} — geçmiş aday listesi
+                </h4>
+                <p className="mt-1 text-xs text-slate-500">
+                  Listede {backlog.data.count} kişi var.
+                  {backlog.data.skipped_closed ? ` Kesin kayıt / olumsuz ${backlog.data.skipped_closed} kişi çıkarıldı.` : ''}
+                  {backlog.data.skipped_no_phone ? ` Numarası gizli ${backlog.data.skipped_no_phone} kişi listeye girmedi.` : ''}{' '}
+                  Tek bir WhatsApp mesajı olarak gider; CRM'deki atamalar değişmez.
+                </p>
+              </div>
+              <button type="button" onClick={() => setBacklog(null)} className="rounded p-1 text-slate-400 hover:bg-slate-100">
+                <X className="h-4 w-4" />
+              </button>
+            </div>
+            <pre className="flex-1 overflow-y-auto whitespace-pre-wrap p-4 font-sans text-xs text-slate-700">
+              {backlog.data.text || ''}
+            </pre>
+            <div className="flex items-center justify-end gap-2 border-t border-slate-100 p-3">
+              {!backlog.data.teacher_has_phone ? (
+                <span className="mr-auto text-xs text-rose-600">Öğretmenin telefonu kayıtlı değil.</span>
+              ) : null}
+              <button
+                type="button"
+                onClick={() => setBacklog(null)}
+                className="rounded-lg border border-slate-200 px-3 py-1.5 text-xs text-slate-700 hover:bg-slate-50"
+              >
+                Vazgeç
+              </button>
+              <button
+                type="button"
+                disabled={busy != null || !backlog.data.count || !backlog.data.teacher_has_phone}
+                onClick={() => void sendBacklog()}
+                className="inline-flex items-center gap-1 rounded-lg bg-emerald-600 px-3 py-1.5 text-xs font-medium text-white hover:bg-emerald-700 disabled:opacity-50"
+              >
+                {busy === 'backlog-send' ? <Loader2 className="h-3.5 w-3.5 animate-spin" /> : <Send className="h-3.5 w-3.5" />}
+                WhatsApp'tan gönder
+              </button>
+            </div>
+          </div>
+        </div>
+      ) : null}
     </section>
   );
 }

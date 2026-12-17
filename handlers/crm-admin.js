@@ -205,6 +205,15 @@ export default async function handler(req, res) {
           const id = String(body.id || '').trim();
           if (!id) return res.status(400).json({ error: 'id_required' });
           await lib.deleteAdTeacherRoute(inst, id);
+        } else if (action === 'backlog_preview' || action === 'backlog_send') {
+          const id = String(body.id || '').trim();
+          if (!id) return res.status(400).json({ error: 'id_required' });
+          const r =
+            action === 'backlog_preview'
+              ? await lib.previewRouteBacklog(inst, id)
+              : await lib.sendRouteBacklog(inst, id);
+          if (r?.error) return res.status(400).json({ error: 'backlog_failed', message: r.error });
+          return res.status(200).json({ data: { backlog: r } });
         } else {
           return res.status(400).json({ error: 'unknown_action' });
         }
@@ -220,7 +229,7 @@ export default async function handler(req, res) {
         .from('crm_staff_alert_log')
         .select('id, user_id, summary, status, error, created_at')
         .eq('institution_id', inst)
-        .eq('event_type', lib.AD_TEACHER_EVENT)
+        .in('event_type', [lib.AD_TEACHER_EVENT, lib.BACKLOG_EVENT])
         .order('created_at', { ascending: false })
         .limit(30);
       return res.status(200).json({
