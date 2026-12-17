@@ -1,6 +1,6 @@
 import { supabaseAdmin } from './supabase-admin.js';
 import { insertWhatsAppAutomationLog } from './message-log.js';
-import { resolveVeliPhoneFromContract } from './taksit-whatsapp-notify.js';
+import { resolveVeliPhoneForSend } from './taksit-whatsapp-notify.js';
 import { paraBirimiLabel, resolveRowParaBirimi } from './parent-sign-defaults.js';
 import { sendAutomatedWhatsApp } from './whatsapp-outbound.js';
 import { metaWhatsAppConfigured } from './meta-whatsapp.js';
@@ -163,7 +163,7 @@ export async function notifyVeliSignReady({ contract, institution }) {
     return { ok: false, skipped: 'paused' };
   }
 
-  const phone = resolveVeliPhoneFromContract(contract);
+  const phone = await resolveVeliPhoneForSend(contract);
   if (!phone) {
     await insertWhatsAppAutomationLog({
       studentId: null,
