@@ -12,6 +12,14 @@ export default async function handler(req, res) {
 
   try {
     const result = await runStaffAlertsJob();
+    // Reklam → öğretmen yedeği (gece bekleyenler, kaçan / başarısız gönderimler). Personel bildirimi
+    // şalterinden bağımsızdır; yalnız tanımlı kural varsa çalışır.
+    try {
+      const { runAdTeacherRoutingJob } = await import('../api/_lib/crm-ad-teacher-routes.js');
+      result.ad_teacher = await runAdTeacherRoutingJob();
+    } catch (e) {
+      result.ad_teacher = { error: e instanceof Error ? e.message : String(e) };
+    }
     await recordCronRun({ jobKey: 'crm_staff_alerts', ok: true, detail: result }).catch(() => {});
     return res.status(200).json(result);
   } catch (e) {

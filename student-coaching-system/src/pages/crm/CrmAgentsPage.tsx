@@ -15,6 +15,7 @@ import CrmFollowUpRulesPanel from './CrmFollowUpRulesPanel';
 import CrmCannedRepliesPanel from './CrmCannedRepliesPanel';
 import CrmStaffAlertsPanel from './CrmStaffAlertsPanel';
 import CrmShiftsPanel from './CrmShiftsPanel';
+import CrmAdTeacherRoutesPanel from './CrmAdTeacherRoutesPanel';
 
 type AgentRow = {
   id: string;
@@ -146,6 +147,7 @@ export default function CrmAgentsPage() {
           <CrmFollowUpRulesPanel />
           <CrmShiftsPanel agents={agents} />
           <CrmStaffAlertsPanel />
+          <CrmAdTeacherRoutesPanel />
           <CrmCannedRepliesPanel />
         </div>
       ) : (
