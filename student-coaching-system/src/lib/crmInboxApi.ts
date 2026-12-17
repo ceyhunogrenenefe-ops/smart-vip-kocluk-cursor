@@ -666,6 +666,43 @@ export function crmAdminStaffAlerts(body?: Record<string, unknown>) {
     : adminGet<{ data: CrmStaffAlerts }>('staff_alerts');
 }
 
+/** Reklam → öğretmen yönlendirmesi */
+export type CrmAdTeacherRoute = {
+  id: string;
+  match_type: 'ad_id' | 'headline' | 'web';
+  match_value: string;
+  label: string | null;
+  teacher_user_id: string;
+  teacher_name?: string;
+  notify_whatsapp: boolean;
+  assign_to_teacher: boolean;
+  is_active: boolean;
+  created_at: string;
+};
+
+export type CrmAdTeacherRoutesData = {
+  gateway_connected: boolean;
+  gateway_status: string | null;
+  routes: CrmAdTeacherRoute[];
+  teachers: Array<{ id: string; name: string; has_phone: boolean; has_crm: boolean }>;
+  ads: Array<{ ad_id: string; headline: string; channels: string[]; count: number; last_at: string }>;
+  log: Array<{
+    id: string;
+    user_id: string;
+    teacher_name: string;
+    summary: string | null;
+    status: string;
+    error: string | null;
+    created_at: string;
+  }>;
+};
+
+export function crmAdminAdTeacherRoutes(body?: Record<string, unknown>) {
+  return body
+    ? adminPost<{ data: CrmAdTeacherRoutesData }>('ad_teacher_routes', body)
+    : adminGet<{ data: CrmAdTeacherRoutesData }>('ad_teacher_routes');
+}
+
 /** Vardiya (nöbet) — kim hangi gün/saat görevde */
 export type CrmShift = {
   id: string;

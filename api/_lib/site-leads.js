@@ -354,6 +354,16 @@ export async function ingestSiteLead(raw) {
     leadInboundChannel: 'website'
   });
 
+  // Reklam → öğretmen: web formu kuralı (ör. Google reklam sayfası) varsa öğretmene bildirilir
+  if (result?.lead_id && !result?.skipped) {
+    try {
+      const { routeWebLead } = await import('./crm-ad-teacher-routes.js');
+      await routeWebLead(result.lead_id);
+    } catch (e) {
+      console.warn('[site-leads] reklam → öğretmen:', e instanceof Error ? e.message : e);
+    }
+  }
+
   return {
     ok: true,
     skipped: Boolean(result?.skipped),

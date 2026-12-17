@@ -1,0 +1,547 @@
+/**
+ * Reklam → öğretmen yönlendirmesi.
+ *
+ * Yönetici CRM'de "şu reklamdan gelen aday → şu öğretmen" kuralı tanımlar.
+ * O reklamdan yeni bir aday gelince:
+ *   - öğretmene WhatsApp'tan (süper admin QR hattı, ücretsiz) aday bilgisiyle mesaj gider;
+ *   - kural "CRM'de öğretmene ata" diyorsa aday + sohbet o öğretmene atanır (öğretmenin CRM erişimi varsa).
+ * Aday her durumda genel gelen kutusunda görünmeye devam eder.
+ *
+ * Eşleşme türleri:
+ *   ad_id    → Meta reklam kimliği birebir (Click-to-WhatsApp / Instagram reklamı)
+ *   headline → reklam başlığı şu metni içerir (aynı başlıklı yeni reklamları da yakalar)
+ *   web      → web formu sayfa adresi / kampanya bilgisi şu metni içerir (Google reklamı, ör. gad_campaignid=…)
+ *
+ * Tekrar gönderim yok: her aday + öğretmen için crm_staff_alert_log'a tek kayıt (dedupe_key UNIQUE).
+ * Gece 23:00–08:00 arası mesaj bekletilir; 5 dakikalık zamanlanmış görev sabah 08:00'de gönderir.
+ */
+import { supabaseAdmin } from './supabase-admin.js';
+import { foldTr } from './turkish-search.js';
+import { normalizePhoneToE164 } from './phone-whatsapp.js';
+
+export const AD_TEACHER_EVENT = 'ad_teacher';
+export const MATCH_TYPES = new Set(['ad_id', 'headline', 'web']);
+export const AD_TEACHER_QUIET_START = 23;
+export const AD_TEACHER_QUIET_END = 8;
+/** Zamanlanmış görev bu kadar geriye bakar (gece bekleyenler sabah gider) */
+export const LOOKBACK_MS = 14 * 60 * 60 * 1000;
+/** Başarısız gönderim bu süre içinde yeniden denenir */
+export const RETRY_WINDOW_MS = 60 * 60 * 1000;
+const CRM_BASE = 'https://www.dersonlinevipkocluk.com';
+const WEB_SOURCES = new Set(['website_form_ad', 'website_form']);
+
+/* ───────────── Saf yardımcılar (test edilir) ───────────── */
+
+export function istanbulHourOf(now = Date.now()) {
+  return (
+    Number(
+      new Intl.DateTimeFormat('en-GB', { timeZone: 'Europe/Istanbul', hour: '2-digit', hour12: false }).format(new Date(now))
+    ) % 24
+  );
+}
+
+export function isAdTeacherQuietHour(now = Date.now()) {
+  const h = istanbulHourOf(now);
+  return h >= AD_TEACHER_QUIET_START || h < AD_TEACHER_QUIET_END;
+}
+
+/** Sohbetin reklam bilgisinden eşleşme için gereken alanlar */
+export function adInfoFromConversation(conv) {
+  const d = conv?.ad_source_data && typeof conv.ad_source_data === 'object' ? conv.ad_source_data : {};
+  const adId = String(d.ad_id || d.source_id || '').trim();
+  const headline = String(d.headline || '').trim();
+  return { adId, headline, isAd: Boolean(adId || d.ctwa_clid || d.campaign_id) };
+}
+
+/** Bir kural bu reklam/form ile eşleşiyor mu */
+export function routeMatches(route, { adId = '', headline = '', webText = '', createdAt = null } = {}) {
+  if (!route || route.is_active === false) return false;
+  // Kural, tanımlandığı andan sonra gelen adaylara uygulanır (eski adaylara toplu mesaj gitmesin)
+  if (createdAt && route.created_at && new Date(createdAt).getTime() < new Date(route.created_at).getTime()) return false;
+  const value = String(route.match_value || '').trim();
+  if (!value) return false;
+  if (route.match_type === 'ad_id') return Boolean(adId) && adId === value;
+  if (route.match_type === 'headline') return Boolean(headline) && foldTr(headline).includes(foldTr(value));
+  if (route.match_type === 'web') return Boolean(webText) && foldTr(webText).includes(foldTr(value));
+  return false;
+}
+
+/**
+ * Eşleşen kurallar: aynı öğretmen bir kez. Reklam kimliği kuralı başlık kuralından önce gelir.
+ */
+export function pickRoutes(routes, info) {
+  const order = { ad_id: 0, headline: 1, web: 2 };
+  const hits = (routes || [])
+    .filter((r) => routeMatches(r, info))
+    .sort((a, b) => (order[a.match_type] ?? 9) - (order[b.match_type] ?? 9));
+  const seen = new Set();
+  return hits.filter((r) => {
+    const k = String(r.teacher_user_id);
+    if (seen.has(k)) return false;
+    seen.add(k);
+    return true;
+  });
+}
+
+export function displayPhoneTr(raw) {
+  const d = String(raw || '').replace(/\D/g, '');
+  const n = d.startsWith('90') ? d.slice(2) : d.startsWith('0') ? d.slice(1) : d;
+  return n.length === 10 ? `0${n.slice(0, 3)} ${n.slice(3, 6)} ${n.slice(6, 8)} ${n.slice(8)}` : String(raw || '').trim();
+}
+
+/** "Merve Yurdakul" → "Merve Hocam" */
+export function teacherSalutation(name) {
+  const first = String(name || '').trim().split(/\s+/)[0] || '';
+  if (!first) return 'Hocam';
+  const pretty = first.charAt(0).toLocaleUpperCase('tr-TR') + first.slice(1).toLocaleLowerCase('tr-TR');
+  return `${pretty} Hocam`;
+}
+
+function oneLine(s, max) {
+  return String(s ?? '')
+    .replace(/\s+/g, ' ')
+    .trim()
+    .slice(0, max);
+}
+
+/** Öğretmene giden WhatsApp metni */
+export function buildTeacherMessage({ teacherName, contactName, studentName, phone, grade, adLabel, channel, snippet, link }) {
+  const lines = [
+    `${teacherSalutation(teacherName)}, merhaba.`,
+    'Özel ders isteyen bir öğrencimiz var. Lütfen öğrencimizle hemen iletişim kurunuz ve ardından CRM sistemine bilgiyi acil olarak giriniz.',
+    ''
+  ];
+  const who = oneLine(contactName, 60);
+  const student = oneLine(studentName, 60);
+  if (who) lines.push(`👤 ${who}${student && student !== who ? ` (öğrenci: ${student})` : ''}`);
+  else if (student) lines.push(`👤 Öğrenci: ${student}`);
+  if (phone) lines.push(`📞 ${displayPhoneTr(phone)}`);
+  if (grade) lines.push(`🎓 ${oneLine(grade, 40)}`);
+  if (adLabel) lines.push(`📣 Reklam: ${oneLine(adLabel, 80)}${channel ? ` (${channel})` : ''}`);
+  const msg = oneLine(snippet, 160);
+  if (msg) lines.push(`💬 "${msg}"`);
+  if (link) lines.push('', `CRM: ${link}`);
+  return lines.join('\n');
+}
+
+const CHANNEL_TR = { whatsapp: 'WhatsApp', instagram: 'Instagram', facebook: 'Facebook', website: 'Web formu' };
+
+/* ───────────── Veritabanı ───────────── */
+
+export async function listAdTeacherRoutes(institutionId, { activeOnly = false } = {}) {
+  let q = supabaseAdmin
+    .from('crm_ad_teacher_routes')
+    .select('*')
+    .eq('institution_id', String(institutionId))
+    .order('created_at', { ascending: true });
+  if (activeOnly) q = q.eq('is_active', true);
+  const { data, error } = await q;
+  if (error) {
+    // Tablo henüz oluşturulmadıysa akış bozulmasın
+    if (/crm_ad_teacher_routes/.test(String(error.message || ''))) return [];
+    throw error;
+  }
+  return data || [];
+}
+
+export async function saveAdTeacherRoute(institutionId, input, actorId = null) {
+  const matchType = String(input.match_type || '').trim();
+  const matchValue = String(input.match_value || '').trim().slice(0, 300);
+  const teacher = String(input.teacher_user_id || '').trim();
+  if (!MATCH_TYPES.has(matchType)) return { error: 'Eşleşme türü geçersiz' };
+  if (!matchValue) return { error: 'Reklam / sayfa bilgisi boş olamaz' };
+  if (!teacher) return { error: 'Öğretmen seçin' };
+  const row = {
+    institution_id: String(institutionId),
+    match_type: matchType,
+    match_value: matchValue,
+    label: String(input.label || '').trim().slice(0, 200) || null,
+    teacher_user_id: teacher,
+    notify_whatsapp: input.notify_whatsapp !== false,
+    assign_to_teacher: input.assign_to_teacher === true,
+    is_active: input.is_active !== false,
+    updated_at: new Date().toISOString()
+  };
+  const id = String(input.id || '').trim();
+  if (id) {
+    const { error } = await supabaseAdmin
+      .from('crm_ad_teacher_routes')
+      .update(row)
+      .eq('id', id)
+      .eq('institution_id', String(institutionId));
+    if (error) throw error;
+    return { id };
+  }
+  const { data, error } = await supabaseAdmin
+    .from('crm_ad_teacher_routes')
+    .insert({ ...row, created_by: actorId })
+    .select('id')
+    .single();
+  if (error) throw error;
+  return { id: data.id };
+}
+
+export async function deleteAdTeacherRoute(institutionId, id) {
+  const { error } = await supabaseAdmin
+    .from('crm_ad_teacher_routes')
+    .delete()
+    .eq('id', String(id))
+    .eq('institution_id', String(institutionId));
+  if (error) throw error;
+}
+
+/** Öğretmen seçimi: aktif öğretmen / koç rolündeki herkes (telefon + CRM erişimi bilgisiyle) */
+export async function listRoutableTeachers(institutionId) {
+  const { data: users } = await supabaseAdmin
+    .from('users')
+    .select('id, name, role, roles, phone, institution_id, is_active')
+    .eq('is_active', true)
+    .limit(2000);
+  const inst = String(institutionId || '');
+  const list = (users || []).filter((u) => {
+    const roles = new Set([String(u.role || ''), ...(Array.isArray(u.roles) ? u.roles.map(String) : [])]);
+    if (!roles.has('teacher') && !roles.has('coach')) return false;
+    const ui = String(u.institution_id || '').trim();
+    return !inst || !ui || ui === inst;
+  });
+  const ids = list.map((u) => String(u.id));
+  const { data: assigns } = ids.length
+    ? await supabaseAdmin.from('crm_user_assignments').select('user_id, is_active').in('user_id', ids)
+    : { data: [] };
+  const crm = new Set((assigns || []).filter((a) => a.is_active !== false).map((a) => String(a.user_id)));
+  return list
+    .map((u) => ({
+      id: String(u.id),
+      name: u.name || 'İsimsiz',
+      has_phone: Boolean(normalizePhoneToE164(u.phone || '')),
+      has_crm: crm.has(String(u.id))
+    }))
+    .sort((a, b) => a.name.localeCompare(b.name, 'tr'));
+}
+
+/** Seçim ekranı: son 60 günde aday getiren reklamlar (kimlik + başlık + sayı) */
+export async function listRecentAds(institutionId, { days = 60 } = {}) {
+  const since = new Date(Date.now() - days * 24 * 60 * 60 * 1000).toISOString();
+  const { data } = await supabaseAdmin
+    .from('crm_conversations')
+    .select('channel, ad_source_data, created_at')
+    .eq('institution_id', String(institutionId))
+    .eq('origin', 'ad')
+    .gte('created_at', since)
+    .order('created_at', { ascending: false })
+    .limit(5000);
+  const byId = new Map();
+  for (const c of data || []) {
+    const { adId, headline } = adInfoFromConversation(c);
+    if (!adId) continue;
+    const cur = byId.get(adId) || { ad_id: adId, headlines: new Map(), channels: new Set(), count: 0, last_at: c.created_at };
+    cur.count += 1;
+    if (headline) cur.headlines.set(headline, (cur.headlines.get(headline) || 0) + 1);
+    if (c.channel) cur.channels.add(c.channel);
+    byId.set(adId, cur);
+  }
+  return [...byId.values()]
+    .map((a) => ({
+      ad_id: a.ad_id,
+      // En sık görülen başlık (WhatsApp'ta çoğu zaman reklam metni, bazen sayfa adı)
+      headline: [...a.headlines.entries()].sort((x, y) => y[1] - x[1])[0]?.[0] || '',
+      channels: [...a.channels],
+      count: a.count,
+      last_at: a.last_at
+    }))
+    .sort((x, y) => y.count - x.count)
+    .slice(0, 80);
+}
+
+async function loadTeacher(userId) {
+  const { data: user } = await supabaseAdmin
+    .from('users')
+    .select('id, name, phone, is_active')
+    .eq('id', String(userId))
+    .maybeSingle();
+  if (!user || user.is_active === false) return null;
+  const { data: assign } = await supabaseAdmin
+    .from('crm_user_assignments')
+    .select('user_id, is_active')
+    .eq('user_id', String(userId))
+    .maybeSingle();
+  return {
+    id: String(user.id),
+    name: user.name || '',
+    phone: normalizePhoneToE164(user.phone || ''),
+    hasCrm: Boolean(assign && assign.is_active !== false)
+  };
+}
+
+async function loadLead(leadId) {
+  if (!leadId) return null;
+  const { data } = await supabaseAdmin
+    .from('registration_leads')
+    .select(
+      'id, institution_id, full_name, parent_full_name, phone, normalized_phone, grade_program, interested_package, source, notes, last_inbound_snippet, is_internal, deleted_at, created_at'
+    )
+    .eq('id', String(leadId))
+    .maybeSingle();
+  return data || null;
+}
+
+async function gradeLabel(code) {
+  if (!code || code === 'unspecified') return '';
+  try {
+    const { GRADE_PROGRAM_LABELS } = await import('./registration-tracking-utils.js');
+    return GRADE_PROGRAM_LABELS[code] || code;
+  } catch {
+    return code;
+  }
+}
+
+/**
+ * Tek aday için yönlendirme. Kayıt anahtarı: ad_teacher:<lead|conv>:<öğretmen>.
+ * @returns {Promise<Array<{ teacher: string, status: string, error?: string }>>}
+ */
+async function routeOne({ institutionId, key, info, routes, lead, conversation, now }) {
+  const matched = pickRoutes(routes, info);
+  if (!matched.length) return [];
+  const results = [];
+  for (const route of matched) {
+    const teacher = await loadTeacher(route.teacher_user_id);
+    if (!teacher) {
+      results.push({ teacher: route.teacher_user_id, status: 'skipped', error: 'teacher_inactive' });
+      continue;
+    }
+
+    // İsteğe bağlı CRM ataması (yalnız CRM erişimi olan öğretmene; bir kez)
+    if (route.assign_to_teacher && teacher.hasCrm) {
+      await assignOnce({ lead, conversation, teacherId: teacher.id });
+    }
+
+    if (route.notify_whatsapp === false) {
+      results.push({ teacher: teacher.id, status: 'skipped', error: 'notify_off' });
+      continue;
+    }
+    if (isAdTeacherQuietHour(now)) {
+      results.push({ teacher: teacher.id, status: 'deferred', error: 'quiet_hours' });
+      continue;
+    }
+    results.push(await sendTeacherWhatsApp({ institutionId, key, teacher, route, info, lead, conversation, now }));
+  }
+  return results;
+}
+
+/** Atama: sohbet ve aday öğretmene geçer. Aynı aday için yalnız ilk yönlendirmede yapılır. */
+async function assignOnce({ lead, conversation, teacherId }) {
+  const marker = `ad_teacher_assign:${conversation?.id ? `conv:${conversation.id}` : `lead:${lead?.id}`}`;
+  const { error } = await supabaseAdmin.from('crm_staff_alert_log').insert({
+    institution_id: lead?.institution_id || conversation?.institution_id || null,
+    user_id: teacherId,
+    event_type: 'ad_teacher_assign',
+    dedupe_key: marker,
+    summary: 'Reklam kuralıyla öğretmene atandı',
+    status: 'sent'
+  });
+  if (error) return; // daha önce atanmış (ya da elle değiştirilmiş) → dokunma
+  if (lead?.id) {
+    await supabaseAdmin.from('registration_leads').update({ assigned_user_id: teacherId }).eq('id', lead.id);
+    await supabaseAdmin.from('crm_conversations').update({ assigned_user_id: teacherId }).eq('lead_id', lead.id);
+  } else if (conversation?.id) {
+    await supabaseAdmin.from('crm_conversations').update({ assigned_user_id: teacherId }).eq('id', conversation.id);
+  }
+}
+
+async function sendTeacherWhatsApp({ institutionId, key, teacher, route, info, lead, conversation, now }) {
+  if (!teacher.phone) return { teacher: teacher.id, status: 'skipped', error: 'teacher_no_phone' };
+  const dedupeKey = `ad_teacher:${key}:${teacher.id}`;
+  const contactName = lead?.parent_full_name || conversation?.contact_name || lead?.full_name || '';
+  const adLabel = route.label || info.headline || (route.match_type === 'web' ? 'Web formu' : route.match_value);
+  const channel = CHANNEL_TR[conversation?.channel] || (info.webText ? 'Web formu' : '');
+  const link = teacher.hasCrm
+    ? conversation?.id
+      ? `${CRM_BASE}/crm/inbox?c=${encodeURIComponent(conversation.id)}`
+      : `${CRM_BASE}/crm`
+    : '';
+  const text = buildTeacherMessage({
+    teacherName: teacher.name,
+    contactName,
+    studentName: lead?.full_name && lead.full_name !== contactName ? lead.full_name : '',
+    phone: lead?.phone || lead?.normalized_phone || (conversation?.channel === 'whatsapp' ? conversation?.contact_identifier : ''),
+    grade: await gradeLabel(lead?.grade_program),
+    adLabel,
+    channel,
+    snippet: info.snippet || lead?.last_inbound_snippet || conversation?.last_message_preview || '',
+    link
+  });
+
+  // Önce kayıt (UNIQUE) → aynı aday aynı öğretmene iki kez gitmez. Başarısız kayıt 1 saat içinde yeniden denenir.
+  let logId = null;
+  const { data: ins, error: insErr } = await supabaseAdmin
+    .from('crm_staff_alert_log')
+    .insert({
+      institution_id: institutionId,
+      user_id: teacher.id,
+      event_type: AD_TEACHER_EVENT,
+      dedupe_key: dedupeKey,
+      to_phone: teacher.phone,
+      summary: `${contactName || 'Aday'} — ${adLabel}`.slice(0, 300),
+      status: 'pending'
+    })
+    .select('id')
+    .single();
+  if (insErr) {
+    if (String(insErr.code) !== '23505') return { teacher: teacher.id, status: 'failed', error: insErr.message };
+    const { data: prev } = await supabaseAdmin
+      .from('crm_staff_alert_log')
+      .select('id, status, created_at')
+      .eq('dedupe_key', dedupeKey)
+      .maybeSingle();
+    const retryable =
+      prev?.status === 'failed' && now - new Date(prev.created_at).getTime() < RETRY_WINDOW_MS;
+    if (!retryable) return { teacher: teacher.id, status: 'duplicate' };
+    // Yarış olmasın: yalnız hâlâ "failed" ise bu çağrı üstlenir
+    const { data: claimed } = await supabaseAdmin
+      .from('crm_staff_alert_log')
+      .update({ status: 'pending', error: null })
+      .eq('id', prev.id)
+      .eq('status', 'failed')
+      .select('id');
+    if (!claimed?.length) return { teacher: teacher.id, status: 'duplicate' };
+    logId = prev.id;
+  } else {
+    logId = ins.id;
+  }
+
+  try {
+    const { sendCrmGatewayText } = await import('./crm-gateway-send.js');
+    const sent = await sendCrmGatewayText({ phone: teacher.phone, message: text });
+    if (!sent.ok) throw new Error(sent.error || 'gateway_send_failed');
+    await supabaseAdmin
+      .from('crm_staff_alert_log')
+      .update({ status: 'sent', meta_message_id: sent.sid || null, error: null })
+      .eq('id', logId);
+    return { teacher: teacher.id, status: 'sent' };
+  } catch (e) {
+    const msg = e instanceof Error ? e.message : String(e);
+    await supabaseAdmin.from('crm_staff_alert_log').update({ status: 'failed', error: msg.slice(0, 500) }).eq('id', logId);
+    return { teacher: teacher.id, status: 'failed', error: msg };
+  }
+}
+
+/** Lead'in web formu metni (sayfa adresi, kampanya, paket) */
+export function webTextOfLead(lead) {
+  if (!lead || !WEB_SOURCES.has(String(lead.source || ''))) return '';
+  return [lead.notes, lead.interested_package].filter(Boolean).join(' ');
+}
+
+/**
+ * Gelen kutusu: yeni reklam sohbeti (ya da reklam bilgisiyle gelen mesaj) sonrası çağrılır.
+ * Hata akışı bozmaz.
+ */
+export async function routeAdConversation(conversation, { snippet = '', now = Date.now(), adClickAt = null } = {}) {
+  try {
+    if (!conversation?.id || conversation.is_internal) return [];
+    const info = adInfoFromConversation(conversation);
+    if (!info.isAd) return [];
+    const inst = String(conversation.institution_id || '');
+    const routes = await listAdTeacherRoutes(inst, { activeOnly: true });
+    if (!routes.length) return [];
+    const lead = await loadLead(conversation.lead_id);
+    if (lead?.is_internal || lead?.deleted_at) return [];
+    return await routeOne({
+      institutionId: inst,
+      // Sohbet anahtarı sabit: ilk anda aday kartı henüz bağlı olmasa da yedek görev aynı kaydı bulur
+      key: `conv:${conversation.id}`,
+      // Eski bir sohbet yeni bir reklama tıkladıysa tıklama anı esas alınır
+      info: { ...info, snippet, createdAt: adClickAt || conversation.created_at || null },
+      routes,
+      lead,
+      conversation,
+      now
+    });
+  } catch (e) {
+    console.warn('[ad-teacher] sohbet:', e instanceof Error ? e.message : e);
+    return [];
+  }
+}
+
+/** Web formu (Google / Meta reklam sayfası) adayı */
+export async function routeWebLead(leadId, { now = Date.now() } = {}) {
+  try {
+    const lead = await loadLead(leadId);
+    if (!lead || lead.is_internal || lead.deleted_at) return [];
+    const webText = webTextOfLead(lead);
+    if (!webText) return [];
+    const routes = (await listAdTeacherRoutes(lead.institution_id, { activeOnly: true })).filter((r) => r.match_type === 'web');
+    if (!routes.length) return [];
+    return await routeOne({
+      institutionId: String(lead.institution_id),
+      key: `lead:${lead.id}`,
+      info: { webText, snippet: lead.last_inbound_snippet || '', createdAt: lead.created_at },
+      routes,
+      lead,
+      conversation: null,
+      now
+    });
+  } catch (e) {
+    console.warn('[ad-teacher] web formu:', e instanceof Error ? e.message : e);
+    return [];
+  }
+}
+
+/**
+ * 5 dakikalık yedek: son 14 saatte gelen reklam adaylarını tarar.
+ * Anında gönderim kaçtıysa, gece bekletildiyse ya da gönderim başarısız olduysa burada gider.
+ */
+export async function runAdTeacherRoutingJob({ now = Date.now() } = {}) {
+  const out = { institutions: 0, sent: 0, failed: 0, deferred: 0, checked: 0 };
+  const { data: rows, error } = await supabaseAdmin
+    .from('crm_ad_teacher_routes')
+    .select('institution_id')
+    .eq('is_active', true);
+  if (error) return { ...out, note: 'routes_table_missing' };
+  const insts = [...new Set((rows || []).map((r) => String(r.institution_id)))];
+  const since = new Date(now - LOOKBACK_MS).toISOString();
+  const tally = (list) => {
+    for (const r of list) {
+      if (r.status === 'sent') out.sent += 1;
+      else if (r.status === 'failed') out.failed += 1;
+      else if (r.status === 'deferred') out.deferred += 1;
+    }
+  };
+
+  for (const inst of insts) {
+    out.institutions += 1;
+    const routes = await listAdTeacherRoutes(inst, { activeOnly: true });
+    if (!routes.length) continue;
+
+    const { data: convs } = await supabaseAdmin
+      .from('crm_conversations')
+      .select('id, institution_id, channel, contact_name, contact_identifier, lead_id, ad_source_data, last_message_preview, is_internal, created_at')
+      .eq('institution_id', inst)
+      .eq('origin', 'ad')
+      .eq('is_internal', false)
+      .gte('created_at', since)
+      .limit(300);
+    for (const c of convs || []) {
+      const info = { ...adInfoFromConversation(c), createdAt: c.created_at };
+      if (!pickRoutes(routes, info).length) continue;
+      out.checked += 1;
+      tally(await routeAdConversation(c, { snippet: c.last_message_preview || '', now }));
+    }
+
+    if (routes.some((r) => r.match_type === 'web')) {
+      const { data: leads } = await supabaseAdmin
+        .from('registration_leads')
+        .select('id')
+        .eq('institution_id', inst)
+        .in('source', [...WEB_SOURCES])
+        .eq('is_internal', false)
+        .is('deleted_at', null)
+        .gte('created_at', since)
+        .limit(300);
+      for (const l of leads || []) {
+        out.checked += 1;
+        tally(await routeWebLead(l.id, { now }));
+      }
+    }
+  }
+  return out;
+}

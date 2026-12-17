@@ -191,6 +191,50 @@ export default async function handler(req, res) {
       });
     }
 
+    // Reklam → öğretmen yönlendirmesi (WhatsApp bildirimi + isteğe bağlı CRM ataması)
+    if (op === 'ad_teacher_routes') {
+      const inst = String(body.institution_id || req.query?.institution_id || actor.institution_id || '').trim() || PLATFORM_PRIMARY_INSTITUTION_ID;
+      const lib = await import('../api/_lib/crm-ad-teacher-routes.js');
+      const { crmGatewayStatus } = await import('../api/_lib/crm-gateway-send.js');
+      if (req.method === 'POST') {
+        const action = String(body.action || '').trim();
+        if (action === 'save') {
+          const r = await lib.saveAdTeacherRoute(inst, body.route || {}, actor.sub);
+          if (r?.error) return res.status(400).json({ error: 'invalid', message: r.error });
+        } else if (action === 'delete') {
+          const id = String(body.id || '').trim();
+          if (!id) return res.status(400).json({ error: 'id_required' });
+          await lib.deleteAdTeacherRoute(inst, id);
+        } else {
+          return res.status(400).json({ error: 'unknown_action' });
+        }
+      }
+      const [routes, teachers, ads, gateway] = await Promise.all([
+        lib.listAdTeacherRoutes(inst),
+        lib.listRoutableTeachers(inst),
+        lib.listRecentAds(inst),
+        crmGatewayStatus().catch(() => ({ connected: false, status: 'error' }))
+      ]);
+      const teacherById = Object.fromEntries(teachers.map((t) => [t.id, t]));
+      const { data: log } = await supabaseAdmin
+        .from('crm_staff_alert_log')
+        .select('id, user_id, summary, status, error, created_at')
+        .eq('institution_id', inst)
+        .eq('event_type', lib.AD_TEACHER_EVENT)
+        .order('created_at', { ascending: false })
+        .limit(30);
+      return res.status(200).json({
+        data: {
+          gateway_connected: Boolean(gateway.connected),
+          gateway_status: gateway.status || null,
+          routes: routes.map((r) => ({ ...r, teacher_name: teacherById[String(r.teacher_user_id)]?.name || '' })),
+          teachers,
+          ads,
+          log: (log || []).map((l) => ({ ...l, teacher_name: teacherById[String(l.user_id)]?.name || '' }))
+        }
+      });
+    }
+
     // FAZ 7 — personel WhatsApp bildirimi (resmî Meta şablonu)
     if (op === 'staff_alerts') {
       const inst = String(body.institution_id || req.query?.institution_id || actor.institution_id || '').trim() || PLATFORM_PRIMARY_INSTITUTION_ID;

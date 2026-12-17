@@ -566,6 +566,21 @@ export async function upsertCrmMessage({
     }
   }
 
+  // Reklam → öğretmen: kural tanımlı reklamdan gelen yeni aday öğretmene WhatsApp ile bildirilir
+  const hasAdReferral =
+    adSourceData && typeof adSourceData === 'object' && ('ad_id' in adSourceData || 'source_id' in adSourceData);
+  if (direction === 'inbound' && !conversation.is_internal && (isNewConversation || hasAdReferral)) {
+    try {
+      const { routeAdConversation } = await import('./crm-ad-teacher-routes.js');
+      await routeAdConversation(conversation, {
+        snippet: body,
+        adClickAt: hasAdReferral && !isNewConversation ? now : null
+      });
+    } catch (e) {
+      console.warn('[crm-inbox] reklam → öğretmen:', e instanceof Error ? e.message : e);
+    }
+  }
+
   const resolvedSenderType = senderType || (direction === 'outbound' ? 'agent' : 'lead');
 
   const idCol = await resolveCrmMessageIdColumn();
