@@ -1,12 +1,25 @@
 import React, { useMemo, useState } from 'react';
-import { AlertTriangle, Ban, Link2, Loader2, Pencil, Plus, Repeat, Sparkles, Trash2, X } from 'lucide-react';
+import { AlertTriangle, Ban, Check, Link2, Loader2, Pencil, Plus, Repeat, Sparkles, Trash2, Users, X } from 'lucide-react';
 import { toast } from 'sonner';
 import { apiFetch } from '../../lib/session';
 import type { Ders, Durum, Mesgul, Satir } from './YaziliProgramPage';
-import { ortakIptal, ortakNotu, ortakOlustur, ortakTasi, siniftakiBaglar } from './ortak';
+import { bagliSiniflar, ortakIptal, ortakNotu, ortakOlustur, ortakTasi } from './ortak';
+import {
+  birlesikEsler,
+  birlesikHaritasi,
+  hedefPlani,
+  ogretmeninDigerDersleri,
+  ortaklarlaDurum,
+  ortaklarSor,
+  saat5,
+  sinifListesi,
+  siniflaraBirlestir,
+  type BirlestirSonuc
+} from './dersBirlestir';
+import { seviye } from './birlestirme';
 import { etutMu } from './oturumIslem';
 import { cakismalar } from './cakisma';
-import { atlananYaz, haftalaraEkle, seriEsleri, seriyeUygula, seriyiIptalEt, sonrakiHaftalar, type SeriKapsam, type TekrarSonuc } from './tekrar';
+import { atlananYaz, gunEkle, haftalaraEkle, seriEsleri, seriyeUygula, seriyiIptalEt, sonrakiHaftalar, type SeriKapsam, type TekrarSonuc } from './tekrar';
 import ProgramCizelgesi from './ProgramCizelgesi';
 import SinifBirlestir from './SinifBirlestir';
 
@@ -94,6 +107,7 @@ export default function SinifProgrami({
   const [iptalEdilen, setIptalEdilen] = useState<string | null>(null);
   const [birlestirAcik, setBirlestirAcik] = useState(false);
   const tumSiniflar = sinifId === 'all';
+  const ortaklar = useMemo(() => birlesikHaritasi(durum), [durum]);
 
   const oturumlar = useMemo(
     () => (durum.sessions as Oturum[]).filter((s) => s.id && s.lesson_date && (tumSiniflar ? false : s.class_id === sinifId)),
@@ -107,7 +121,8 @@ export default function SinifProgrami({
     if (!window.confirm(`${gunEtiketi(o.lesson_date)} ${o.start_time} ${o.subject} dersi iptal edilsin mi?\nÖğrenciler bu dersi artık görmez.`)) return;
     setIptalEdilen(o.id);
     try {
-      const s = await ortakIptal(durum, o);
+      const d = ortaklarSor(durum, o, sinifAd, 'iptal', bagliSiniflar(durum, o.class_id, o.lesson_date));
+      const s = await ortakIptal(d, o);
       toast.success(`Ders iptal edildi.${ortakNotu(s, sinifAd)}`);
       await yenile();
     } catch (e) {
@@ -246,6 +261,11 @@ export default function SinifProgrami({
                           <span className="block text-xs text-slate-500">
                             {o.teacher_id ? ogretmenAd.get(o.teacher_id) || 'Öğretmen' : 'Öğretmen yok'}
                           </span>
+                          {ortaklar.get(o.id)?.length ? (
+                            <span className="mt-0.5 inline-flex items-center gap-1 rounded-full bg-sky-100 px-2 text-xs font-semibold text-sky-800">
+                              <Link2 className="h-3 w-3" /> Ortak ders: {sinifListesi(ortaklar.get(o.id) || [], sinifAd)}
+                            </span>
+                          ) : null}
                           {s.map((m) => (
                             <span key={m} className="mt-0.5 flex items-center gap-1 text-xs text-red-700">
                               <AlertTriangle className="h-3.5 w-3.5 shrink-0" /> {m}
@@ -425,12 +445,97 @@ function OturumPenceresi({
   }, [durum.rows, durum.sessions, sinifId]);
 
   const gecerli = /^\d{4}-\d{2}-\d{2}$/.test(tarih) && dk(bit) > dk(bas) && ders.trim().length > 0;
+
+  // ---- Ders bazında birleştirme (ortak ders) ----
+  const etkinOgretmen = (ogretmen || o?.teacher_id || null) as string | null;
+  /** Bu dersle zaten ortak olan sınıflar (bağlı sınıflar hariç: onlar zaten birlikte değişir) */
+  const bagliler = useMemo(() => (o ? bagliSiniflar(durum, sinifId, o.lesson_date) : []), [durum, o, sinifId]);
+  const esDersleri = useMemo(() => (o ? birlesikEsler(durum, o).filter((s) => !bagliler.includes(s.class_id)) : []), [durum, o, bagliler]);
+  const esSiniflar = useMemo(() => [...new Set(esDersleri.map((s) => s.class_id))], [esDersleri]);
+  /** Ortak sınıflardaki eş derse de uygula (varsayılan: evet) */
+  const [esUygula, setEsUygula] = useState(true);
+  /** Bu dersin ortak ders olarak konacağı diğer sınıflar */
+  const [hedefSiniflar, setHedefSiniflar] = useState<string[]>([]);
+  const [birlestirAcik, setBirlestirAcik] = useState(false);
+  /** Birleştirmenin uygulanacağı tarihler (seçili hafta kapsamına göre) */
+  const hedefTarihler = useMemo(() => {
+    if (!/^\d{4}-\d{2}-\d{2}$/.test(tarih)) return [] as string[];
+    if (kapsam === 'tek') return [tarih];
+    if (o && kapsam === 'sonraki') return [tarih, ...[...esler.keys()].map((k) => gunEkle(tarih, 7 * k)).filter((t) => t <= bitis)];
+    return [tarih, ...sonrakiler];
+  }, [tarih, kapsam, o, esler, bitis, sonrakiler]);
+  const hedefPlanlari = useMemo(
+    () =>
+      gecerli && etkinOgretmen
+        ? hedefSiniflar.map((c) => ({
+            c,
+            plan: hedefPlani(durum, c, { teacher_id: etkinOgretmen, subject: ders.trim(), start_time: bas, end_time: bit }, hedefTarihler)
+          }))
+        : [],
+    [gecerli, etkinOgretmen, hedefSiniflar, durum, ders, bas, bit, hedefTarihler]
+  );
+  /** Kontrol için: birlikte taşınacak eş dersler ve yerine ortak ders konacak dersler çakışma sayılmaz */
+  const durumKontrol = useMemo(() => {
+    const cikar = new Set<string>();
+    if (esUygula) for (const s of esDersleri) cikar.add(s.id);
+    for (const h of hedefPlanlari) for (const w of h.plan) for (const s of w.iptal) cikar.add(s.id);
+    if (!cikar.size) return durum;
+    return { ...durum, sessions: durum.sessions.filter((s) => !s.id || !cikar.has(s.id)) };
+  }, [durum, esUygula, esDersleri, hedefPlanlari]);
+  /** Öğretmenin bu saatte başka sınıftaki dersleri: "birleştirmek ister misiniz?" */
+  const ogretmenDiger = useMemo(
+    () =>
+      gecerli
+        ? ogretmeninDigerDersleri(durumKontrol, {
+            id: o?.id,
+            class_id: sinifId,
+            teacher_id: etkinOgretmen,
+            subject: ders.trim(),
+            lesson_date: tarih,
+            start_time: bas,
+            end_time: bit
+          }).filter((x) => !hedefSiniflar.includes(x.class_id))
+        : [],
+    [gecerli, durumKontrol, o, sinifId, etkinOgretmen, ders, tarih, bas, bit, hedefSiniflar]
+  );
+  const birlesmeTeklifleri = ogretmenDiger.filter((x) => !x.ortak);
+  /** Kaydedince bu dersle aynı canlı derse girecek sınıflar */
+  const ortakOlacak = useMemo(
+    () => [
+      ...new Set([
+        ...ogretmenDiger.filter((x) => x.ortak).map((x) => x.class_id),
+        ...(esUygula ? esSiniflar : []),
+        ...hedefSiniflar
+      ])
+    ],
+    [ogretmenDiger, esUygula, esSiniflar, hedefSiniflar]
+  );
+  const ortakYap = (x: { subject: string; start_time: string; end_time: string; teacher_id: string | null }) => {
+    setDers(x.subject);
+    setBas(saat5(x.start_time));
+    setBit(saat5(x.end_time));
+    if (x.teacher_id) setOgretmen(x.teacher_id);
+  };
+  /** Birleştirilebilecek sınıflar (aynı seviye önce) */
+  const adaySiniflar = useMemo(() => {
+    const sv = seviye(sinifAd.get(sinifId) || '');
+    return durum.classes
+      .filter((c) => c.id !== sinifId && !esSiniflar.includes(c.id) && !bagliler.includes(c.id))
+      .sort(
+        (x, y) =>
+          Number(sv != null && seviye(y.name) === sv) - Number(sv != null && seviye(x.name) === sv) || x.name.localeCompare(y.name, 'tr')
+      );
+  }, [durum.classes, sinifId, sinifAd, esSiniflar, bagliler]);
+  /** Kaydet / iptal işlemlerinde kullanılacak durum: ortak sınıflar geçici olarak "bağlı" sayılır */
+  const calismaDurumu = () =>
+    o && esUygula && esSiniflar.length ? ortaklarlaDurum(durum, sinifId, esSiniflar, o.lesson_date, kapsam === 'tek' ? o.lesson_date : bitis) : durum;
+
   /** Seçilen tarih/saat/öğretmen için canlı çakışma kontrolü (kaydetmeden önce görünür) */
   const canliCakisma = useMemo(() => {
     if (!gecerli) return [] as string[];
     const ad = new Map(durum.teachers.map((t) => [t.id, t.name]));
     return cakismalar(
-      durum,
+      durumKontrol,
       {
         id: o?.id,
         class_id: sinifId,
@@ -443,7 +548,7 @@ function OturumPenceresi({
       sinifAd,
       ad
     );
-  }, [gecerli, durum, o, sinifId, ogretmen, ders, tarih, bas, bit, sinifAd]);
+  }, [gecerli, durum, durumKontrol, o, sinifId, ogretmen, ders, tarih, bas, bit, sinifAd]);
   /** Tekrarda çakışma yüzünden atlanacak haftalar (önizleme) */
   const tekrarCakisan = useMemo(() => {
     if (!gecerli || kapsam !== 'herHafta' || o) return [] as string[];
@@ -486,9 +591,25 @@ function OturumPenceresi({
 
   const ilerlet = (y: number, t: number) => setIlerleme(`${y}/${t} hafta`);
 
+  const birlesimBildir = (b: BirlestirSonuc) => {
+    const parca: string[] = [];
+    if (b.eklenen) parca.push(`${b.eklenen} ders eklendi`);
+    if (b.degisen) parca.push(`${b.degisen} dersin yerine geçti`);
+    if (b.zaten) parca.push(`${b.zaten} ders zaten ortaktı`);
+    const baslik = `${sinifListesi(hedefSiniflar, sinifAd)} ile ortak ders yapıldı${parca.length ? `: ${parca.join(', ')}` : ''}.`;
+    if (b.atlanan.length) {
+      toast.warning(`${baslik} ${b.atlanan.length} ders birleştirilemedi.`, { description: b.atlanan.map(atlananYaz).join('\n'), duration: 20000 });
+    } else {
+      toast.success(baslik);
+    }
+  };
+
   const kaydet = async () => {
     setKaydediliyor(true);
     setHata(null);
+    const calisma = calismaDurumu();
+    /** Asıl sınıfta kaydedilemeyen günler: oralarda birleştirme de yapılmaz */
+    const anaAtlanan = new Set<string>();
     try {
       if (o) {
         const yeni = {
@@ -504,22 +625,23 @@ function OturumPenceresi({
           bit !== o.end_time ||
           ders.trim() !== o.subject ||
           Boolean(ogretmen && ogretmen !== (o.teacher_id || ''));
-        if (!degisti && kapsam !== 'herHafta') {
+        if (!degisti && kapsam !== 'herHafta' && !hedefSiniflar.length) {
           kapat();
           return;
         }
         let ilk = '';
         let ortakIlk = { uygulanan: 0, eslesmeyen: [] as string[] };
         if (degisti) {
-          ortakIlk = await ortakTasi(durum, o, yeni);
+          ortakIlk = await ortakTasi(calisma, o, yeni);
           ilk = tarih !== o.lesson_date ? 'Ders yeni güne taşındı' : 'Ders güncellendi';
         } else {
           ilk = 'Ders aynı kaldı';
         }
         if (kapsam === 'tek') {
-          toast.success(`${ilk}.${ortakNotu(ortakIlk, sinifAd)}`);
+          if (degisti) toast.success(`${ilk}.${ortakNotu(ortakIlk, sinifAd)}`);
         } else {
-          const r = await seriyeUygula(durum, o, yeni, kapsam, sinifAd, ilerlet);
+          const r = await seriyeUygula(calisma, o, yeni, kapsam, sinifAd, ilerlet);
+          for (const a of r.atlanan) anaAtlanan.add(a.tarih);
           r.ortak.uygulanan += ortakIlk.uygulanan;
           r.ortak.eslesmeyen = [...new Set([...r.ortak.eslesmeyen, ...ortakIlk.eslesmeyen])];
           sonucBildir(ilk, r);
@@ -534,6 +656,7 @@ function OturumPenceresi({
         if (!r.eklenen) {
           throw new Error(`Hiçbir haftaya eklenemedi.\n${r.atlanan.map(atlananYaz).join('\n')}`);
         }
+        for (const a of r.atlanan) anaAtlanan.add(a.tarih);
         sonucBildir(`Ders ${r.eklenen} haftaya eklendi`, { ...r, eklenen: 0 });
       } else {
         const s = await ortakOlustur(durum, {
@@ -545,6 +668,17 @@ function OturumPenceresi({
           subject: ders.trim()
         });
         toast.success(`Ders eklendi.${ortakNotu(s, sinifAd)}`);
+      }
+      if (hedefSiniflar.length && etkinOgretmen) {
+        const b = await siniflaraBirlestir(
+          durum,
+          { teacher_id: etkinOgretmen, subject: ders.trim(), start_time: bas, end_time: bit },
+          hedefSiniflar,
+          hedefTarihler.filter((t) => !anaAtlanan.has(t)),
+          sinifAd,
+          (y, t) => setIlerleme(`birleştirme ${y}/${t}`)
+        );
+        birlesimBildir(b);
       }
       await kaydedildi();
     } catch (e) {
@@ -558,15 +692,18 @@ function OturumPenceresi({
   const iptalEt = async () => {
     if (!o) return;
     const seri = kapsam !== 'tek' && esler.size > 0;
+    const ortakNot =
+      esUygula && esSiniflar.length ? `\nOrtak sınıftaki ders de iptal edilir: ${sinifListesi(esSiniflar, sinifAd)}.` : '';
     const mesaj = seri
-      ? `${o.subject} dersi bu hafta ve sonraki ${esler.size} haftada iptal edilsin mi?\nÖğrenciler bu dersleri artık görmez.`
-      : `${o.lesson_date} ${o.start_time} ${o.subject} dersi iptal edilsin mi?\nÖğrenciler bu dersi artık görmez.`;
+      ? `${o.subject} dersi bu hafta ve sonraki ${esler.size} haftada iptal edilsin mi?\nÖğrenciler bu dersleri artık görmez.${ortakNot}`
+      : `${o.lesson_date} ${o.start_time} ${o.subject} dersi iptal edilsin mi?\nÖğrenciler bu dersi artık görmez.${ortakNot}`;
     if (!window.confirm(mesaj)) return;
+    const calisma = calismaDurumu();
     setKaydediliyor(true);
     setHata(null);
     try {
       if (seri) {
-        const r = await seriyiIptalEt(durum, o);
+        const r = await seriyiIptalEt(calisma, o);
         if (r.atlanan.length) {
           toast.warning(`${r.islenen} ders iptal edildi, ${r.atlanan.length} ders iptal edilemedi.${ortakNotu(r.ortak, sinifAd)}`, {
             description: r.atlanan.map(atlananYaz).join('\n'),
@@ -576,7 +713,7 @@ function OturumPenceresi({
           toast.success(`${r.islenen} ders iptal edildi.${ortakNotu(r.ortak, sinifAd)}`);
         }
       } else {
-        const s = await ortakIptal(durum, o);
+        const s = await ortakIptal(calisma, o);
         toast.success(`Ders iptal edildi.${ortakNotu(s, sinifAd)}`);
       }
       await kaydedildi();
@@ -659,6 +796,123 @@ function OturumPenceresi({
             ))}
           </select>
         </label>
+
+        {birlesmeTeklifleri.map((x) => (
+          <div key={x.id} className="mt-3 rounded-xl border border-sky-200 bg-sky-50 p-3 text-sm text-sky-950">
+            <p className="flex items-start gap-1.5">
+              <Users className="mt-0.5 h-4 w-4 shrink-0" />
+              <span>
+                Öğretmenin bu saatte <b>{sinifAd.get(x.class_id) || 'başka sınıfta'}</b> sınıfında <b>{x.subject}</b> dersi var (
+                {saat5(x.start_time)}–{saat5(x.end_time)}). Bu iki dersi birleştirmek ister misiniz?
+              </span>
+            </p>
+            <p className="mt-1 pl-5 text-xs text-sky-800">
+              Birleşince iki sınıf aynı canlı derse girer, öğretmen tek derste anlatır. Ders adı ve saat {sinifAd.get(x.class_id) || 'o sınıftaki'}{' '}
+              dersle aynı yapılır. Sınıfların diğer dersleri ayrı kalır.
+            </p>
+            <div className="mt-2 pl-5">
+              <button
+                type="button"
+                onClick={() => ortakYap(x)}
+                className="inline-flex items-center gap-1 rounded-lg bg-sky-700 px-3 py-1.5 text-xs font-semibold text-white hover:bg-sky-800"
+              >
+                <Link2 className="h-3.5 w-3.5" /> Evet, {sinifAd.get(x.class_id) || 'bu sınıf'} ile birleştir
+              </button>
+            </div>
+          </div>
+        ))}
+
+        {o && esSiniflar.length ? (
+          <label className="mt-3 flex items-start gap-2 rounded-xl border border-sky-200 bg-sky-50 p-3 text-sm text-sky-950">
+            <input type="checkbox" checked={esUygula} onChange={(e) => setEsUygula(e.target.checked)} className="mt-1" />
+            <span>
+              <span className="flex items-center gap-1 font-semibold">
+                <Link2 className="h-4 w-4" /> Bu ders {sinifListesi(esSiniflar, sinifAd)} ile ortak ders
+              </span>
+              <span className="block text-xs text-sky-800">
+                İşaretliyse değişiklik ve iptal {sinifListesi(esSiniflar, sinifAd)} sınıfındaki derse de uygulanır. İşareti kaldırırsanız yalnız bu
+                sınıfın dersi değişir; saat ya da ders adı değişirse ortaklık bozulur.
+              </span>
+            </span>
+          </label>
+        ) : ortakOlacak.length && !hedefSiniflar.length ? (
+          <p className="mt-3 flex items-center gap-1 rounded-xl border border-sky-200 bg-sky-50 p-2 text-xs font-semibold text-sky-900">
+            <Check className="h-3.5 w-3.5 shrink-0" /> Ortak ders: {sinifListesi(ortakOlacak, sinifAd)} ile aynı canlı derste işlenecek.
+          </p>
+        ) : null}
+
+        <div className="mt-3 rounded-xl border border-slate-200 p-3 text-sm">
+          <button
+            type="button"
+            onClick={() => setBirlestirAcik((v) => !v)}
+            className="flex w-full items-center gap-1 text-left font-semibold text-[#173b70]"
+            aria-expanded={birlestirAcik}
+          >
+            <Link2 className="h-4 w-4" /> Bu dersi başka sınıflarla birleştir
+            {hedefSiniflar.length ? (
+              <span className="ml-1 rounded-full bg-sky-100 px-2 text-xs text-sky-800">{sinifListesi(hedefSiniflar, sinifAd)}</span>
+            ) : null}
+            <span className="ml-auto text-xs font-normal text-slate-500">{birlestirAcik ? 'Gizle' : 'Aç'}</span>
+          </button>
+          {birlestirAcik ? (
+            <div className="mt-2 space-y-2">
+              <p className="text-xs text-slate-600">
+                Sınıfları tümüyle birleştirmeden yalnız bu dersi ortak yapar: seçtiğiniz sınıfa da aynı öğretmen, ders adı ve saatle ders konur, iki
+                sınıf aynı canlı derse girer. O sınıfın bu saatteki dersi varsa iptal edilip yerine bu ders konur. Diğer dersler değişmez.
+                {kapsam !== 'tek' ? ' Seçili haftaların hepsine uygulanır.' : ''}
+              </p>
+              {!etkinOgretmen ? (
+                <p className="rounded-lg bg-amber-50 p-2 text-xs text-amber-900">Önce öğretmen seçin.</p>
+              ) : (
+                <div className="max-h-44 space-y-0.5 overflow-y-auto rounded-lg border border-slate-100 p-1">
+                  {adaySiniflar.map((c) => (
+                    <label key={c.id} className="flex items-center gap-2 rounded px-1.5 py-0.5 hover:bg-slate-50">
+                      <input
+                        type="checkbox"
+                        checked={hedefSiniflar.includes(c.id)}
+                        onChange={(e) =>
+                          setHedefSiniflar((v) => (e.target.checked ? [...v, c.id] : v.filter((x) => x !== c.id)))
+                        }
+                      />
+                      <span>{c.name}</span>
+                    </label>
+                  ))}
+                  {!adaySiniflar.length ? <p className="p-1 text-xs text-slate-500">Birleştirilecek başka sınıf yok.</p> : null}
+                </div>
+              )}
+              {bagliler.length ? (
+                <p className="text-xs text-slate-500">
+                  {sinifListesi(bagliler, sinifAd)} bu sınıfa bağlı; değişiklikler oraya zaten uygulanıyor.
+                </p>
+              ) : null}
+              {hedefPlanlari.map(({ c, plan }) => {
+                const bos = plan.filter((w) => w.tur === 'bos').length;
+                const degisen = plan.filter((w) => w.tur === 'degisecek');
+                const zaten = plan.filter((w) => w.tur === 'zaten').length;
+                const ornek = [...new Set(degisen.flatMap((w) => w.iptal.map((s) => `${s.subject} ${saat5(s.start_time)}`)))].slice(0, 3);
+                return (
+                  <div key={c} className="rounded-lg bg-slate-50 p-2 text-xs text-slate-700">
+                    <b>{sinifAd.get(c)}:</b>{' '}
+                    {[
+                      bos ? `${bos} derse yeni eklenecek` : '',
+                      degisen.length ? `${degisen.length} derste mevcut dersin yerine geçecek` : '',
+                      zaten ? `${zaten} derste zaten ortak` : ''
+                    ]
+                      .filter(Boolean)
+                      .join(', ') || 'uygulanacak ders yok'}
+                    {degisen.length ? (
+                      <span className="mt-0.5 block text-amber-800">
+                        <AlertTriangle className="mr-0.5 inline h-3 w-3" />
+                        İptal edilecek: {ornek.join(', ')}
+                        {degisen.length > 1 ? ` (${degisen.length} hafta)` : ''}
+                      </span>
+                    ) : null}
+                  </div>
+                );
+              })}
+            </div>
+          ) : null}
+        </div>
 
         {o ? (
           esler.size > 0 || sonrakiler.length > 0 ? (
@@ -761,7 +1015,13 @@ function OturumPenceresi({
             className="inline-flex items-center gap-1 rounded-lg bg-[#173b70] px-4 py-2 text-sm font-semibold text-white disabled:opacity-50"
           >
             {kaydediliyor ? <Loader2 className="h-4 w-4 animate-spin" /> : null}
-            {kaydediliyor && ilerleme ? `Uygulanıyor ${ilerleme}` : kapsam === 'herHafta' ? 'Her haftaya uygula' : 'Kaydet'}
+            {kaydediliyor && ilerleme
+              ? `Uygulanıyor ${ilerleme}`
+              : kapsam === 'herHafta'
+                ? 'Her haftaya uygula'
+                : hedefSiniflar.length
+                  ? 'Kaydet ve birleştir'
+                  : 'Kaydet'}
           </button>
         </div>
       </div>

@@ -6,7 +6,8 @@
 import { oturumIptal, oturumOlustur, oturumTasi, type OturumHedef, type OturumKaynak } from './oturumIslem';
 import type { Durum } from './YaziliProgramPage';
 
-export type Bag = { siniflar: string[]; baslangic: string; bitis: string };
+/** sanal: ders bazında ortak (birleşik) ders için geçici bağ; ayarlara kaydedilmez. */
+export type Bag = { siniflar: string[]; baslangic: string; bitis: string; sanal?: boolean };
 
 const dersAnahtari = (s: string) => String(s || '').trim().toLocaleLowerCase('tr').replace(/\s+/g, ' ');
 
@@ -19,9 +20,20 @@ export function bagliSiniflar(durum: Durum, classId: string, tarih: string): str
   return [...out];
 }
 
+/** Yalnız geçici (ders bazında ortak) bağdan gelen sınıflar */
+export function sanalBagliSiniflar(durum: Durum, classId: string, tarih: string): string[] {
+  const gercek = new Set<string>();
+  const sanal = new Set<string>();
+  for (const b of (durum.ayar.baglar || []) as Bag[]) {
+    if (!b.siniflar.includes(classId) || tarih < b.baslangic || tarih > b.bitis) continue;
+    for (const c of b.siniflar) if (c !== classId) (b.sanal ? sanal : gercek).add(c);
+  }
+  return [...sanal].filter((c) => !gercek.has(c));
+}
+
 /** Sınıfın bağlı olduğu tüm gruplar (çizelge başlığında göstermek için) */
 export function siniftakiBaglar(durum: Durum, classId: string): Bag[] {
-  return (durum.ayar.baglar || []).filter((b) => b.siniflar.includes(classId));
+  return ((durum.ayar.baglar || []) as Bag[]).filter((b) => !b.sanal && b.siniflar.includes(classId));
 }
 
 function esiniBul(durum: Durum, sinifId: string, o: OturumKaynak): OturumKaynak | null {

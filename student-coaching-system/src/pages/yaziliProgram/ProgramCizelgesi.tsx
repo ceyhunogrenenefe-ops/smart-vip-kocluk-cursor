@@ -1,11 +1,13 @@
 import React, { useMemo, useState } from 'react';
-import { AlertTriangle, Download, Loader2, Move, Pencil, Plus, Trash2, X } from 'lucide-react';
+import { AlertTriangle, Download, Link2, Loader2, Move, Pencil, Plus, Trash2, X } from 'lucide-react';
 import { toast } from 'sonner';
 import { apiFetch } from '../../lib/session';
 import { subjectTheme } from '../../lib/classScheduleBrandedPng';
 import { downloadDatedSchedulePng, ogretimYili } from '../../lib/datedSchedulePng';
 import { oturumTasi } from './oturumIslem';
-import { ortakIptal, ortakNotu, ortakTasi, siniftakiBaglar, type OrtakSonuc } from './ortak';
+import { bagliSiniflar, ortakIptal, ortakNotu, ortakTasi, siniftakiBaglar, type OrtakSonuc } from './ortak';
+import { birlesikHaritasi, ortaklarSor, sinifListesi } from './dersBirlestir';
+import type { Durum } from './YaziliProgramPage';
 import type { Ders, Durum, Mesgul } from './YaziliProgramPage';
 import { cakismalar } from './cakisma';
 
@@ -194,7 +196,13 @@ export default function ProgramCizelgesi({
     ortakOzet = { uygulanan: ortakOzet.uygulanan + s.uygulanan, eslesmeyen: [...ortakOzet.eslesmeyen, ...s.eslesmeyen] };
   };
 
-  const tasi = async (k: Kalem, lesson_date: string, start_time: string, end_time: string) => {
+  /** Ortak (birleşik) dersler: oturum id → diğer sınıflar */
+  const ortaklar = useMemo(() => birlesikHaritasi(durum), [durum]);
+  /** Ders başka sınıflarla ortaksa, onlara da uygulansın mı diye sorar */
+  const ortakIcinDurum = (k: Kalem, eylem: 'tasi' | 'iptal'): Durum =>
+    k.oturum ? ortaklarSor(durum, k.oturum, sinifAd, eylem, bagliSiniflar(durum, k.oturum.class_id, k.oturum.lesson_date)) : durum;
+
+  const tasi = async (k: Kalem, lesson_date: string, start_time: string, end_time: string, d: Durum = durum) => {
     if (k.tur === 'taslak' && k.ders) {
       await postProgram(kurumQs, 'update-item', { id: k.ders.id, lesson_date, start_time, end_time, teacher_id: k.ders.teacher_id });
       return;
@@ -216,7 +224,7 @@ export default function ProgramCizelgesi({
       await postProgram(kurumQs, 'sync-published', { id: k.ders.id, session_id: yeniId, lesson_date, start_time, end_time });
       return;
     }
-    if (k.oturum) ozetEkle(await ortakTasi(durum, k.oturum, { lesson_date, start_time, end_time }));
+    if (k.oturum) ozetEkle(await ortakTasi(d, k.oturum, { lesson_date, start_time, end_time }));
   };
 
   const birak = async (kaynakKey: string, gun: string, satir: string) => {
@@ -242,9 +250,11 @@ export default function ProgramCizelgesi({
         if (k.teacher_id && k.teacher_id === diger.teacher_id && k.lesson_date === gun) {
           throw new Error('İki ders aynı öğretmenin ve aynı gün; yer değiştirmek için önce birini boş bir saate taşıyın.');
         }
-        await tasi(k, gun, bas, bit);
+        const dK = ortakIcinDurum(k, 'tasi');
+        const dD = ortakIcinDurum(diger, 'tasi');
+        await tasi(k, gun, bas, bit, dK);
         try {
-          await tasi(diger, k.lesson_date, k.start_time, k.end_time);
+          await tasi(diger, k.lesson_date, k.start_time, k.end_time, dD);
         } catch (e) {
           await tasi({ ...k, lesson_date: gun, start_time: bas, end_time: bit }, k.lesson_date, k.start_time, k.end_time).catch(() => {});
           throw e;
@@ -252,7 +262,7 @@ export default function ProgramCizelgesi({
         toast.success(`Dersler yer değiştirdi.${ortakNotu(ortakOzet, sinifAd)}`);
       } else {
         if (dolu.length > 1 && !window.confirm('Bu hücrede birden çok ders var. Yine de buraya taşınsın mı?')) return;
-        await tasi(k, gun, bas, bit);
+        await tasi(k, gun, bas, bit, ortakIcinDurum(k, 'tasi'));
         toast.success(
           `${k.subject.replace(HAZIRLIK_RE, '')} → ${tarihKisa(gun)} ${gunAdi(gun)} ${bas}${k.tur === 'taslak' ? ' (taslak)' : ''}${ortakNotu(ortakOzet, sinifAd)}`
         );
@@ -281,7 +291,7 @@ export default function ProgramCizelgesi({
     try {
       if (k.ders) await postProgram(kurumQs, 'delete-item', { id: k.ders.id });
       let not = '';
-      if (!k.ders && k.oturum) not = ortakNotu(await ortakIptal(durum, k.oturum), sinifAd);
+      if (!k.ders && k.oturum) not = ortakNotu(await ortakIptal(ortakIcinDurum(k, 'iptal'), k.oturum), sinifAd);
       toast.success(k.tur === 'taslak' ? 'Taslak silindi.' : `Ders kaldırıldı.${not}`);
       await yenile();
     } catch (e) {
@@ -574,6 +584,14 @@ export default function ProgramCizelgesi({
                               <span className="block text-[11px] leading-tight text-slate-600">
                                 {k.teacher_id ? ogretmenAd.get(k.teacher_id) || 'Öğretmen' : 'Öğretmen yok'}
                               </span>
+                              {k.oturum && ortaklar.get(k.oturum.id)?.length ? (
+                                <span
+                                  className="mt-0.5 inline-flex items-center gap-0.5 rounded-full bg-sky-100 px-1.5 text-[10px] font-bold text-sky-800"
+                                  title="Ortak ders: bu sınıflarla aynı canlı derste işlenir"
+                                >
+                                  <Link2 className="h-3 w-3" /> Ortak: {sinifListesi(ortaklar.get(k.oturum.id) || [], sinifAd)}
+                                </span>
+                              ) : null}
                               {cak ? (
                                 <span className="mt-0.5 flex items-start gap-0.5 text-[10px] font-semibold leading-tight text-red-700">
                                   <AlertTriangle className="mt-px h-3 w-3 shrink-0" />

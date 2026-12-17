@@ -26,7 +26,7 @@ export type Ayar = {
   gunlukEnFazla: number;
   dersBasinaHazirlik: number;
   oncelik: 'haftasonu' | 'yakin';
-  baglar?: { siniflar: string[]; baslangic: string; bitis: string }[];
+  baglar?: { siniflar: string[]; baslangic: string; bitis: string; sanal?: boolean }[];
 };
 export type Sinif = { id: string; name: string; level: number | null; student_count: number };
 export type Ogretmen = { id: string; name: string };

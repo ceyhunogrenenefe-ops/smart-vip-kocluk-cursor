@@ -9,7 +9,7 @@
 import { apiFetch } from '../../lib/session';
 import type { Durum, Mesgul } from './YaziliProgramPage';
 import { cakismalar } from './cakisma';
-import { bagliSiniflar, ortakIptal, ortakTasi, type OrtakSonuc } from './ortak';
+import { bagliSiniflar, ortakIptal, ortakTasi, sanalBagliSiniflar, type OrtakSonuc } from './ortak';
 import type { OturumHedef, OturumKaynak } from './oturumIslem';
 
 export type Oturum = Mesgul & { id: string; lesson_date: string };
@@ -133,7 +133,12 @@ export async function haftalaraEkle(
   const bagli = new Map<string, string[]>();
   for (const t of uygun) {
     if (ana.atlanan.some((a) => a.tarih === t)) continue;
-    for (const c of bagliSiniflar(durum, p.class_id, t)) bagli.set(c, [...(bagli.get(c) || []), t]);
+    const sanal = sanalBagliSiniflar(durum, p.class_id, t);
+    for (const c of bagliSiniflar(durum, p.class_id, t)) {
+      // Ders bazında ortak sınıf: o hafta sınıfın kendi dersi varsa üstüne ders eklenmez
+      if (sanal.includes(c) && tarihCakismasi(durum, { ...p, class_id: c, lesson_date: t }, new Map()).length) continue;
+      bagli.set(c, [...(bagli.get(c) || []), t]);
+    }
   }
   for (const [c, ts] of bagli) {
     const r = await haftalikOlustur({ ...p, class_id: c }, ts);
