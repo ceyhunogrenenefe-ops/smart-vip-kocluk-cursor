@@ -86,6 +86,40 @@ export function resolveVeliPhoneFromContract(row) {
   return null;
 }
 
+/**
+ * Kullanıcı Yönetimi'ndeki veli telefonu (students.parent_phone) önce gelir: yurt dışı velinin
+ * +49'u orada düzeltilir, imzalı sözleşmedeki eski numara (ör. 1767…) +1'e gidip düşmesin.
+ * Öğrenci kartı yoksa ya da veli telefonu boşsa sözleşmedeki numaraya düşer.
+ */
+export function pickVeliPhone(studentParentPhone, row) {
+  return normalizePhoneToE164(studentParentPhone) || resolveVeliPhoneFromContract(row);
+}
+
+export async function resolveVeliPhoneForSend(row) {
+  let studentId = String(row?.student_id || '').trim();
+  try {
+    if (!studentId && row?.id && row.student_id === undefined) {
+      const { data } = await supabaseAdmin
+        .from('parent_sign_contracts')
+        .select('student_id')
+        .eq('id', row.id)
+        .maybeSingle();
+      studentId = String(data?.student_id || '').trim();
+    }
+    if (studentId) {
+      const { data: st } = await supabaseAdmin
+        .from('students')
+        .select('parent_phone')
+        .eq('id', studentId)
+        .maybeSingle();
+      return pickVeliPhone(st?.parent_phone, row);
+    }
+  } catch (e) {
+    console.warn('[resolveVeliPhoneForSend]', e instanceof Error ? e.message : String(e));
+  }
+  return resolveVeliPhoneFromContract(row);
+}
+
 export function buildTaksitWhatsAppVars(row, card, indexZero) {
   const veliLine = `${String(row?.veli_ad || '').trim()} ${String(row?.veli_soyad || '').trim()}`.trim() || 'Veli';
   const ogrenciLine =
@@ -160,7 +194,7 @@ export async function sendTaksitWhatsAppNotice(row, index, opts) {
     return { ok: true, skipped: 'already_sent' };
   }
 
-  const phone = resolveVeliPhoneFromContract(row);
+  const phone = await resolveVeliPhoneForSend(row);
   if (!phone) {
     await insertWhatsAppAutomationLog({
       studentId: null,
@@ -277,7 +311,7 @@ export async function sendManualTaksitReminder(row, index) {
   if (!card || typeof card !== 'object') return { ok: false, error: 'Taksit bulunamadı.' };
   if (card.odendi) return { ok: false, error: 'Bu taksit ödenmiş.' };
 
-  const phone = resolveVeliPhoneFromContract(row);
+  const phone = await resolveVeliPhoneForSend(row);
   if (!phone) return { ok: false, error: 'Veli telefonu yok. Sözleşmedeki telefonu kontrol edin.' };
 
   let meta;
