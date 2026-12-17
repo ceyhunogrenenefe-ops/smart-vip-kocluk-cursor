@@ -703,6 +703,25 @@ export function crmAdminAdTeacherRoutes(body?: Record<string, unknown>) {
     : adminGet<{ data: CrmAdTeacherRoutesData }>('ad_teacher_routes');
 }
 
+export type CrmAdTeacherBacklog = {
+  text?: string;
+  count: number;
+  skipped_no_phone?: number;
+  skipped_closed?: number;
+  total?: number;
+  teacher_name?: string;
+  teacher_has_phone?: boolean;
+  ok?: boolean;
+};
+
+/** Kurala uyan geçmiş adayların listesi: önizle ya da öğretmene gönder */
+export function crmAdminAdTeacherBacklog(id: string, send: boolean) {
+  return adminPost<{ data: { backlog: CrmAdTeacherBacklog } }>('ad_teacher_routes', {
+    action: send ? 'backlog_send' : 'backlog_preview',
+    id
+  });
+}
+
 /** Vardiya (nöbet) — kim hangi gün/saat görevde */
 export type CrmShift = {
   id: string;

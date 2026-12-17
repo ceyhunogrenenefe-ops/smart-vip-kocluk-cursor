@@ -10,6 +10,7 @@ const EVENT_LABEL: Record<string, string> = {
   overdue_digest: 'Gecikmiş görev özeti',
   ad_teacher: 'Reklam → öğretmen',
   ad_teacher_assign: 'Reklam → öğretmene atama',
+  ad_teacher_backlog: 'Öğretmene geçmiş aday listesi',
   test: 'Test'
 };
 
