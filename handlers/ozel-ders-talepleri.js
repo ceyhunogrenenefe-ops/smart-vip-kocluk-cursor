@@ -14,7 +14,7 @@ import { actorRoleSet, roleSetHasAdmin, roleSetHasSuperAdmin } from '../api/_lib
 import { supabaseAdmin } from '../api/_lib/supabase-admin.js';
 import { errorMessage } from '../api/_lib/error-msg.js';
 import { authorizeVercelOrCronSecret } from '../api/_lib/cron-auth.js';
-import { queueCrmWebsiteOrderSync, syncOzelDersTalepById } from '../api/_lib/crm-website-orders.js';
+import { syncOzelDersTalepById } from '../api/_lib/crm-website-orders.js';
 
 const TABLE = 'ozel_ders_talepleri';
 const STATUSES = new Set(['pending', 'paid', 'contacted', 'enrolled', 'cancelled']);
@@ -92,6 +92,15 @@ function trimOrNull(v, max = 500) {
   return s ? s.slice(0, max) : null;
 }
 
+/** Yanıttan önce CRM senkronunu bekle; Vercel yanıt sonrası fonksiyonu dondurabiliyor. */
+async function syncCrmSafe(id) {
+  try {
+    await syncOzelDersTalepById(id);
+  } catch (e) {
+    if (!isSchemaMissing(e)) console.warn('[ozel-ders-talepleri] crm sync failed', errorMessage(e));
+  }
+}
+
 async function handleWebhook(req, res) {
   if (!webhookAuthorized(req)) return res.status(401).json({ error: 'unauthorized' });
 
@@ -125,15 +134,19 @@ async function handleWebhook(req, res) {
             status: 'paid',
             paid_at: new Date().toISOString(),
             amount_kurus: Number(body.amount_kurus) || null,
+            parent_name: trimOrNull(body.parent_name, 160),
+            phone: trimOrNull(body.phone, 40),
+            email: trimOrNull(body.email, 160),
+            package_title: trimOrNull(body.package_title, 200),
             source: trimOrNull(body.source, 120) || 'onlinevipdershane.com'
           })
           .select()
           .single();
         if (insErr) throw insErr;
-        queueCrmWebsiteOrderSync(() => syncOzelDersTalepById(data.id));
+        await syncCrmSafe(data.id);
         return res.status(200).json({ ok: true, created: true, data });
       }
-      queueCrmWebsiteOrderSync(() => syncOzelDersTalepById(updated[0].id));
+      await syncCrmSafe(updated[0].id);
       return res.status(200).json({ ok: true, updated: true, data: updated[0] });
     }
 
@@ -167,7 +180,7 @@ async function handleWebhook(req, res) {
       result = await supabaseAdmin.from(TABLE).insert(row).select().single();
     }
     if (result.error) throw result.error;
-    queueCrmWebsiteOrderSync(() => syncOzelDersTalepById(result.data.id));
+    await syncCrmSafe(result.data.id);
     return res.status(200).json({ ok: true, data: result.data });
   } catch (e) {
     if (isSchemaMissing(e)) return schemaHint(res);

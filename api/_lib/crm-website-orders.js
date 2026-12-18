@@ -356,6 +356,14 @@ export async function syncGarantiPaymentOrderById(garantiRowId) {
   });
 }
 
+/** Site sipariş no öneki: OVDZ = Ziraat, OVDG = Garanti, diğerleri PayTR. */
+export function ozelDersProviderFromOid(oid) {
+  const s = String(oid || '').toUpperCase();
+  if (s.startsWith('OVDZ')) return 'ziraat';
+  if (s.startsWith('OVDG')) return 'garanti';
+  return 'paytr';
+}
+
 export async function syncOzelDersTalepById(talepId) {
   const id = String(talepId || '').trim();
   if (!id) return null;
@@ -366,7 +374,7 @@ export async function syncOzelDersTalepById(talepId) {
 
   const productSummary =
     row.package_title || row.package_id || row.student_info?.slice(0, 120) || 'Web sitesi siparişi';
-  const isPaid = row.status === 'paid';
+  const isPaid = row.status === 'paid' || !!row.paid_at;
   const productBlob = productTextFromOzelDersRow(row);
   const category = inferProductCategory(productBlob);
   const requiresShipping =
@@ -397,7 +405,7 @@ export async function syncOzelDersTalepById(talepId) {
     currency: 'TRY',
     payment_status: isPaid ? 'paid' : 'pending',
     order_status: row.status || 'pending',
-    payment_provider: 'paytr',
+    payment_provider: ozelDersProviderFromOid(row.merchant_oid),
     requires_shipping: requiresShipping,
     order_placed_at: row.created_at,
     paid_at: row.paid_at,
