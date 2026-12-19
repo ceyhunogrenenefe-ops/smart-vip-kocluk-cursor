@@ -24,6 +24,10 @@ export type CrmWebsiteOrderRow = {
   requires_shipping: boolean;
   order_placed_at: string;
   paid_at: string | null;
+  invoice_status?: 'sending' | 'issued' | 'failed' | 'manual' | 'skipped' | null;
+  invoice_number?: string | null;
+  invoice_error?: string | null;
+  invoice_issued_at?: string | null;
 };
 
 export type CrmWebsiteOrdersListParams = {
@@ -73,4 +77,29 @@ export async function crmWebsiteOrdersBackfill(opts: { source?: string; cursor?:
   const data = await res.json();
   if (!res.ok) throw new Error(data.error || 'Aktarım başarısız');
   return data;
+}
+
+/** e-Arşiv faturanın PDF'ini yeni sekmede açar. */
+export async function crmWebsiteOrderInvoicePdf(id: string) {
+  const res = await apiFetch(`/api/crm-website-orders?op=invoice-pdf&id=${encodeURIComponent(id)}`);
+  if (!res.ok) {
+    const data = await res.json().catch(() => ({}));
+    throw new Error(data.error || 'Fatura PDF alınamadı');
+  }
+  const blob = await res.blob();
+  const url = URL.createObjectURL(blob);
+  window.open(url, '_blank', 'noopener');
+  setTimeout(() => URL.revokeObjectURL(url), 60_000);
+}
+
+/** Kesilemeyen e-Arşiv faturayı yeniden dener (admin). */
+export async function crmWebsiteOrderInvoiceRetry(id: string) {
+  const res = await apiFetch('/api/crm-website-orders?op=invoice-retry', {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ id }),
+  });
+  const data = await res.json().catch(() => ({}));
+  if (!res.ok) throw new Error(data.error || 'Fatura yeniden denenemedi');
+  return data as { ok: boolean; status: string; number?: string; error?: string; reason?: string };
 }

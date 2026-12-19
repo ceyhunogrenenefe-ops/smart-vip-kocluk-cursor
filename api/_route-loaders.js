@@ -124,6 +124,7 @@ export const routeLoaders = {
   'question-help/webhook': () => import('../handlers/question-help-webhook.js'),
   notifications: () => import('../handlers/notifications.js'),
   'cron/institution-events': () => import('../handlers/cron-institution-events.js'),
+  'cron/e-arsiv': () => import('../handlers/cron-e-arsiv.js'),
   'cron/taksit-reminders': () => import('../handlers/cron-taksit-reminders.js'),
   'cron/trial-period-alerts': () => import('../handlers/cron-trial-period-alerts.js'),
   'institution-events': () => import('../handlers/institution-events.js'),

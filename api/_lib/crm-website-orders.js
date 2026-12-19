@@ -413,6 +413,7 @@ export async function syncOzelDersTalepById(talepId) {
       ozel_ders_id: row.id,
       source: row.source,
       address_missing: addrFields.address_missing,
+      ...(row.billing && typeof row.billing === 'object' ? { billing: row.billing } : {}),
     },
   });
 }

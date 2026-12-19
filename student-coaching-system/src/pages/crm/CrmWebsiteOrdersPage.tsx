@@ -2,6 +2,8 @@ import { useCallback, useEffect, useMemo, useState } from 'react';
 import { Download, Loader2, RefreshCw, Search, ShoppingBag } from 'lucide-react';
 import { toast } from 'sonner';
 import {
+  crmWebsiteOrderInvoicePdf,
+  crmWebsiteOrderInvoiceRetry,
   crmWebsiteOrdersBackfill,
   crmWebsiteOrdersExport,
   crmWebsiteOrdersList,
@@ -35,6 +37,73 @@ const ADDRESS_OPTIONS = [
   { value: 'missing', label: 'Adres Eksik' },
   { value: 'not_required', label: 'Adres gerekmez' },
 ];
+
+function InvoiceCell({ row, onChanged }: { row: CrmWebsiteOrderRow; onChanged: () => void }) {
+  const [busy, setBusy] = useState(false);
+  const st = row.invoice_status;
+  if (row.payment_status !== 'paid') return <span className="text-xs text-slate-400">—</span>;
+  if (st === 'issued') {
+    return (
+      <div>
+        <span className="rounded-md bg-emerald-100 px-2 py-0.5 text-xs font-semibold text-emerald-800">Kesildi</span>
+        {row.invoice_number ? <div className="mt-0.5 text-xs text-slate-600">{row.invoice_number}</div> : null}
+        <button
+          type="button"
+          disabled={busy}
+          className="mt-0.5 block text-xs font-medium text-indigo-600 hover:underline disabled:opacity-50"
+          onClick={async () => {
+            setBusy(true);
+            try {
+              await crmWebsiteOrderInvoicePdf(row.id);
+            } catch (e) {
+              toast.error(e instanceof Error ? e.message : 'PDF açılamadı');
+            } finally {
+              setBusy(false);
+            }
+          }}
+        >
+          PDF
+        </button>
+      </div>
+    );
+  }
+  if (st === 'failed' || st === 'manual') {
+    return (
+      <div title={row.invoice_error || ''}>
+        <span
+          className={`rounded-md px-2 py-0.5 text-xs font-semibold ${
+            st === 'manual' ? 'bg-rose-100 text-rose-800' : 'bg-amber-100 text-amber-900'
+          }`}
+        >
+          {st === 'manual' ? 'Elle kesilmeli' : 'Tekrar denenecek'}
+        </span>
+        {row.invoice_error ? <div className="mt-0.5 line-clamp-2 max-w-[180px] text-xs text-slate-500">{row.invoice_error}</div> : null}
+        <button
+          type="button"
+          disabled={busy}
+          className="mt-0.5 block text-xs font-medium text-indigo-600 hover:underline disabled:opacity-50"
+          onClick={async () => {
+            setBusy(true);
+            try {
+              const r = await crmWebsiteOrderInvoiceRetry(row.id);
+              if (r.status === 'issued') toast.success(`Fatura kesildi${r.number ? `: ${r.number}` : ''}`);
+              else toast.error(r.error || `Fatura kesilemedi (${r.reason || r.status})`);
+              onChanged();
+            } catch (e) {
+              toast.error(e instanceof Error ? e.message : 'Yeniden denenemedi');
+            } finally {
+              setBusy(false);
+            }
+          }}
+        >
+          {busy ? 'Deneniyor…' : 'Şimdi dene'}
+        </button>
+      </div>
+    );
+  }
+  if (st === 'sending') return <span className="text-xs text-slate-500">Kesiliyor…</span>;
+  return <span className="text-xs text-slate-400">—</span>;
+}
 
 function fmtTry(kurus: number | null) {
   if (kurus == null) return '—';
@@ -295,6 +364,7 @@ export default function CrmWebsiteOrdersPage() {
                   <th className="px-3 py-2.5 font-semibold">Ürün / Hizmet</th>
                   <th className="px-3 py-2.5 font-semibold">Tutar</th>
                   <th className="px-3 py-2.5 font-semibold">Ödeme</th>
+                  <th className="px-3 py-2.5 font-semibold">Fatura</th>
                   <th className="px-3 py-2.5 font-semibold">Sipariş</th>
                 </tr>
               </thead>
@@ -332,6 +402,9 @@ export default function CrmWebsiteOrdersPage() {
                       {r.payment_provider ? (
                         <div className="mt-0.5 text-xs text-slate-500">{r.payment_provider}</div>
                       ) : null}
+                    </td>
+                    <td className="px-3 py-2.5">
+                      <InvoiceCell row={r} onChanged={load} />
                     </td>
                     <td className="px-3 py-2.5 text-xs text-slate-600">{r.order_status}</td>
                   </tr>

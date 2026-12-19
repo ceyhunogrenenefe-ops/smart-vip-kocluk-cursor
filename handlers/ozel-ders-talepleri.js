@@ -15,6 +15,7 @@ import { supabaseAdmin } from '../api/_lib/supabase-admin.js';
 import { errorMessage } from '../api/_lib/error-msg.js';
 import { authorizeVercelOrCronSecret } from '../api/_lib/cron-auth.js';
 import { syncOzelDersTalepById } from '../api/_lib/crm-website-orders.js';
+import { issueInvoiceForSource } from '../api/_lib/e-arsiv.js';
 
 const TABLE = 'ozel_ders_talepleri';
 const STATUSES = new Set(['pending', 'paid', 'contacted', 'enrolled', 'cancelled']);
@@ -101,6 +102,39 @@ async function syncCrmSafe(id) {
   }
 }
 
+/** Ödeme sonrası e-Arşiv fatura (Nilvera ayarlı değilse hiçbir şey yapmaz, hata fırlatmaz). */
+async function invoiceSafe(id) {
+  try {
+    const r = await issueInvoiceForSource('ozel_ders', id);
+    if (r && r.status && !['disabled', 'skipped'].includes(r.status)) {
+      console.log('[ozel-ders-talepleri] e-arşiv', id, r.status, r.number || r.error || '');
+    }
+  } catch (e) {
+    console.warn('[ozel-ders-talepleri] e-arşiv failed', errorMessage(e));
+  }
+}
+
+/** Siteden gelen fatura bilgileri (isteğe bağlı TC/VKN, il, ilçe, adres). */
+function billingFromBody(body) {
+  const b = body && typeof body.billing === 'object' && body.billing ? body.billing : {};
+  const out = {
+    tax_id: trimOrNull(String(b.tax_id || '').replace(/\D/g, ''), 11),
+    tax_office: trimOrNull(b.tax_office, 80),
+    name: trimOrNull(b.name, 200),
+    address: trimOrNull(b.address, 300),
+    district: trimOrNull(b.district, 80),
+    city: trimOrNull(b.city, 80),
+  };
+  Object.keys(out).forEach((k) => out[k] == null && delete out[k]);
+  return Object.keys(out).length ? out : null;
+}
+
+/** billing kolonu henüz yoksa (SQL çalıştırılmadıysa) siparişi billing olmadan yine kaydet. */
+function isBillingColumnMissing(err) {
+  const m = String((err && (err.message || err.details)) || '');
+  return /billing/.test(m) && /(column|schema cache)/i.test(m);
+}
+
 async function handleWebhook(req, res) {
   if (!webhookAuthorized(req)) return res.status(401).json({ error: 'unauthorized' });
 
@@ -144,9 +178,11 @@ async function handleWebhook(req, res) {
           .single();
         if (insErr) throw insErr;
         await syncCrmSafe(data.id);
+        await invoiceSafe(data.id);
         return res.status(200).json({ ok: true, created: true, data });
       }
       await syncCrmSafe(updated[0].id);
+      await invoiceSafe(updated[0].id);
       return res.status(200).json({ ok: true, updated: true, data: updated[0] });
     }
 
@@ -169,15 +205,18 @@ async function handleWebhook(req, res) {
       return res.status(400).json({ error: 'contact_info_required' });
     }
 
-    let result;
-    if (merchantOid) {
-      result = await supabaseAdmin
-        .from(TABLE)
-        .upsert(row, { onConflict: 'merchant_oid' })
-        .select()
-        .single();
-    } else {
-      result = await supabaseAdmin.from(TABLE).insert(row).select().single();
+    const billing = billingFromBody(body);
+    if (billing) row.billing = billing;
+
+    const save = (r) =>
+      merchantOid
+        ? supabaseAdmin.from(TABLE).upsert(r, { onConflict: 'merchant_oid' }).select().single()
+        : supabaseAdmin.from(TABLE).insert(r).select().single();
+    let result = await save(row);
+    if (result.error && row.billing && isBillingColumnMissing(result.error)) {
+      console.warn('[ozel-ders-talepleri] billing kolonu yok; sipariş fatura bilgisi olmadan kaydedildi');
+      delete row.billing;
+      result = await save(row);
     }
     if (result.error) throw result.error;
     await syncCrmSafe(result.data.id);
