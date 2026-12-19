@@ -366,9 +366,9 @@ function normLessonSubjectForReminder(subject: string): string {
     .replace(/[\u0300-\u036f]/g, '');
 }
 
-/** Deneme ve rehberlik oturumlarına grup dersi WhatsApp hatırlatması gönderilmez. */
+/** Rehberlik oturumlarına grup dersi WhatsApp hatırlatması gönderilmez (denemelere gönderilir). */
 export function shouldSkipClassLessonReminder(subject: string | null | undefined): boolean {
   const s = normLessonSubjectForReminder(String(subject || ''));
   if (!s) return false;
-  return s.includes('deneme') || s.includes('rehberlik');
+  return s.includes('rehberlik');
 }

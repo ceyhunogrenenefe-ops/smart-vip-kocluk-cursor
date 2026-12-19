@@ -2823,7 +2823,7 @@ export default async function handler(req, res) {
           reminder_sent: false,
           sent_count: 0,
           failed_count: 0,
-          message: 'Deneme ve rehberlik derslerine grup hatırlatması gönderilmez.'
+          message: 'Rehberlik derslerine grup hatırlatması gönderilmez.'
         });
       }
 

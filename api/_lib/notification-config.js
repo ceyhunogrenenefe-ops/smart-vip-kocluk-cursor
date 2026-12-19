@@ -32,13 +32,13 @@ export const NOTIFICATION_DEFINITIONS = [
     templateType: 'class_lesson_reminder',
     nameTr: 'Grup dersi hatırlatma',
     descriptionTr:
-      'Etüt başlamadan ~10 dk önce öğrenciye; yalnız ilgili koçun gateway hesabından (CLASS_LESSON_REMINDER_SCOPE=all ile tüm grup dersleri).',
+      'Tüm grup dersleri ve denemeler başlamadan ~15 dk önce öğrenciye; yalnız ilgili koçun gateway hesabından (CLASS_LESSON_REMINDER_SCOPE=etut ile yalnız etütler).',
     sendChannel: SEND_CHANNELS.COACH_GATEWAY,
     mode: 'automatic',
     cronJobKey: 'class_lesson_reminders',
     coachScoped: true,
     allowMetaFallback: false,
-    reminderMinutesBefore: 10
+    reminderMinutesBefore: 15
   },
   {
     id: 'teacher_lesson_reminder',
