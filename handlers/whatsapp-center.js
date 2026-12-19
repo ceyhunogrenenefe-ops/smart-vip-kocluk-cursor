@@ -488,7 +488,7 @@ export default async function handler(req, res) {
       (t) => t.is_active !== false && String(t.meta_template_name || '').trim()
     ).length;
 
-    /** lesson_date İstanbul takvim günü; hatırlatma ders başlamadan 10 dk önce gider */
+    /** lesson_date İstanbul takvim günü; hatırlatma ders başlamadan ~15 dk önce gider */
     const todayIst = getIstanbulDateString();
     const upcomingIso = addCalendarDaysYmd(todayIst, 2);
     let pendingSessions = 0;
@@ -503,7 +503,7 @@ export default async function handler(req, res) {
       if (cids.length) {
         const { data: sessRows } = await supabaseAdmin
           .from('class_sessions')
-          .select('id,lesson_date,start_time,reminder_sent,status')
+          .select('id,lesson_date,start_time,reminder_sent,status,subject')
           .in('class_id', cids)
           .eq('status', 'scheduled')
           .eq('reminder_sent', false)

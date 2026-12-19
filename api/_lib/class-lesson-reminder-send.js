@@ -65,7 +65,8 @@ export async function releaseClassSessionReminderClaim(sessionId) {
 
 /**
  * Tek oturum için grup dersi hatırlatması (cron + manuel aynı şablon / log).
- * Her öğrenci için yalnızca bir numaraya (veli öncelikli) gateway/Meta üzerinden tek mesaj.
+ * Her öğrenci için yalnızca bir numaraya gateway/Meta üzerinden tek mesaj.
+ * p.meetingUrl: önceden çözülmüş davet bağlantısı; p.deadlineMs: bu andan sonra yeni mesaj başlatılmaz.
  */
 export async function sendClassLessonReminderForSession(p) {
   const session = p.session;
@@ -91,7 +92,7 @@ export async function sendClassLessonReminderForSession(p) {
           class_id: session.class_id,
           ok: true,
           skipped: 'excluded_subject',
-          note: 'Deneme veya rehberlik dersi — grup hatırlatması gönderilmez',
+          note: 'Rehberlik dersi — grup hatırlatması gönderilmez',
           subject: session.subject || ''
         }
       ],
@@ -107,6 +108,7 @@ export async function sendClassLessonReminderForSession(p) {
   let anySucceeded = false;
   let hadSendFailure = false;
   let evaluatedAny = false;
+  let deferred = false;
 
   if (!studentIds.length) {
     return {
@@ -130,6 +132,17 @@ export async function sendClassLessonReminderForSession(p) {
     const st = studentById.get(String(sid));
     if (!st) continue;
 
+    if (p.deadlineMs && Date.now() >= p.deadlineMs) {
+      deferred = true;
+      log.push({
+        session_id: session.id,
+        ok: true,
+        skipped: 'time_budget',
+        note: 'Süre doldu — kalan öğrenciler sonraki turda'
+      });
+      break;
+    }
+
     if (applyConsecutiveSkip) {
       const ordered = studentDaySessions.get(String(sid)) || [];
       if (shouldSkipConsecutiveSameLesson(ordered, session.id)) {
@@ -150,7 +163,7 @@ export async function sendClassLessonReminderForSession(p) {
       class_name: className,
       subject: session.subject || 'Ders',
       lesson_time: String(session.start_time || '').slice(0, 5),
-      meeting_link: await resolveGuestShareUrlForClassSession(session)
+      meeting_link: p.meetingUrl || (await resolveGuestShareUrlForClassSession(session))
     };
 
     const ph = getClassLessonReminderPhone(st);
@@ -242,7 +255,7 @@ export async function sendClassLessonReminderForSession(p) {
     await waitAutoSendGap();
   }
 
-  return { log, anySucceeded, hadSendFailure, evaluatedAny, source };
+  return { log, anySucceeded, hadSendFailure, evaluatedAny, deferred, source };
 }
 
 /** Yalnızca en az bir WhatsApp başarılıysa işaretle — cron “gönderildi” sanıp manuel butonu gizlemesin */
