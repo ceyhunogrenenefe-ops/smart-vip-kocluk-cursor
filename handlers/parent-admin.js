@@ -270,6 +270,7 @@ export default async function handler(req, res) {
         skipped: Boolean(sent?.skipped),
         error: sendErr,
         via_coach: sent?.via_coach || null,
+        via_super_admin: Boolean(sent?.ok && sent?.via_super_admin),
         phone_key: key
       });
     }
