@@ -240,7 +240,11 @@ export default function ParentAccountsPage() {
         credentials_send_error: res.ok ? null : res.error,
         credentials_sent_at: res.ok ? new Date().toISOString() : r.credentials_sent_at
       });
-      return { ok: res.ok, via: res.via_coach || null, error: res.error };
+      return {
+        ok: res.ok,
+        via: res.via_coach || (res.via_super_admin ? 'süper admin (koç hattı bağlı değil)' : null),
+        error: res.error
+      };
     } catch (e) {
       const msg = e instanceof Error ? e.message : 'Gönderilemedi';
       patchRow(r.phone_key, {
