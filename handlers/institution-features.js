@@ -8,7 +8,7 @@ import { requireAuthenticatedActor } from '../api/_lib/auth.js';
 import { actorRoleSet } from '../api/_lib/actor-roles.js';
 import { supabaseAdmin } from '../api/_lib/supabase-admin.js';
 import { describeHomeworkModule, setHomeworkModule } from '../api/_lib/homework-module.js';
-import { describeCrmModule, setCrmModule } from '../api/_lib/crm-module.js';
+import { describeCrmModule, setCrmModule, setCrmOnlyPackage } from '../api/_lib/crm-module.js';
 
 function parseBody(req) {
   const b = req.body;
@@ -62,6 +62,25 @@ export default async function handler(req, res) {
     if (req.method === 'POST' || req.method === 'PATCH') {
       if (!roleSet.has('super_admin')) {
         return res.status(403).json({ error: 'forbidden', hint: 'Modülü yalnız süper admin açar.' });
+      }
+      if (body.crm_only !== undefined) {
+        try {
+          const crm = await setCrmOnlyPackage(institutionId, body.crm_only === true, actor.sub);
+          return res.status(200).json({ ok: true, data: { crm } });
+        } catch (e) {
+          const msg = e instanceof Error ? e.message : String(e);
+          if (msg === 'crm_only_not_for_platform') {
+            return res
+              .status(400)
+              .json({ error: msg, message: 'Online VIP Dershane tam sistemdir; Sadece CRM paketine alınamaz.' });
+          }
+          if (msg === 'crm_only_column_missing') {
+            return res
+              .status(400)
+              .json({ error: msg, message: 'Veritabanı güncellemesi henüz yapılmadı (crm_only sütunu yok).' });
+          }
+          return res.status(400).json({ error: 'save_failed', message: msg });
+        }
       }
       if (body.crm_module !== undefined) {
         try {

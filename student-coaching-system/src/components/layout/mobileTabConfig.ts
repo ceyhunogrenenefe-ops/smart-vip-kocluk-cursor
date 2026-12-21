@@ -33,6 +33,16 @@ import type { UserRole } from '../../types';
 import { isIosApp } from '../../lib/nativeApp';
 
 import {
+  BarChart3 as CrmDashboardIcon,
+  ClipboardCheck,
+  ClipboardList,
+  Inbox,
+  User as CrmProfileIcon
+} from 'lucide-react';
+
+import type { ProductScope } from '../../config/productScope';
+
+import {
 
   MOBILE_ACADEMIC_MATCH_PATHS,
 
@@ -254,6 +264,20 @@ const GRID_COLS: Record<number, string> = {
 };
 
 
+
+/** "Sadece CRM" paketi: ders / akademik sekmeleri yerine CRM sekmeleri (süper admin hariç). */
+const CRM_ONLY_TABS: MobileTabItem[] = [
+  { path: '/crm/dashboard', label: 'CRM', icon: CrmDashboardIcon },
+  { path: '/crm/inbox', label: 'Inbox', icon: Inbox },
+  { path: '/crm/gorevler', label: 'Görevler', icon: ClipboardCheck },
+  { path: '/crm', label: 'Pipeline', icon: ClipboardList, end: true },
+  { path: '/my-profile', label: 'Profil', icon: CrmProfileIcon, end: true }
+];
+
+export function getMobileTabsForScope(tags: UserRole[], productScope: ProductScope): MobileTabItem[] {
+  if (productScope === 'crm' && !tags.includes('super_admin')) return CRM_ONLY_TABS;
+  return getMobileTabsForRoles(tags);
+}
 
 export function mobileTabGridClass(count: number): string {
 

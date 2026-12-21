@@ -8,7 +8,13 @@ export function crmModuleAlwaysOn(institutionId?: string | null): boolean {
   return !id || id === PLATFORM_PRIMARY_INSTITUTION_ID;
 }
 
-export type CrmModuleState = { institution_id: string | null; enabled: boolean; always_on: boolean };
+export type CrmModuleState = {
+  institution_id: string | null;
+  enabled: boolean;
+  always_on: boolean;
+  /** "Sadece CRM" paketi: ders / koçluk ekranları kapalı */
+  crm_only?: boolean;
+};
 
 async function request<T>(path: string, init?: RequestInit): Promise<T> {
   const res = await apiFetch(path, init);
@@ -29,6 +35,16 @@ export async function setCrmModule(institutionId: string, enabled: boolean): Pro
     method: 'POST',
     headers: { 'Content-Type': 'application/json' },
     body: JSON.stringify({ institution_id: institutionId, crm_module: enabled })
+  });
+  return r.data.crm;
+}
+
+/** Süper admin: kurumu "Sadece CRM" paketine alır (true) ya da tam sisteme döndürür (false). */
+export async function setCrmOnlyPackage(institutionId: string, crmOnly: boolean): Promise<CrmModuleState> {
+  const r = await request<{ data: { crm: CrmModuleState } }>('/api/institution-features', {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ institution_id: institutionId, crm_only: crmOnly })
   });
   return r.data.crm;
 }

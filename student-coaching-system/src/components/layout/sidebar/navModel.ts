@@ -45,6 +45,7 @@ import {
   Radar
 } from 'lucide-react';
 import type { UserRole } from '../../../types';
+import { isPathAllowedForProductScope, type ProductScope } from '../../../config/productScope';
 
 export type FlatNavItem = { path: string; label: string; icon: LucideIcon };
 
@@ -459,14 +460,20 @@ const PLATFORM_ONLY_PATHS = new Set<string>([
 
 const PLATFORM_PRIMARY_INSTITUTION_ID = '73323d75-eea1-4552-8bba-d50555423589';
 
-/** Kurum platform kurumu değilse platforma özel sayfaları ayıkla. */
+/**
+ * Kurum platform kurumu değilse platforma özel sayfaları ayıkla.
+ * "Sadece CRM" paketindeki kurumda yalnız CRM ve hesap sayfaları kalır.
+ */
 export function filterNavForInstitution(
   items: FlatNavItem[],
-  institutionId?: string | null
+  institutionId?: string | null,
+  productScope: ProductScope = 'full'
 ): FlatNavItem[] {
   const id = String(institutionId || '').trim();
-  if (!id || id === PLATFORM_PRIMARY_INSTITUTION_ID) return items;
-  return items.filter((i) => !PLATFORM_ONLY_PATHS.has(i.path));
+  const scoped =
+    productScope === 'crm' ? items.filter((i) => isPathAllowedForProductScope(i.path, 'crm')) : items;
+  if (!id || id === PLATFORM_PRIMARY_INSTITUTION_ID) return scoped;
+  return scoped.filter((i) => !PLATFORM_ONLY_PATHS.has(i.path));
 }
 
 /** Rol birleşimine göre düz menü (mevcut davranışla uyumlu). */

@@ -1,6 +1,7 @@
-import { useState, type ReactNode } from 'react';
+import { useEffect, useState, type ReactNode } from 'react';
 import { Lock } from 'lucide-react';
-import { setCrmModule, useCrmModule } from './crmModule';
+import { getCrmModule, setCrmModule, setCrmOnlyPackage, useCrmModule } from './crmModule';
+import { publishCrmOnly } from './useProductScope';
 
 /**
  * CRM lisans kapısı.
@@ -21,9 +22,54 @@ export default function CrmModuleGate({
   const { enabled, loading, alwaysOn, setEnabled } = useCrmModule(institutionId);
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState<string | null>(null);
+  const [crmOnly, setCrmOnly] = useState<boolean | null>(null);
+  const [savingPackage, setSavingPackage] = useState(false);
+
+  useEffect(() => {
+    if (!isSuperAdmin || alwaysOn || !institutionId) return;
+    let alive = true;
+    setCrmOnly(null);
+    void getCrmModule(institutionId)
+      .then((s) => {
+        if (alive) setCrmOnly(s.crm_only === true);
+      })
+      .catch(() => {
+        if (alive) setCrmOnly(false);
+      });
+    return () => {
+      alive = false;
+    };
+  }, [isSuperAdmin, alwaysOn, institutionId]);
 
   if (alwaysOn) return <>{children}</>;
   if (loading) return <div className="p-8 text-center text-sm text-slate-500">Yükleniyor…</div>;
+
+  const togglePackage = async () => {
+    if (!institutionId || crmOnly === null) return;
+    const next = !crmOnly;
+    if (
+      next &&
+      !window.confirm(
+        `${institutionName || 'Bu kurum'} "Sadece CRM" paketine alınsın mı?\n\n` +
+          'Kurum kullanıcıları yalnız CRM, WhatsApp merkezi, kullanıcı yönetimi ve ayarları görür. ' +
+          'Ders, koçluk ve öğrenci ekranları kapanır (veriler silinmez). İstediğiniz zaman geri alabilirsiniz.'
+      )
+    ) {
+      return;
+    }
+    setSavingPackage(true);
+    setError(null);
+    try {
+      const s = await setCrmOnlyPackage(institutionId, next);
+      setCrmOnly(s.crm_only === true);
+      setEnabled(Boolean(s.enabled));
+      publishCrmOnly(institutionId, s.crm_only === true);
+    } catch (e) {
+      setError(e instanceof Error ? e.message : 'Kaydedilemedi');
+    } finally {
+      setSavingPackage(false);
+    }
+  };
 
   const toggle = async () => {
     if (!institutionId) return;
@@ -75,6 +121,23 @@ export default function CrmModuleGate({
               }`}
             >
               {saving ? 'Kaydediliyor…' : enabled ? 'CRM’i kapat' : 'CRM’i aç'}
+            </button>
+          </span>
+          <span className="flex w-full flex-wrap items-center justify-between gap-2 border-t border-current/10 pt-2">
+            <span>
+              Paket:{' '}
+              <strong>
+                {crmOnly === null ? '…' : crmOnly ? 'Sadece CRM' : 'Tam sistem (ders + koçluk + CRM)'}
+              </strong>
+              {crmOnly ? ' — ders ve koçluk ekranları bu kurumda kapalı.' : ''}
+            </span>
+            <button
+              type="button"
+              disabled={savingPackage || crmOnly === null}
+              onClick={() => void togglePackage()}
+              className="rounded-lg border border-slate-300 bg-white px-3 py-1 font-medium text-slate-800 hover:bg-slate-50 disabled:opacity-60"
+            >
+              {savingPackage ? 'Kaydediliyor…' : crmOnly ? 'Tam sisteme döndür' : 'Sadece CRM paketine al'}
             </button>
           </span>
         </div>

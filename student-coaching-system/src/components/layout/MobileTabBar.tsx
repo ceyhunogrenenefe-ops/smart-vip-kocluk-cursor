@@ -3,7 +3,8 @@ import { NavLink, useLocation } from 'react-router-dom';
 import { useAuth } from '../../context/AuthContext';
 import { userRoleTags } from '../../config/rolePermissions';
 import { cn } from '../../lib/utils';
-import { getMobileTabsForRoles, mobileTabGridClass, type MobileTabItem } from './mobileTabConfig';
+import { getMobileTabsForScope, mobileTabGridClass, type MobileTabItem } from './mobileTabConfig';
+import { useProductScope } from '../../features/crmModule/useProductScope';
 import { pathnameMatchesMobileTab } from './sidebar/navModel';
 
 function tabIsActive(tab: MobileTabItem, pathname: string): boolean {
@@ -18,9 +19,10 @@ function tabIsActive(tab: MobileTabItem, pathname: string): boolean {
 export default function MobileTabBar() {
   const { effectiveUser } = useAuth();
   const location = useLocation();
+  const productScope = useProductScope();
   const tabs = useMemo(
-    () => getMobileTabsForRoles(userRoleTags(effectiveUser)),
-    [effectiveUser]
+    () => getMobileTabsForScope(userRoleTags(effectiveUser), productScope),
+    [effectiveUser, productScope]
   );
 
   if (!tabs.length) return null;

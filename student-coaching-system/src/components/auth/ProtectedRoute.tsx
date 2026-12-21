@@ -4,6 +4,8 @@ import { Navigate, useLocation } from 'react-router-dom';
 import { Loader2 } from 'lucide-react';
 import { useAuth } from '../../context/AuthContext';
 import { userHasAnyRole } from '../../config/rolePermissions';
+import { CRM_ONLY_HOME_PATH, isPathAllowedForProductScope } from '../../config/productScope';
+import { useProductScope } from '../../features/crmModule/useProductScope';
 
 interface ProtectedRouteProps {
   children: React.ReactNode;
@@ -34,6 +36,7 @@ function isCrmAgentOnly(user: { role?: string; roles?: string[] } | null | undef
 export default function ProtectedRoute({ children, allowedRoles }: ProtectedRouteProps) {
   const { effectiveUser, isAuthenticated, isLoading } = useAuth();
   const location = useLocation();
+  const productScope = useProductScope();
 
   /** Oturum localStorage'dan okunmadan yanlışlıkla login’e düşmesin / yeni sekmede prefetch URL doğru yüklensin */
   if (isLoading) {
@@ -63,6 +66,11 @@ export default function ProtectedRoute({ children, allowedRoles }: ProtectedRout
     if (!path.startsWith('/crm') && !path.startsWith('/reklam-videolari') && !path.startsWith('/user-management')) {
       return <Navigate to="/crm/inbox" replace />;
     }
+  }
+
+  // "Sadece CRM" paketi: ders / koçluk sayfaları kapalı, CRM paneline yönlendir (süper admin hariç)
+  if (!isPathAllowedForProductScope(location.pathname || '', productScope)) {
+    return <Navigate to={CRM_ONLY_HOME_PATH} replace />;
   }
 
   // Rol kontrolü

@@ -17,6 +17,7 @@ import BrandLogo from '../brand/BrandLogo';
 import { useAuth } from '../../context/AuthContext';
 import { useApp } from '../../context/AppContext';
 import { userRoleTags } from '../../config/rolePermissions';
+import { useProductScope } from '../../features/crmModule/useProductScope';
 import { cn } from '../../lib/utils';
 import {
   getFlatMenuForRoles,
@@ -56,9 +57,10 @@ export default function Sidebar({
   const { institution } = useApp();
 
   const tags = userRoleTags(effectiveUser);
+  const productScope = useProductScope();
   const flat = useMemo(
-    () => filterNavForInstitution(getFlatMenuForRoles(tags), institution?.id),
-    [tags, institution?.id]
+    () => filterNavForInstitution(getFlatMenuForRoles(tags), institution?.id, productScope),
+    [tags, institution?.id, productScope]
   );
   const staffSettings = usesStaffSettingsGroup(tags);
   const nav = useMemo(
