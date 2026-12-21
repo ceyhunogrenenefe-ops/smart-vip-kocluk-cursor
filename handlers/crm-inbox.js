@@ -819,6 +819,14 @@ async function handlerInner(req, res) {
       }
     }
 
+    /** Kurum Instagram'ı: Meta tarafında izin / abonelik / mesaj erişimi (anahtar dönmez) */
+    if (op === 'institution_ig_diagnose') {
+      if (!isAdmin) return res.status(403).json({ error: 'forbidden' });
+      const { diagnoseInstitutionInstagram } = await import('../api/_lib/crm-institution-ig-diagnose.js');
+      const data = await diagnoseInstitutionInstagram(institutionId);
+      return res.status(200).json({ ok: true, data });
+    }
+
     if (op === 'verify_meta_connection' && req.method === 'POST') {
       if (!isAdmin) return res.status(403).json({ error: 'forbidden' });
       const { verifyInstitutionMetaConnection, describeMetaConnection } = await import(
