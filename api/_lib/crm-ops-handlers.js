@@ -30,11 +30,18 @@ function boundsFromRange(fromYmd, toYmd) {
   };
 }
 
+const PLATFORM_INSTITUTION_FOR_OPS = '73323d75-eea1-4552-8bba-d50555423589';
+
 async function loadCoaches(institutionId) {
   const { data } = await supabaseAdmin
     .from('users')
     .select('id, name, email, role, roles, institution_id')
-    .or(`institution_id.eq.${institutionId},role.eq.super_admin`)
+    // Süper yönetici yalnız ana hesabın listesinde görünür; müşteri kurumunda yalnız kendi personeli
+    .or(
+      institutionId === PLATFORM_INSTITUTION_FOR_OPS
+        ? `institution_id.eq.${institutionId},role.eq.super_admin`
+        : `institution_id.eq.${institutionId}`
+    )
     .limit(200);
   const rows = data || [];
   return rows
