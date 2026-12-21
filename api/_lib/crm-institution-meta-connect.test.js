@@ -24,10 +24,12 @@ test('ana kuruma (platform) Instagram yazılmaz', async () => {
   );
 });
 
-test('hedef kurum: yönetici seçtiği kurumu, diğerleri kendi kurumunu kullanır', async () => {
+test('hedef kurum: süper yönetici seçtiği kurumu, diğerleri (yönetici dahil) kendi kurumunu kullanır', async () => {
+  const sup = new Set(['super_admin']);
   const admin = new Set(['admin']);
   const agent = new Set(['crm_agent']);
-  assert.equal(await lib.resolveTargetInstitution({ institution_id: 'A' }, admin, 'B'), 'B');
+  assert.equal(await lib.resolveTargetInstitution({ institution_id: 'A' }, sup, 'B'), 'B');
+  assert.equal(await lib.resolveTargetInstitution({ institution_id: 'A' }, admin, 'B'), 'A');
   assert.equal(await lib.resolveTargetInstitution({ institution_id: 'A' }, agent, 'B'), 'A');
   assert.equal(await lib.resolveTargetInstitution({ institution_id: 'A' }, admin, ''), 'A');
 });

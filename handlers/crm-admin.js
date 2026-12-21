@@ -7,6 +7,7 @@ import { supabaseAdmin } from '../api/_lib/supabase-admin.js';
 import { actorRoleSet, actorIsAdminLike } from '../api/_lib/actor-roles.js';
 import crypto from 'crypto';
 import { PLATFORM_PRIMARY_INSTITUTION_ID } from '../api/_lib/quota-enforce.js';
+import { resolveCrmInstitution, isSuperAdmin } from '../api/_lib/crm-scope.js';
 
 function parseBody(req) {
   const b = req.body;
@@ -43,11 +44,27 @@ function userHasRole(user, role) {
   return false;
 }
 
-function softInstitutionMatch(rowInst, filterInst) {
-  if (!filterInst) return true;
+/**
+ * Liste filtresi. super_admin için eski yumuşak davranış (kurumsuz kayıtlar da
+ * aday). Diğer herkes için birebir eşleşme — kurumsuz kayıt hiçbir kurumda görünmez.
+ */
+export function institutionMatch(rowInst, filterInst, superAdmin = false) {
+  const f = String(filterInst || '').trim();
   const a = String(rowInst || '').trim();
-  if (!a) return true; // kurum boş kullanıcıları da aday göster
-  return a === String(filterInst);
+  if (superAdmin) {
+    if (!f) return true;
+    if (!a) return true; // kurum boş kullanıcıları da aday göster
+    return a === f;
+  }
+  return Boolean(a && f && a === f);
+}
+
+/** Hedef kullanıcı bu kurumda mı? super_admin muaf. */
+export function targetInInstitution(superAdmin, targetInst, inst) {
+  if (superAdmin) return true;
+  const a = String(targetInst || '').trim();
+  const b = String(inst || '').trim();
+  return Boolean(a && b && a === b);
 }
 
 export default async function handler(req, res) {
@@ -75,17 +92,40 @@ export default async function handler(req, res) {
   if (!isAdminLike && !agentMayRead && !agentMayEditShifts) {
     return res.status(403).json({ error: 'admin_only' });
   }
-  // Temsilci başka kurumun verisine dokunamaz: kurum her zaman kendi kurumu
-  if (!isAdminLike && isAgent) {
-    const own = String(actor.institution_id || '').trim();
-    if (body && typeof body === 'object') delete body.institution_id;
-    if (req.query) delete req.query.institution_id;
-    if (own) body.institution_id = own;
+  // Kurum sınırı: super_admin istediği kurumu seçer; admin/temsilci dahil diğer
+  // herkes YALNIZ kendi kurumunda çalışır (istekteki institution_id yok sayılır).
+  const superAdmin = isSuperAdmin(roleSet);
+  const requestedInst = String(body.institution_id || req.query?.institution_id || '').trim();
+  const scopedInst = await resolveCrmInstitution(actor, roleSet, requestedInst, { superAdminDefault: null });
+  if (!superAdmin && !scopedInst) {
+    return res.status(403).json({ error: 'institution_required' });
   }
+  // Ayar/vardiya uçları için kurum (super_admin seçmezse ana hesap — eski davranış)
+  const opInst = scopedInst || PLATFORM_PRIMARY_INSTITUTION_ID;
+
+  /** Hedef kullanıcıyı yükler; başka kurumdaysa 403 döner (super_admin muaf). */
+  async function guardTargetUser(userId) {
+    const uid = String(userId || '').trim();
+    if (!uid || superAdmin) return { ok: true };
+    const { data: target } = await supabaseAdmin
+      .from('users')
+      .select('id, institution_id')
+      .eq('id', uid)
+      .maybeSingle();
+    if (!target) {
+      res.status(404).json({ error: 'user_not_found' });
+      return { ok: false };
+    }
+    if (!targetInInstitution(false, target.institution_id, scopedInst)) {
+      res.status(403).json({ error: 'forbidden_other_institution' });
+      return { ok: false };
+    }
+    return { ok: true };
+  }
+
   {
     const { assertCrmModule } = await import('../api/_lib/crm-module.js');
-    const scopeInst = String(body.institution_id || req.query?.institution_id || actor.institution_id || '').trim();
-    if (!(await assertCrmModule(res, { institutionId: scopeInst, isSuperAdmin: roleSet.has('super_admin') }))) return;
+    if (!(await assertCrmModule(res, { institutionId: scopedInst || '', isSuperAdmin: superAdmin }))) return;
   }
 
   try {
@@ -96,8 +136,7 @@ export default async function handler(req, res) {
       const name = String(body.name || body.full_name || '').trim();
       const password = String(body.password || body.password_hash || '').trim();
       // Kurumsuz süper admin oluşturursa temsilci kurumsuz kalıyor, CRM ekranları 400 veriyordu
-      const institutionId =
-        String(body.institution_id || actor.institution_id || '').trim() || PLATFORM_PRIMARY_INSTITUTION_ID;
+      const institutionId = opInst;
       const canPool = body.can_access_unassigned_pool !== false;
 
       if (!email) return res.status(400).json({ error: 'email_required' });
@@ -154,11 +193,12 @@ export default async function handler(req, res) {
     // FAZ 2 — otomatik dağıtım ayarları
     // Vardiya (nöbet) yönetimi — kim hangi gün/saat görevde
     if (op === 'shifts') {
-      const inst = String(body.institution_id || req.query?.institution_id || actor.institution_id || '').trim() || PLATFORM_PRIMARY_INSTITUTION_ID;
+      const inst = opInst;
       const { listShifts, saveShift, deleteShift, onDutyUserIdsAt } = await import('../api/_lib/crm-shifts.js');
       const action = String(body.action || '').trim();
       if (req.method === 'POST') {
         if (action === 'save') {
+          if (!(await guardTargetUser(body.user_id)).ok) return;
           const r = await saveShift({
             institutionId: inst,
             id: body.id,
@@ -193,12 +233,13 @@ export default async function handler(req, res) {
 
     // Reklam → öğretmen yönlendirmesi (WhatsApp bildirimi + isteğe bağlı CRM ataması)
     if (op === 'ad_teacher_routes') {
-      const inst = String(body.institution_id || req.query?.institution_id || actor.institution_id || '').trim() || PLATFORM_PRIMARY_INSTITUTION_ID;
+      const inst = opInst;
       const lib = await import('../api/_lib/crm-ad-teacher-routes.js');
       const { crmGatewayStatus } = await import('../api/_lib/crm-gateway-send.js');
       if (req.method === 'POST') {
         const action = String(body.action || '').trim();
         if (action === 'save') {
+          if (!(await guardTargetUser(body.route?.teacher_user_id)).ok) return;
           const r = await lib.saveAdTeacherRoute(inst, body.route || {}, actor.sub);
           if (r?.error) return res.status(400).json({ error: 'invalid', message: r.error });
         } else if (action === 'delete') {
@@ -246,7 +287,7 @@ export default async function handler(req, res) {
 
     // FAZ 7 — personel WhatsApp bildirimi (resmî Meta şablonu)
     if (op === 'staff_alerts') {
-      const inst = String(body.institution_id || req.query?.institution_id || actor.institution_id || '').trim() || PLATFORM_PRIMARY_INSTITUTION_ID;
+      const inst = opInst;
       const { getCrmSettings, updateCrmSettings } = await import('../api/_lib/crm-assignment.js');
       const { sendStaffAlert } = await import('../api/_lib/crm-staff-alerts.js');
       const { crmGatewayStatus } = await import('../api/_lib/crm-gateway-send.js');
@@ -255,15 +296,22 @@ export default async function handler(req, res) {
         if (action === 'settings') {
           const patch = {};
           if (typeof body.enabled === 'boolean') patch.staff_wa_enabled = body.enabled;
-          if (body.admin_user_id !== undefined) patch.staff_wa_admin_user_id = String(body.admin_user_id || '').trim() || null;
+          if (body.admin_user_id !== undefined) {
+            const adminUid = String(body.admin_user_id || '').trim() || null;
+            if (adminUid && !(await guardTargetUser(adminUid)).ok) return;
+            patch.staff_wa_admin_user_id = adminUid;
+          }
           if (Object.keys(patch).length) await updateCrmSettings(inst, patch, actor.sub);
         } else if (action === 'agent') {
           const uid = String(body.user_id || '').trim();
           if (!uid) return res.status(400).json({ error: 'user_id_required' });
-          const { error } = await supabaseAdmin
+          if (!(await guardTargetUser(uid)).ok) return;
+          let uq = supabaseAdmin
             .from('crm_user_assignments')
             .update({ wa_alerts_enabled: Boolean(body.wa_alerts_enabled) })
             .eq('user_id', uid);
+          if (!superAdmin) uq = uq.eq('institution_id', inst);
+          const { error } = await uq;
           if (error) throw error;
         } else if (action === 'test') {
           const r = await sendStaffAlert({
@@ -285,9 +333,12 @@ export default async function handler(req, res) {
         }
       }
       const settings = await getCrmSettings(inst);
-      const { data: assigns } = await supabaseAdmin
+      let assignsQ = supabaseAdmin
         .from('crm_user_assignments')
         .select('user_id, is_active, wa_alerts_enabled');
+      // Başka kurumların temsilcileri bu kurumun listesinde görünmesin
+      if (!superAdmin) assignsQ = assignsQ.eq('institution_id', inst);
+      const { data: assigns } = await assignsQ;
       const ids = (assigns || []).map((a) => String(a.user_id));
       const { data: users } = ids.length
         ? await supabaseAdmin.from('users').select('id, name, phone').in('id', ids)
@@ -335,7 +386,7 @@ export default async function handler(req, res) {
     }
 
     if (op === 'assignment_settings') {
-      const inst = String(body.institution_id || req.query?.institution_id || actor.institution_id || '').trim() || PLATFORM_PRIMARY_INSTITUTION_ID;
+      const inst = opInst;
       const { getCrmSettings, updateCrmSettings, listRoundRobinAgents } = await import('../api/_lib/crm-assignment.js');
       if (req.method === 'POST' && typeof body.round_robin_enabled === 'boolean') {
         await updateCrmSettings(inst, { round_robin_enabled: body.round_robin_enabled }, actor.sub);
@@ -371,16 +422,19 @@ export default async function handler(req, res) {
     if (op === 'set_round_robin' && req.method === 'POST') {
       const userId = String(body.user_id || '').trim();
       if (!userId) return res.status(400).json({ error: 'user_id_required' });
-      const { error: rrErr } = await supabaseAdmin
+      if (!(await guardTargetUser(userId)).ok) return;
+      let rrQ = supabaseAdmin
         .from('crm_user_assignments')
         .update({ in_round_robin: body.in_round_robin !== false, updated_at: new Date().toISOString() })
         .eq('user_id', userId);
+      if (!superAdmin) rrQ = rrQ.eq('institution_id', scopedInst);
+      const { error: rrErr } = await rrQ;
       if (rrErr) throw rrErr;
       return res.status(200).json({ ok: true });
     }
 
     if (op === 'distribute_unassigned' && req.method === 'POST') {
-      const inst = String(body.institution_id || actor.institution_id || '').trim() || PLATFORM_PRIMARY_INSTITUTION_ID;
+      const inst = opInst;
       const { distributeUnassigned } = await import('../api/_lib/crm-assignment.js');
       const result = await distributeUnassigned(inst);
       return res.status(result.ok ? 200 : 400).json(result.ok ? { data: result } : { error: result.error });
@@ -388,8 +442,7 @@ export default async function handler(req, res) {
 
     if (op === 'promote_agent' && req.method === 'POST') {
       const userId = String(body.user_id || '').trim();
-      const institutionId =
-        String(body.institution_id || actor.institution_id || '').trim() || null;
+      const institutionId = scopedInst || null;
       const canPool = body.can_access_unassigned_pool !== false;
       if (!userId) return res.status(400).json({ error: 'user_id_required' });
 
@@ -400,6 +453,9 @@ export default async function handler(req, res) {
         .maybeSingle();
       if (error) throw error;
       if (!user) return res.status(404).json({ error: 'user_not_found' });
+      if (!targetInInstitution(superAdmin, user.institution_id, scopedInst)) {
+        return res.status(403).json({ error: 'forbidden_other_institution' });
+      }
 
       const roles = normalizeRoles(user.role, user.roles);
       if (!roles.includes('crm_agent')) roles.push('crm_agent');
@@ -447,10 +503,13 @@ export default async function handler(req, res) {
 
       const { data: user } = await supabaseAdmin
         .from('users')
-        .select('id, role, roles')
+        .select('id, role, roles, institution_id')
         .eq('id', userId)
         .maybeSingle();
       if (!user) return res.status(404).json({ error: 'user_not_found' });
+      if (!targetInInstitution(superAdmin, user.institution_id, scopedInst)) {
+        return res.status(403).json({ error: 'forbidden_other_institution' });
+      }
 
       const roles = normalizeRoles(user.role, user.roles).filter((r) => r !== 'crm_agent');
       const patch = {
@@ -482,9 +541,7 @@ export default async function handler(req, res) {
     }
 
     if (op === 'list_agents' || op === 'list') {
-      const institutionId = String(
-        req.query?.institution_id || body.institution_id || actor.institution_id || ''
-      ).trim();
+      const institutionId = String(scopedInst || '').trim();
 
       let assignments = [];
       try {
@@ -498,7 +555,7 @@ export default async function handler(req, res) {
         const { data, error } = await aq.limit(300);
         if (error) throw error;
         assignments = (data || []).filter(
-          (a) => softInstitutionMatch(a.institution_id, institutionId) && a.is_active !== false
+          (a) => institutionMatch(a.institution_id, institutionId, superAdmin) && a.is_active !== false
         );
       } catch (e) {
         if (!/crm_user_assignments|does not exist/i.test(e?.message || '')) throw e;
@@ -516,7 +573,7 @@ export default async function handler(req, res) {
       for (const u of staffRows || []) {
         if (!userHasRole(u, 'crm_agent')) continue;
         if (u.is_active === false) continue;
-        if (!softInstitutionMatch(u.institution_id, institutionId)) continue;
+        if (!institutionMatch(u.institution_id, institutionId, superAdmin)) continue;
         roleUsersMap.set(u.id, u);
       }
       // Atama tablosundan gelenleri de aktif ajan say
@@ -540,7 +597,7 @@ export default async function handler(req, res) {
         if (u.is_active === false) return false;
         if (!userHasRole(u, 'coach')) return false;
         if (userHasRole(u, 'crm_agent')) return false; // zaten ajan
-        if (!softInstitutionMatch(u.institution_id, institutionId)) return false;
+        if (!institutionMatch(u.institution_id, institutionId, superAdmin)) return false;
         return true;
       });
 
@@ -555,9 +612,9 @@ export default async function handler(req, res) {
 
     if (op === 'update_assignment' && req.method === 'POST') {
       const userId = String(body.user_id || '').trim();
-      const institutionId =
-        String(body.institution_id || actor.institution_id || '').trim() || null;
+      const institutionId = scopedInst || null;
       if (!userId) return res.status(400).json({ error: 'user_id_required' });
+      if (!(await guardTargetUser(userId)).ok) return;
       const patch = {
         updated_at: new Date().toISOString()
       };

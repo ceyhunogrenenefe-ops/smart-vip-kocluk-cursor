@@ -50,8 +50,10 @@ export async function loadActiveCommentAutomations(institutionId) {
   try {
     let q = supabaseAdmin.from(TABLE).select('*').eq('platform', 'instagram').eq('is_active', true);
     const inst = String(institutionId || '').trim();
-    // Platform kurumu = kurumsuz (null) kayıtlar; panel ile aynı kural
-    if (inst === PLATFORM_PRIMARY_INSTITUTION_ID) {
+    // Platform kurumu = kurumsuz (null) kayıtlar; panel ile aynı kural.
+    // Kurum belirtilmediyse (ana hesaba gelen yorum) yalnız platform kayıtları —
+    // başka kurumların otomasyonları ana hesapta tetiklenmez.
+    if (!inst || inst === PLATFORM_PRIMARY_INSTITUTION_ID) {
       q = q.or(`institution_id.is.null,institution_id.eq.${PLATFORM_PRIMARY_INSTITUTION_ID}`);
     } else if (inst) {
       q = q.eq('institution_id', inst);
@@ -138,9 +140,18 @@ export async function runCommentAutomationForComment({ comment, institutionId, a
     if (hesapIgId && igUserId && hesapIgId === igUserId) {
       return { ran: false, reason: 'own_account_comment' };
     }
-    const override = hesap.isPrimary
+    let override = hesap.isPrimary
       ? undefined
       : { token: hesap.token, pageId: hesap.pageId, igUserId: hesapIgId };
+    if (hesap.isPrimary) {
+      // Kurumun (platform dışı) ana hesabı = kendi bağlı Instagram'ı
+      const { institutionInstagramOverride } = await import('./crm-instagram-accounts.js');
+      override = await institutionInstagramOverride(institutionId);
+      if (override?.institutionScoped && !override.token) return { ran: false, reason: 'institution_instagram_missing' };
+      if (override?.igUserId && igUserId && override.igUserId === igUserId) {
+        return { ran: false, reason: 'own_account_comment' };
+      }
+    }
 
     const automations = automationsForAccount(await loadActiveCommentAutomations(institutionId), {
       accountIgUserId: hesapIgId,

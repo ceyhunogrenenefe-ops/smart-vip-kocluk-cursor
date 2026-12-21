@@ -85,22 +85,41 @@ function canUseCrm(roleSet) {
 
 async function resolveInstitutionId(actor, roleSet, queryInst) {
   const q = String(queryInst || '').trim();
-  if (q && (roleSet.has('super_admin') || roleSet.has('admin'))) return q;
-  // super_admin: kurum filtresi yok (tüm CRM konuşmaları) — yanlış institution yüzünden WA kaybolmasın
-  if (roleSet.has('super_admin') && !q) return null;
-  if (actor.institution_id) return String(actor.institution_id);
-  const { data: u } = await supabaseAdmin
-    .from('users')
-    .select('institution_id')
-    .eq('id', actor.sub)
+  // super_admin: istediği kurumu seçer; seçmezse kurum filtresi yok (tüm CRM konuşmaları)
+  if (roleSet.has('super_admin')) return q || null;
+  // Diğer herkes (kurum yöneticisi dahil) yalnız kendi kurumu. Kurumsuz kullanıcı
+  // artık ana hesap sayılmaz; ana hesap personeli platform kurumunda kayıtlıdır.
+  const { actorOwnInstitutionId } = await import('../api/_lib/crm-scope.js');
+  return actorOwnInstitutionId(actor);
+}
+
+/** Ana hesabın genel Meta/WhatsApp ayarlarına dokunabilir mi? */
+function isPlatformActor(roleSet, institutionId) {
+  if (roleSet.has('super_admin')) return true;
+  return String(institutionId || '') === PLATFORM_INSTITUTION_FOR_CRM;
+}
+
+const PLATFORM_INSTITUTION_FOR_CRM = '73323d75-eea1-4552-8bba-d50555423589';
+
+async function fetchConversation(conversationId) {
+  const { data } = await supabaseAdmin
+    .from('crm_conversations')
+    .select('id, institution_id')
+    .eq('id', conversationId)
     .maybeSingle();
-  if (u?.institution_id) return String(u.institution_id);
-  // Admin/ajan kurum boşsa gelen WA mesajlarının yazıldığı PRIMARY kurumu kullan
-  try {
-    return await getCrmInboundInstitutionId();
-  } catch {
-    return null;
-  }
+  return data || null;
+}
+
+/**
+ * Hazır yanıtlar: ana hesap kendi + eski kurumsuz kayıtları görür; diğer
+ * kurumlar yalnız kendi kayıtlarını görür ve düzenler. super_admin (kurum
+ * seçmemişse) hepsini görür.
+ */
+export function scopeCanned(q, institutionId) {
+  const id = String(institutionId || '').trim();
+  if (!id) return q;
+  if (id === PLATFORM_INSTITUTION_FOR_CRM) return q.or(`institution_id.eq.${id},institution_id.is.null`);
+  return q.eq('institution_id', id);
 }
 
 /**
@@ -117,9 +136,9 @@ function applyAgentScope(query) {
 
 async function assertConversationAccess(conversation, actor, roleSet, institutionId) {
   if (!conversation) return false;
-  if (actorIsAdminLike(actor, roleSet)) return true;
-  // Tek sınır kurumdur: başka kurumun sohbeti id ile açılamaz
-  if (!institutionId) return true;
+  if (roleSet.has('super_admin')) return true;
+  // Tek sınır kurumdur: başka kurumun sohbeti id ile açılamaz (yönetici dahil)
+  if (!institutionId) return false;
   return String(conversation.institution_id || '') === String(institutionId);
 }
 
@@ -145,6 +164,12 @@ async function handlerInner(req, res) {
     roleSet,
     req.query?.institution_id || body.institution_id
   );
+  if (!institutionId && !roleSet.has('super_admin')) {
+    return res.status(403).json({ error: 'institution_required', hint: 'Hesabınız bir kuruma bağlı değil.' });
+  }
+  const platformActor = isPlatformActor(roleSet, institutionId);
+  const platformOnly = () =>
+    res.status(403).json({ error: 'platform_only', hint: 'Bu ayar yalnız ana hesaba aittir; kurum kendi hesabını Widgetler ekranından bağlar.' });
   {
     const { assertCrmModule } = await import('../api/_lib/crm-module.js');
     if (!(await assertCrmModule(res, { institutionId, isSuperAdmin: roleSet.has('super_admin') }))) return;
@@ -490,6 +515,7 @@ async function handlerInner(req, res) {
     }
 
     if (op === 'sync_instagram_conversations') {
+      if (!platformActor) return platformOnly();
       if (!isAdmin) {
         return res.status(403).json({ error: 'forbidden', hint: 'IG sync yalnızca yönetici.' });
       }
@@ -501,6 +527,7 @@ async function handlerInner(req, res) {
     }
 
     if (op === 'facebook_login_start') {
+      if (!platformActor) return platformOnly();
       if (!isAdmin) {
         return res.status(403).json({ error: 'forbidden', hint: 'Widget bağlama yalnızca yönetici.' });
       }
@@ -677,6 +704,12 @@ async function handlerInner(req, res) {
     if (op === 'auto_flow_state') {
       const conversationId = String(req.query?.conversation_id || body.conversation_id || '').trim();
       if (!conversationId) return res.status(400).json({ error: 'conversation_id_required' });
+      {
+        const conv = await fetchConversation(conversationId);
+        if (!(await assertConversationAccess(conv, actor, roleSet, institutionId))) {
+          return res.status(403).json({ error: 'forbidden' });
+        }
+      }
       const { data, error } = await supabaseAdmin
         .from('crm_auto_greeting_sessions')
         .select('step, grade_program, call_slot, call_date, human_takeover_at, completed_at')
@@ -797,6 +830,7 @@ async function handlerInner(req, res) {
     }
 
     if (op === 'save_meta_app_secret' && req.method === 'POST') {
+      if (!platformActor) return platformOnly();
       if (!isAdmin) {
         return res.status(403).json({ error: 'forbidden', hint: 'App secret yalnızca yönetici kaydeder.' });
       }
@@ -813,6 +847,7 @@ async function handlerInner(req, res) {
     }
 
     if (op === 'save_meta_configuration_id' && req.method === 'POST') {
+      if (!platformActor) return platformOnly();
       if (!isAdmin) {
         return res.status(403).json({ error: 'forbidden', hint: 'Yapılandırma ID yalnızca yönetici kaydeder.' });
       }
@@ -842,6 +877,7 @@ async function handlerInner(req, res) {
     }
 
     if (op === 'save_page_token' && req.method === 'POST') {
+      if (!platformActor) return platformOnly();
       if (!isAdmin) {
         return res.status(403).json({ error: 'forbidden', hint: 'Sayfa token’ını yalnızca yönetici kaydeder.' });
       }
@@ -949,7 +985,7 @@ async function handlerInner(req, res) {
         .order('sort_order', { ascending: true })
         .order('title', { ascending: true })
         .limit(300);
-      if (institutionId) cq = cq.or(`institution_id.eq.${institutionId},institution_id.is.null`);
+      cq = scopeCanned(cq, institutionId);
       if (!includeInactive) cq = cq.eq('is_active', true);
       const { data, error } = await cq;
       if (error && /crm_canned_replies|does not exist/i.test(error.message || '')) {
@@ -980,7 +1016,7 @@ async function handlerInner(req, res) {
       const id = String(body.id || '').trim();
       if (id) {
         let uq = supabaseAdmin.from('crm_canned_replies').update(row).eq('id', id);
-        if (institutionId) uq = uq.or(`institution_id.eq.${institutionId},institution_id.is.null`);
+        uq = scopeCanned(uq, institutionId);
         const { data, error } = await uq.select('*').maybeSingle();
         if (error) throw error;
         if (!data) return res.status(404).json({ error: 'not_found' });
@@ -1000,7 +1036,7 @@ async function handlerInner(req, res) {
       const id = String(body.id || '').trim();
       if (!id) return res.status(400).json({ error: 'id_required' });
       let dq = supabaseAdmin.from('crm_canned_replies').delete().eq('id', id);
-      if (institutionId) dq = dq.or(`institution_id.eq.${institutionId},institution_id.is.null`);
+      dq = scopeCanned(dq, institutionId);
       const { error } = await dq;
       if (error) throw error;
       return res.status(200).json({ ok: true });
@@ -1077,6 +1113,7 @@ async function handlerInner(req, res) {
     }
 
     if (op === 'create_meta_template' && req.method === 'POST') {
+      if (!platformActor) return platformOnly();
       await loadMetaWhatsAppSecretsFromDb();
       const displayName = String(body.name || body.title || '').trim();
       const bodyText = String(body.body || body.content || '').trim();
@@ -1479,6 +1516,12 @@ async function handlerInner(req, res) {
           ? null
           : String(body.assigned_user_id || '').trim();
       if (!conversationId) return res.status(400).json({ error: 'conversation_id_required' });
+      {
+        const conv = await fetchConversation(conversationId);
+        if (!(await assertConversationAccess(conv, actor, roleSet, institutionId))) {
+          return res.status(403).json({ error: 'forbidden' });
+        }
+      }
       const patch = {
         assigned_user_id: assignedUserId,
         updated_at: new Date().toISOString()
@@ -1606,7 +1649,9 @@ async function handlerInner(req, res) {
         agents = (data || []).filter((a) => {
           if (!institutionId) return true;
           const aInst = String(a.institution_id || '').trim();
-          return !aInst || aInst === String(institutionId);
+          // Kurumsuz kayıt yalnız ana hesapta görünür
+          if (!aInst) return String(institutionId) === PLATFORM_INSTITUTION_FOR_CRM;
+          return aInst === String(institutionId);
         });
       } catch (e) {
         if (!/crm_user_assignments|does not exist/i.test(e?.message || '')) throw e;
@@ -1624,7 +1669,7 @@ async function handlerInner(req, res) {
         if (!userHasRole(u, 'crm_agent')) continue;
         if (institutionId) {
           const uInst = String(u.institution_id || '').trim();
-          if (uInst && uInst !== String(institutionId)) continue;
+          if (uInst ? uInst !== String(institutionId) : String(institutionId) !== PLATFORM_INSTITUTION_FOR_CRM) continue;
         }
         roleUsersMap.set(u.id, u);
       }

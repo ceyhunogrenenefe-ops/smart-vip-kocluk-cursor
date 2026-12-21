@@ -252,7 +252,13 @@ export default async function handler(req, res) {
   const tags = await normalizedUserRolesFromDb(actor.sub).catch(() => []);
   if (!canManage(actor, tags)) return res.status(403).json({ error: 'forbidden' });
 
-  const institutionId = actor.institution_id || null;
+  const roleSet = new Set([...(tags || []).map((t) => String(t).toLowerCase()), String(actor.role || '').toLowerCase()]);
+  const { resolveCrmInstitution, isSuperAdmin } = await import('../api/_lib/crm-scope.js');
+  // Kurum yöneticisi yalnız kendi kurumunda çalışır; kurumsuz kullanıcı ana hesap sayılmaz
+  const institutionId = await resolveCrmInstitution(actor, roleSet, null);
+  if (!institutionId && !isSuperAdmin(roleSet)) {
+    return res.status(403).json({ error: 'institution_required', message: 'Hesabınız bir kuruma bağlı değil.' });
+  }
   const op = String(req.query?.op || '').trim();
   {
     const { assertCrmModule } = await import('../api/_lib/crm-module.js');
@@ -315,7 +321,9 @@ export default async function handler(req, res) {
     /** Otomasyon kurarken gönderi seçim listesi (opsiyonel ig_user_id: ek hesap) */
     if (req.method === 'GET' && op === 'media') {
       const { listInstagramMedia } = await import('../api/_lib/crm-inbox.js');
-      let override;
+      const acc0 = await import('../api/_lib/crm-instagram-accounts.js');
+      // Ana hesap seçiliyken: kurumun kendi Instagram'ı (platformda eski env çözümü)
+      let override = await acc0.institutionInstagramOverride(institutionId);
       const mediaIg = String(req.query?.ig_user_id || '').trim();
       if (mediaIg) {
         const acc = await import('../api/_lib/crm-instagram-accounts.js');
@@ -328,7 +336,15 @@ export default async function handler(req, res) {
             hint: 'Seçilen Instagram hesabı pasif ya da erişim anahtarı eksik.'
           });
         }
-        override = acc.sendOverrideFor(hesap);
+        override = acc.sendOverrideFor(hesap) || override;
+      }
+      if (override?.institutionScoped && !override.token) {
+        return res.status(200).json({
+          ok: false,
+          items: [],
+          error: 'institution_instagram_missing',
+          hint: 'Bu kurumun Instagram hesabı bağlı değil. Widgetler > "Facebook ile Instagram\'ı bağla" ile bağlayın.'
+        });
       }
       try {
         const items = await listInstagramMedia({ limit: Number(req.query?.limit) || 25, override });

@@ -503,8 +503,14 @@ export default async function handler(req, res) {
              * yorumlarda otomasyon o hesabın anahtarıyla çalışır; birincil
              * hesapta davranış aynen korunur.
              */
+            // Yorumu alan hesap bir kurumun kendi Instagram'ıysa yorum ve
+            // otomasyon o kuruma aittir (ana hesaba yazılmaz)
+            const commentInstitutionId = await institutionForIncoming({
+              igUserId: entry?.id != null ? String(entry.id) : null
+            });
             const igc = await syncInstagramCommentsToCrm(commentChanges, {
-              accountIgUserId: entry?.id != null ? String(entry.id) : null
+              accountIgUserId: entry?.id != null ? String(entry.id) : null,
+              ...(commentInstitutionId ? { institutionId: commentInstitutionId } : {})
             });
             crmIgSync = {
               processed: Number(crmIgSync?.processed || 0) + Number(igc?.processed || 0),

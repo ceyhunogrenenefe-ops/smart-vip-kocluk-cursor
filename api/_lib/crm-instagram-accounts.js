@@ -284,22 +284,54 @@ export function clearInstagramAccountCaches() {
  * o hesabın gönderim override'ını döner. Birincil hesapta / bulunamazsa undefined.
  * IGSID hesaba özgü olduğundan aynı kimlik iki hesapta çakışmaz.
  */
+/**
+ * Kurumun (platform dışı) kendi Instagram'ı için gönderim kimlik bilgisi —
+ * crm_meta_connections. Platform kurumu için undefined (eski env çözümü).
+ * Kurum bağlantısı yoksa boş anahtar döner: platform hesabına ASLA düşülmez.
+ */
+export async function institutionInstagramOverride(institutionId) {
+  if (isPlatformInstitutionId(institutionId)) return undefined;
+  let ig = {};
+  try {
+    const conn = await resolveMetaConnection(institutionId);
+    ig = conn?.instagram || {};
+  } catch (e) {
+    console.warn('[crm-instagram-accounts] kurum IG bağlantısı okunamadı:', errorMessage(e));
+  }
+  return {
+    token: String(ig.token || '').trim(),
+    pageId: String(ig.pageId || '').trim(),
+    igUserId: String(ig.igUserId || '').trim(),
+    institutionId: String(institutionId).trim(),
+    institutionScoped: true
+  };
+}
+
 export async function sendOverrideForContact(igScopedId) {
   const contact = String(igScopedId || '').trim();
   if (!contact) return undefined;
-  const ids = await extraInstagramIgUserIds();
-  if (!ids.size) return undefined;
   try {
     const { data } = await supabaseAdmin
       .from('crm_conversations')
-      .select('ad_source_data')
+      .select('ad_source_data, institution_id')
       .eq('contact_identifier', contact)
       .in('channel', ['instagram', 'facebook'])
       .order('last_message_at', { ascending: false })
       .limit(1);
-    const ig = String(data?.[0]?.ad_source_data?.ig_account_id || '').trim();
-    if (!ig || !ids.has(ig)) return undefined;
-    return sendOverrideFor(await resolveInstagramAccountCached(ig));
+    const row = data?.[0];
+    const ig = String(row?.ad_source_data?.ig_account_id || '').trim();
+    if (ig) {
+      const ids = await extraInstagramIgUserIds();
+      if (ids.has(ig)) {
+        const extra = sendOverrideFor(await resolveInstagramAccountCached(ig));
+        if (extra) return extra;
+      }
+    }
+    // Kurum sohbeti: yanıt kurumun kendi Instagram anahtarıyla gider
+    if (row?.institution_id && !isPlatformInstitutionId(row.institution_id)) {
+      return await institutionInstagramOverride(row.institution_id);
+    }
+    return undefined;
   } catch {
     return undefined;
   }
