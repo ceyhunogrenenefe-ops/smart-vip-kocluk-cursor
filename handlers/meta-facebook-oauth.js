@@ -160,8 +160,12 @@ export default async function handler(req, res) {
           state,
           ...(extra || institutionIg ? { authType: 'rerequest' } : {}),
           // Yeni tip sayfalar me/accounts'ta görünmeyebiliyor; seçilen sayfayı
-          // kimliğiyle okumak için pages_read_engagement gerekir.
-          ...(institutionIg ? { extraScopes: ['pages_read_engagement'] } : {})
+          // kimliğiyle okumak için pages_read_engagement, sayfayı webhook'a
+          // (feed + messages) abone etmek için pages_manage_metadata ve
+          // pages_messaging gerekir.
+          ...(institutionIg
+            ? { extraScopes: ['pages_read_engagement', 'pages_manage_metadata', 'pages_messaging'] }
+            : {})
         })
       });
     }
