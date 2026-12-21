@@ -369,6 +369,8 @@ async function findDuplicates(institutionId, payload) {
 }
 
 async function maybeSeedExcelBoard(institutionId) {
+  // Excel tahtası ana hesabın kendi öğrenci listesidir; müşteri kurumlarına kopyalanmaz
+  if (String(institutionId || '') !== String(PLATFORM_PRIMARY_INSTITUTION_ID)) return null;
   try {
     return await ensureExcelBoardLeads(supabaseAdmin, institutionId);
   } catch (e) {
@@ -700,6 +702,12 @@ async function handleListCoaches(institutionId) {
     users = users.concat(extra || []);
   }
 
+  // Kurumsuz kullanıcılar (ör. süper yönetici) yalnız ana hesabın listesinde görünür
+  if (institutionId && String(institutionId) !== String(PLATFORM_PRIMARY_INSTITUTION_ID)) {
+    const own = String(institutionId);
+    users = users.filter((u) => String(u?.institution_id || '').trim() === own);
+    assignments = assignments.filter((a) => String(a?.institution_id || '').trim() === own);
+  }
   return selectActiveCrmRepresentatives({ users, assignments, institutionId });
 }
 
