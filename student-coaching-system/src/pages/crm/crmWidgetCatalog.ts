@@ -34,7 +34,7 @@ export const CRM_WIDGET_CATALOG: CrmWidgetDef[] = [
   {
     id: 'whatsapp_business',
     name: 'WhatsApp Business',
-    blurb: 'Cloud API · 0506 187 74 94 · gelen DM inbox',
+    blurb: 'Cloud API · gelen mesajlar gelen kutusuna',
     category: 'messaging',
     action: 'whatsapp_cloud',
     accent: 'bg-emerald-600',
@@ -169,7 +169,7 @@ export const CRM_WIDGET_CATALOG: CrmWidgetDef[] = [
   {
     id: 'website_form',
     name: 'Website formu',
-    blurb: 'onlinevipdershane.com iletişim / analiz / reklam formu → CRM',
+    blurb: 'Web sitenizin iletişim / reklam formu → CRM',
     category: 'lead',
     action: 'crm_pipeline',
     accent: 'bg-emerald-800',

@@ -460,7 +460,11 @@ function kisaBaslik(m: Media): string {
  * Instagram yorum otomasyonu — gönderi seç, anahtar kelime yaz,
  * yorum yazana PDF linkini otomatik DM olarak gönder.
  */
-export default function CrmCommentAutomationPanel() {
+export default function CrmCommentAutomationPanel({ isPlatform = true }: { isPlatform?: boolean } = {}) {
+  // Hazır takip metni ana hesabın WhatsApp numarasını içerir; müşteri kurumunda numarasız gelir
+  const hazirTakip = isPlatform
+    ? HAZIR.followup_text
+    : HAZIR.followup_text.replace(/📲 WhatsApp[^\n]*\n👉 https:\/\/wa\.me\/\d+\n\n/, '📲 WhatsApp: (numaranızı yazın)\n\n');
   const [items, setItems] = useState<Automation[]>([]);
   const [media, setMedia] = useState<Media[]>([]);
   const [mediaHint, setMediaHint] = useState<string | null>(null);
@@ -548,7 +552,7 @@ export default function CrmCommentAutomationPanel() {
       ...a,
       dm_text: doluYoksa(a.dm_text, HAZIR.dm_text),
       followup_delay_minutes: a.followup_delay_minutes ?? 180,
-      ...(a.followup_enabled ? { followup_text: doluYoksa(a.followup_text, HAZIR.followup_text) } : {}),
+      ...(a.followup_enabled ? { followup_text: doluYoksa(a.followup_text, hazirTakip) } : {}),
       ...(a.follow_gate_enabled
         ? {
             follow_invite_text: doluYoksa(a.follow_invite_text, HAZIR.follow_invite_text),
@@ -990,7 +994,7 @@ export default function CrmCommentAutomationPanel() {
                   setDraft({
                     ...draft,
                     followup_enabled: acik,
-                    ...(acik ? { followup_text: doluYoksa(draft.followup_text, HAZIR.followup_text) } : {})
+                    ...(acik ? { followup_text: doluYoksa(draft.followup_text, hazirTakip) } : {})
                   });
                 }}
                 className="mt-0.5"
@@ -1027,7 +1031,7 @@ export default function CrmCommentAutomationPanel() {
                     maxLength={1000}
                     value={draft.followup_text || ''}
                     onChange={(e) => setDraft({ ...draft, followup_text: e.target.value })}
-                    className={input + metinSinifi(draft.followup_text, HAZIR.followup_text)}
+                    className={input + metinSinifi(draft.followup_text, hazirTakip)}
                   />
                   <span className="mt-1 block text-[11px] text-slate-500">
                     {'{{username}}'} kullanıcı adıyla, {'{{pdf}}'} yukarıdaki PDF bağlantısıyla değişir.
