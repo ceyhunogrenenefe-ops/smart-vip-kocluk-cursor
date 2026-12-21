@@ -303,7 +303,7 @@ export default function CrmWidgetsPage() {
       <CrmAiAssistantPanel />
 
       {/* Instagram yorum → otomatik DM (PDF linki) — varsayılan kapalı */}
-      <CrmCommentAutomationPanel />
+      <CrmCommentAutomationPanel isPlatform={isPlatform} />
 
       {isPlatform ? <CrmWhatsAppCoexistenceCard /> : null}
 
