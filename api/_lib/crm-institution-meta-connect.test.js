@@ -31,3 +31,19 @@ test('hedef kurum: yönetici seçtiği kurumu, diğerleri kendi kurumunu kullan�
   assert.equal(await lib.resolveTargetInstitution({ institution_id: 'A' }, agent, 'B'), 'A');
   assert.equal(await lib.resolveTargetInstitution({ institution_id: 'A' }, admin, ''), 'A');
 });
+
+test('debug_token: Facebook penceresinde işaretlenen sayfa kimlikleri okunur', () => {
+  const ids = lib.grantedPageIdsFromDebug({
+    data: {
+      granular_scopes: [
+        { scope: 'pages_show_list', target_ids: ['1445673815305155'] },
+        { scope: 'pages_read_engagement', target_ids: ['1445673815305155', '999999'] },
+        { scope: 'instagram_basic', target_ids: ['17841450442072888'] },
+        { scope: 'pages_messaging' }
+      ]
+    }
+  });
+  assert.deepEqual(ids, ['1445673815305155', '999999']);
+  assert.deepEqual(lib.grantedPageIdsFromDebug({}), []);
+  assert.deepEqual(lib.grantedPageIdsFromDebug({ data: { granular_scopes: [{ scope: 'pages_show_list', target_ids: ['x'] }] } }), []);
+});

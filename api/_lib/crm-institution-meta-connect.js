@@ -89,17 +89,66 @@ async function instagramTakenBy(igUserId, institutionId) {
   return null;
 }
 
+const PAGE_FIELDS = 'id,name,access_token,instagram_business_account{id,username}';
+
+/**
+ * debug_token yanıtından, kullanıcının Facebook penceresinde işaretlediği
+ * sayfa kimlikleri (pages_show_list / pages_* granular scope target_ids).
+ */
+export function grantedPageIdsFromDebug(json) {
+  const scopes = Array.isArray(json?.data?.granular_scopes) ? json.data.granular_scopes : [];
+  const ids = new Set();
+  for (const g of scopes) {
+    if (!/^pages_/.test(String(g?.scope || ''))) continue;
+    for (const id of Array.isArray(g?.target_ids) ? g.target_ids : []) {
+      const v = String(id || '').trim();
+      if (/^\d{5,25}$/.test(v)) ids.add(v);
+    }
+  }
+  return [...ids];
+}
+
+/** Kullanıcı anahtarının izin verdiği sayfa kimlikleri (uygulama anahtarıyla debug_token). */
+async function grantedPageIds(userToken) {
+  const appId = String(process.env.META_APP_ID || process.env.FACEBOOK_APP_ID || '1290015412657616').trim();
+  const secret = String(process.env.META_APP_SECRET || process.env.FACEBOOK_APP_SECRET || '').trim();
+  if (!appId || !secret) return [];
+  const r = await graphCall(`debug_token?input_token=${encodeURIComponent(userToken)}`, `${appId}|${secret}`);
+  if (!r.ok) {
+    console.warn('[inst-ig] debug_token başarısız', graphErr(r.json, `HTTP ${r.status}`));
+    return [];
+  }
+  return grantedPageIdsFromDebug(r.json);
+}
+
+/**
+ * Yönetilen sayfalar. Yeni tip (portföysüz) sayfalarda me/accounts boş
+ * dönebiliyor; o zaman Facebook penceresinde işaretlenen sayfalar tek tek okunur.
+ */
+async function listManagedPages(userToken) {
+  const r = await graphCall(`me/accounts?fields=${encodeURIComponent(PAGE_FIELDS)}&limit=50`, userToken);
+  if (!r.ok) return { ok: false, error: graphErr(r.json, `HTTP ${r.status}`), pages: [] };
+  const pages = Array.isArray(r.json?.data) ? [...r.json.data] : [];
+  const listed = new Set(pages.map((p) => String(p?.id || '')));
+  const granted = await grantedPageIds(userToken);
+  for (const id of granted) {
+    if (listed.has(id)) continue;
+    const one = await graphCall(`${id}?fields=${encodeURIComponent(PAGE_FIELDS)}`, userToken);
+    if (one.ok && one.json?.id) pages.push(one.json);
+    else console.warn('[inst-ig] izinli sayfa okunamadı', { page_id: id, error: graphErr(one.json, `HTTP ${one.status}`) });
+  }
+  console.info('[inst-ig] sayfalar', { me_accounts: listed.size, granted: granted.length, total: pages.length });
+  return { ok: true, pages };
+}
+
 /** Facebook kullanıcı anahtarıyla yönetilen, Instagram'ı bağlı sayfalar. */
 export async function listInstitutionInstagramCandidates(userToken, institutionId) {
   const inst = requireInstitution(institutionId);
-  const r = await graphCall(
-    `me/accounts?fields=${encodeURIComponent('id,name,access_token,instagram_business_account{id,username}')}&limit=50`,
-    userToken
-  );
-  if (!r.ok) return { ok: false, error: graphErr(r.json, `HTTP ${r.status}`), candidates: [], seen: [] };
+  const r = await listManagedPages(userToken);
+  if (!r.ok) return { ok: false, error: r.error, candidates: [], seen: [] };
   const candidates = [];
   const seen = [];
-  for (const p of r.json?.data || []) {
+  for (const p of r.pages) {
     const iba = p?.instagram_business_account;
     const taken = iba?.id ? await instagramTakenBy(iba.id, inst) : null;
     seen.push({
