@@ -158,7 +158,10 @@ export default async function handler(req, res) {
         authorize_url: buildFacebookLoginUrl({
           responseType: 'code',
           state,
-          ...(extra || institutionIg ? { authType: 'rerequest' } : {})
+          ...(extra || institutionIg ? { authType: 'rerequest' } : {}),
+          // Yeni tip sayfalar me/accounts'ta görünmeyebiliyor; seçilen sayfayı
+          // kimliğiyle okumak için pages_read_engagement gerekir.
+          ...(institutionIg ? { extraScopes: ['pages_read_engagement'] } : {})
         })
       });
     }

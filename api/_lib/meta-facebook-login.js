@@ -69,7 +69,8 @@ export function buildFacebookLoginUrl({
   state,
   origin = PRODUCTION_ORIGIN,
   mode = 'scopes',
-  authType = ''
+  authType = '',
+  extraScopes = []
 } = {}) {
   const type = responseType === 'token' ? 'token' : 'code';
   const uri = redirectUri || oauthRedirectUri(origin);
@@ -82,7 +83,10 @@ export function buildFacebookLoginUrl({
     params.set('config_id', metaFacebookConfigId());
     params.set('override_default_response_type', 'true');
   } else {
-    params.set('scope', PAGE_IG_OAUTH_SCOPES);
+    const extra = (Array.isArray(extraScopes) ? extraScopes : [])
+      .map((x) => String(x || '').trim())
+      .filter((x) => /^[a-z_]+$/.test(x));
+    params.set('scope', [...new Set([...PAGE_IG_OAUTH_SCOPES.split(','), ...extra])].join(','));
   }
   if (state) params.set('state', String(state));
   // rerequest: Facebook önceki sayfa seçimini hatırlayıp doğrudan geçmesin,

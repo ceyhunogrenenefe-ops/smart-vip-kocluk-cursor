@@ -1,4 +1,4 @@
-import { describe, it } from 'node:test';
+import test, { describe, it } from 'node:test';
 import assert from 'node:assert/strict';
 import {
   DEFAULT_META_APP_ID,
@@ -7,7 +7,8 @@ import {
   describeFacebookLoginWidget,
   parseFacebookRedirectHash,
   widgetRedirectUri,
-  oauthRedirectUri
+  oauthRedirectUri,
+  PAGE_IG_OAUTH_SCOPES
 } from './meta-facebook-login.js';
 
 describe('facebook login widget', () => {
@@ -62,4 +63,14 @@ describe('facebook login widget', () => {
       else process.env.META_CONFIGURATION_ID = prev;
     }
   });
+});
+
+const scopeOf = (url) => new URL(url).searchParams.get('scope');
+test('varsayılan scope değişmez', () => {
+  assert.equal(scopeOf(buildFacebookLoginUrl({ state: 's' })), PAGE_IG_OAUTH_SCOPES);
+});
+
+test('ek scope eklenir, tekrar etmez, geçersizler atılır', () => {
+  const s = scopeOf(buildFacebookLoginUrl({ extraScopes: ['pages_read_engagement', 'pages_show_list', 'bad scope!'] }));
+  assert.equal(s, `${PAGE_IG_OAUTH_SCOPES},pages_read_engagement`);
 });
