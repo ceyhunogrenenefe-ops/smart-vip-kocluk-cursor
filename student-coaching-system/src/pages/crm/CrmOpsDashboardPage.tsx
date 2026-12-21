@@ -206,22 +206,10 @@ export default function CrmOpsDashboardPage() {
         rtListCoaches().catch(() => ({ data: [] as RegCoach[] }))
       ]);
       const live = dash.data;
-      const sourceSum = (live.sources || []).reduce((n, s) => n + (s.count || 0), 0);
-      const empty =
-        !live.contacts &&
-        !live.confirmed &&
-        !live.trial_lessons &&
-        !sourceSum &&
-        !(live.agents || []).some((a) => a.leads);
-      if (empty) {
-        setDemo(true);
-        setData(CRM_OPS_DEMO_DASHBOARD);
-        setCoaches(coachRes.data?.length ? coachRes.data : CRM_OPS_DEMO_COACHES);
-      } else {
-        setDemo(false);
-        setData(live);
-        setCoaches(live.coaches?.length ? live.coaches : coachRes.data || []);
-      }
+      // Boş kurumda da gerçek (sıfır) değerler gösterilir; uydurma örnek isim gösterilmez
+      setDemo(false);
+      setData(live);
+      setCoaches(live.coaches?.length ? live.coaches : coachRes.data || []);
     } catch (e) {
       setDemo(true);
       setData(CRM_OPS_DEMO_DASHBOARD);
