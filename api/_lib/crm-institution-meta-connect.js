@@ -406,7 +406,8 @@ export async function completeInstitutionWhatsApp(input = {}) {
  */
 export async function resolveTargetInstitution(actor, roleSet, requested) {
   const q = String(requested || '').trim();
-  if (q && roleSet && (roleSet.has('super_admin') || roleSet.has('admin'))) return q;
+  // Yalnız süper yönetici başka kurum seçebilir; kurum yöneticisi kendi kurumuna bağlar
+  if (q && roleSet && roleSet.has('super_admin')) return q;
   if (actor?.institution_id) return String(actor.institution_id);
   try {
     const { data } = await supabaseAdmin.from('users').select('institution_id').eq('id', actor?.sub).maybeSingle();

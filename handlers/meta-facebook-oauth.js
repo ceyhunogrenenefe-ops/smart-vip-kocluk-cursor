@@ -147,6 +147,13 @@ export default async function handler(req, res) {
           return res.status(400).json({ error: 'platform_institution', message: 'Ana hesap kendi ekranından bağlanır.' });
         }
       }
+      // Amaç verilmeyen akış ana hesabın sayfa/Instagram bağlantısını değiştirir
+      if (!extra && !institutionIg) {
+        const { isPlatformOperator } = await import('../api/_lib/crm-scope.js');
+        if (!(await isPlatformOperator(actor, roleSet))) {
+          return res.status(403).json({ error: 'platform_only', message: 'Kurum kendi Instagram\'ını Widgetler ekranından bağlar.' });
+        }
+      }
       const state = signAuthToken(
         extra
           ? { oauth_purpose: 'facebook_login_extra_ig', institution_id: actor.institution_id || null, sub: actor.sub }
@@ -221,6 +228,10 @@ export default async function handler(req, res) {
       return await finishInstitutionInstagram(res, exchanged.access_token, statePayload);
     }
 
+    // Ana hesap bağlama yalnız imzalı widget state'i ile (ana hesap yöneticisine verilir)
+    if (statePayload?.oauth_purpose !== 'facebook_login_widget') {
+      return redirectToWidgets(res, { error: 'oauth_state_missing' });
+    }
     const bound = await bindMetaSocialFromUserToken(exchanged.access_token);
     if (!bound.ok) {
       return redirectToWidgets(res, { error: bound.error || 'bind_failed' });

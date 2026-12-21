@@ -14,7 +14,7 @@ import {
   isSchemaMissing,
   listCrmWebsiteOrders,
 } from '../api/_lib/crm-website-orders.js';
-import { supabaseAdmin } from '../api/_lib/supabase-admin.js';
+import { isPlatformOperator, isSuperAdmin, resolveCrmInstitution } from '../api/_lib/crm-scope.js';
 
 function parseBody(req) {
   const b = req.body;
@@ -90,6 +90,20 @@ export default async function handler(req, res) {
     return res.status(403).json({ error: 'forbidden' });
   }
 
+  // Kurum sınırı: super_admin kurum seçmezse tüm siparişler (eski davranış);
+  // diğer herkes yalnız kendi kurumunu görür, kurumu yoksa erişim yok.
+  const requestedInstitution = String(req.query?.institution_id || '').trim();
+  const allInstitutions = isSuperAdmin(roleSet) && !requestedInstitution;
+  let institutionId = null;
+  if (op === 'list' || op === 'export') {
+    if (!allInstitutions) {
+      institutionId = await resolveCrmInstitution(actor, roleSet, requestedInstitution);
+      if (!institutionId) {
+        return res.status(403).json({ error: 'institution_required' });
+      }
+    }
+  }
+
   try {
     if (op === 'list' && req.method === 'GET') {
       const result = await listCrmWebsiteOrders({
@@ -101,6 +115,8 @@ export default async function handler(req, res) {
         date_to: req.query.date_to,
         limit: req.query.limit,
         offset: req.query.offset,
+        institutionId,
+        allInstitutions,
       });
       return res.status(200).json({ ok: true, ...result });
     }
@@ -115,15 +131,17 @@ export default async function handler(req, res) {
         date_to: req.query.date_to,
         limit: 5000,
         offset: 0,
+        institutionId,
+        allInstitutions,
       });
       return res.status(200).json({ ok: true, rows: result.rows });
     }
 
     if (op === 'backfill') {
+      // Global yeniden senkron tüm kurumların kaynaklarını tarar → yalnız ana hesap.
       const adminOnly = actorIsAdminLike(actor, roleSet);
-      const cronOk = authorizeVercelOrCronSecret(req).ok;
-      if (!adminOnly && !cronOk) {
-        return res.status(403).json({ error: 'admin_only' });
+      if (!adminOnly || !(await isPlatformOperator(actor, roleSet))) {
+        return res.status(403).json({ error: 'platform_only' });
       }
       const result = await backfillCrmWebsiteOrders({
         source: req.query.source || body.source,

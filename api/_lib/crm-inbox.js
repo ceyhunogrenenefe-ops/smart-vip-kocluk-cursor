@@ -1129,11 +1129,20 @@ async function resolveInstagramSendCreds(override, igScopedId) {
       console.warn('[crm-inbox] ig hesap (kişi) çözümü:', e?.message || e);
     }
   }
+  // { institutionId } verildiyse kurumun kendi bağlantısı çözülür
+  if (!String(override?.token || '').trim() && override?.institutionId && !override?.institutionScoped) {
+    try {
+      const { institutionInstagramOverride } = await import('./crm-instagram-accounts.js');
+      override = (await institutionInstagramOverride(override.institutionId)) || override;
+    } catch (e) {
+      console.warn('[crm-inbox] kurum ig çözümü:', e?.message || e);
+    }
+  }
   const overrideToken = String(override?.token || '').trim();
-  if (overrideToken) {
+  if (overrideToken || override?.institutionScoped) {
     return {
       token: overrideToken,
-      source: 'crm_instagram_accounts',
+      source: override?.institutionScoped ? 'crm_meta_connections' : 'crm_instagram_accounts',
       pageId: String(override?.pageId || '').trim(),
       igUserId: String(override?.igUserId || '').trim()
     };

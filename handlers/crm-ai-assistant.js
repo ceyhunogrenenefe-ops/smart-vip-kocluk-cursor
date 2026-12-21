@@ -31,16 +31,20 @@ function canUseCrm(roleSet) {
 
 async function resolveInstitutionId(actor, roleSet, queryInst) {
   const q = String(queryInst || '').trim();
-  if (q && (roleSet.has('super_admin') || roleSet.has('admin'))) return q;
-  if (actor.institution_id) return String(actor.institution_id);
-  const { data: u } = await supabaseAdmin.from('users').select('institution_id').eq('id', actor.sub).maybeSingle();
-  return u?.institution_id ? String(u.institution_id) : PLATFORM_PRIMARY_INSTITUTION_ID;
+  // super_admin istediği kurumu seçer; diğerleri (yönetici dahil) yalnız kendi kurumu
+  if (roleSet.has('super_admin')) {
+    if (q) return q;
+    if (actor.institution_id) return String(actor.institution_id);
+    return PLATFORM_PRIMARY_INSTITUTION_ID;
+  }
+  const { actorOwnInstitutionId } = await import('../api/_lib/crm-scope.js');
+  return actorOwnInstitutionId(actor);
 }
 
 async function loadConversation(id, actor, roleSet, institutionId) {
   const { data } = await supabaseAdmin.from('crm_conversations').select('id, institution_id, channel, lead_id').eq('id', id).maybeSingle();
   if (!data) return { error: 404 };
-  if (!actorIsAdminLike(actor, roleSet) && String(data.institution_id || '') !== String(institutionId || '')) return { error: 403 };
+  if (!roleSet.has('super_admin') && String(data.institution_id || '') !== String(institutionId || '')) return { error: 403 };
   return { conversation: data };
 }
 
@@ -78,6 +82,7 @@ export default async function handler(req, res) {
     return res.status(403).json({ error: 'forbidden', hint: 'Bu ekranı yalnızca yönetici kullanır.' });
   }
   const institutionId = await resolveInstitutionId(actor, roleSet, req.query?.institution_id || body.institution_id);
+  if (!institutionId) return res.status(403).json({ error: 'institution_required', hint: 'Hesabınız bir kuruma bağlı değil.' });
   const ai = await import('../api/_lib/crm-ai-assistant.js');
   const inst = ai.instKey(institutionId);
   {

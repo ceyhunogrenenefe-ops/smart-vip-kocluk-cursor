@@ -3,6 +3,7 @@
  */
 import { supabaseAdmin } from './supabase-admin.js';
 import { formatShippingOneLine } from './commerce-shipping-address.js';
+import { PLATFORM_PRIMARY_INSTITUTION_ID } from './quota-enforce.js';
 
 export const CRM_WEBSITE_ORDERS_TABLE = 'crm_website_orders';
 
@@ -167,6 +168,12 @@ function productTextFromOzelDersRow(row) {
   return [row.package_title, row.package_id, row.student_info, row.source].filter(Boolean).join(' ');
 }
 
+/** Kaynak satırın kurumu; yoksa NULL (= ana hesap). */
+export function sourceInstitutionId(row) {
+  const id = String(row?.institution_id || '').trim();
+  return id || null;
+}
+
 async function upsertCrmWebsiteOrder(row) {
   const now = new Date().toISOString();
   const payload = {
@@ -190,7 +197,7 @@ export async function syncCommerceOrderById(orderId) {
   const { data: order, error: oErr } = await supabaseAdmin
     .from('commerce_orders')
     .select(
-      'id, order_number, status, payment_status, total_kurus, currency, customer_name, customer_email, customer_phone, paid_at, created_at, notes'
+      'id, institution_id, order_number, status, payment_status, total_kurus, currency, customer_name, customer_email, customer_phone, paid_at, created_at, notes'
     )
     .eq('id', id)
     .maybeSingle();
@@ -231,6 +238,7 @@ export async function syncCommerceOrderById(orderId) {
   const row = {
     source_system: 'commerce',
     source_id: order.id,
+    institution_id: sourceInstitutionId(order),
     order_number: order.order_number,
     customer_name: order.customer_name || addr?.full_name || null,
     customer_phone: order.customer_phone || addr?.phone || null,
@@ -266,7 +274,7 @@ export async function syncKitapSiparisById(siparisId) {
   const { data: row, error } = await supabaseAdmin
     .from('kitap_siparisleri')
     .select(
-      'id, veli_ad_soyad, telefon, adres, ilce, il, status, ucret_durumu, created_at, form_payload, source'
+      'id, institution_id, veli_ad_soyad, telefon, adres, ilce, il, status, ucret_durumu, created_at, form_payload, source'
     )
     .eq('id', id)
     .maybeSingle();
@@ -290,6 +298,7 @@ export async function syncKitapSiparisById(siparisId) {
   return upsertCrmWebsiteOrder({
     source_system: 'kitap_form',
     source_id: row.id,
+    institution_id: sourceInstitutionId(row),
     order_number: `KITAP-${String(row.id).slice(0, 8)}`,
     customer_name: row.veli_ad_soyad,
     customer_phone: row.telefon,
@@ -320,7 +329,7 @@ export async function syncGarantiPaymentOrderById(garantiRowId) {
   const { data: row, error } = await supabaseAdmin
     .from('garanti_payment_orders')
     .select(
-      'id, order_id, title, amount_kurus, currency, customer_name, customer_email, customer_phone, status, paid_at, created_at, callback_json'
+      'id, institution_id, order_id, title, amount_kurus, currency, customer_name, customer_email, customer_phone, status, paid_at, created_at, callback_json'
     )
     .eq('id', id)
     .maybeSingle();
@@ -333,6 +342,7 @@ export async function syncGarantiPaymentOrderById(garantiRowId) {
   return upsertCrmWebsiteOrder({
     source_system: 'garanti',
     source_id: row.id,
+    institution_id: sourceInstitutionId(row),
     order_number: row.order_id,
     customer_name: row.customer_name,
     customer_phone: row.customer_phone,
@@ -390,6 +400,8 @@ export async function syncOzelDersTalepById(talepId) {
   return upsertCrmWebsiteOrder({
     source_system: 'ozel_ders',
     source_id: row.id,
+    // ozel_ders_talepleri'nde institution_id yok (select * ile gelirse kullanılır) → NULL = platform.
+    institution_id: sourceInstitutionId(row),
     order_number: row.merchant_oid || `OZEL-${String(row.id).slice(0, 8)}`,
     customer_name: row.parent_name,
     customer_phone: row.phone,
@@ -445,7 +457,7 @@ export async function syncRegistrationLeadById(leadId) {
   const { data: row, error } = await supabaseAdmin
     .from('registration_leads')
     .select(
-      'id, first_name, last_name, parent_full_name, phone, email, grade_program, interested_package, source, stage, primary_status, final_offer_amount, offered_price, notes, confirmed_at, created_at'
+      'id, institution_id, first_name, last_name, parent_full_name, phone, email, grade_program, interested_package, source, stage, primary_status, final_offer_amount, offered_price, notes, confirmed_at, created_at'
     )
     .eq('id', id)
     .maybeSingle();
@@ -473,6 +485,7 @@ export async function syncRegistrationLeadById(leadId) {
   return upsertCrmWebsiteOrder({
     source_system: 'site_registration',
     source_id: row.id,
+    institution_id: sourceInstitutionId(row),
     order_number: `WEB-LEAD-${String(row.id).slice(0, 8)}`,
     customer_name: customerName,
     customer_phone: row.phone,
@@ -613,9 +626,52 @@ export async function backfillCrmWebsiteOrders(opts = {}) {
   return { source: 'all', phase: 'site_registration', ...siteReg, done: siteReg.done };
 }
 
+/**
+ * Liste/dışa aktarma için kurum + arama filtresi (saf fonksiyon, test edilir).
+ * - allInstitutions: true → kurum filtresi yok (yalnız super_admin, kurum seçmeden).
+ * - platform kurumu → institution_id NULL (eski kayıtlar) veya platform.
+ * - başka kurum → yalnız institution_id = o kurum.
+ * - kurum yok ve allInstitutions değil → { deny: true } (boş liste).
+ * Dönen `or`, PostgREST `or=` parametresi olarak tek seferde uygulanır
+ * (kurum ve arama koşulları birlikte and(...) içinde birleştirilir).
+ */
+export function buildCrmWebsiteOrdersScope({ institutionId, allInstitutions = false, q } = {}) {
+  const inst = String(institutionId || '').trim();
+  if (!inst && !allInstitutions) return { deny: true, eq: null, or: null };
+
+  const qtext = String(q || '')
+    .replace(/[%,()]/g, ' ')
+    .trim();
+  const like = qtext ? `%${qtext}%` : '';
+  const searchOr = like
+    ? `customer_name.ilike.${like},customer_phone.ilike.${like},order_number.ilike.${like},product_summary.ilike.${like}`
+    : null;
+
+  let eq = null;
+  let instOr = null;
+  if (inst && inst === PLATFORM_PRIMARY_INSTITUTION_ID) {
+    instOr = `institution_id.is.null,institution_id.eq.${inst}`;
+  } else if (inst) {
+    eq = inst;
+  }
+
+  let or = null;
+  if (instOr && searchOr) or = `and(or(${instOr}),or(${searchOr}))`;
+  else or = instOr || searchOr;
+
+  return { deny: false, eq, or };
+}
+
 export async function listCrmWebsiteOrders(filters = {}) {
   const limit = Math.min(500, Math.max(1, Number(filters.limit) || 100));
   const offset = Math.max(0, Number(filters.offset) || 0);
+
+  const scope = buildCrmWebsiteOrdersScope({
+    institutionId: filters.institutionId,
+    allInstitutions: filters.allInstitutions === true,
+    q: filters.q,
+  });
+  if (scope.deny) return { rows: [], total: 0, limit, offset };
 
   let q = supabaseAdmin
     .from(CRM_WEBSITE_ORDERS_TABLE)
@@ -623,13 +679,8 @@ export async function listCrmWebsiteOrders(filters = {}) {
     .order('order_placed_at', { ascending: false })
     .range(offset, offset + limit - 1);
 
-  const qtext = String(filters.q || '').trim();
-  if (qtext) {
-    const like = `%${qtext.replace(/%/g, '')}%`;
-    q = q.or(
-      `customer_name.ilike.${like},customer_phone.ilike.${like},order_number.ilike.${like},product_summary.ilike.${like}`
-    );
-  }
+  if (scope.eq) q = q.eq('institution_id', scope.eq);
+  if (scope.or) q = q.or(scope.or);
   if (filters.payment_status) {
     q = q.eq('payment_status', String(filters.payment_status));
   }
