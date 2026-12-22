@@ -208,18 +208,33 @@ export async function verifyInstitutionMetaConnection(institutionId) {
   return out;
 }
 
-/** Webhook yönlendirmesi: gelen numara / IG hesabı hangi kuruma ait? */
-export async function findInstitutionByMetaIds({ phoneNumberId, igUserId } = {}) {
+/** Webhook yönlendirmesi: gelen numara / IG hesabı / Facebook sayfası hangi kuruma ait? */
+export async function findInstitutionByMetaIds({ phoneNumberId, igUserId, pageId } = {}) {
   const phone = String(phoneNumberId || '').trim();
   const ig = String(igUserId || '').trim();
-  if (!phone && !ig) return null;
+  const page = String(pageId || '').trim();
+  if (!phone && !ig && !page) return null;
   try {
     let q = supabaseAdmin.from('crm_meta_connections').select('institution_id, wa_phone_number_id, ig_user_id').limit(1);
-    q = phone ? q.eq('wa_phone_number_id', phone) : q.eq('ig_user_id', ig);
+    q = phone
+      ? q.eq('wa_phone_number_id', phone)
+      : ig
+        ? q.eq('ig_user_id', ig)
+        : q.eq('ig_page_id', page);
     const { data } = await q;
     const hit = (data || [])[0];
     return hit?.institution_id ? String(hit.institution_id) : null;
   } catch {
     return null;
   }
+}
+
+/** Kendi Meta bağlantısı olan (müşteri) kurumlar — kayıtları başka kurumla karışmamalı. */
+export async function connectedInstitutionIds() {
+  const { data, error } = await supabaseAdmin.from('crm_meta_connections').select('institution_id').limit(1000);
+  if (error) {
+    if (String(error.code) === '42P01') return new Set();
+    throw error;
+  }
+  return new Set((data || []).map((r) => String(r.institution_id)));
 }
