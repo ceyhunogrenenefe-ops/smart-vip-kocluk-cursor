@@ -307,6 +307,22 @@ export async function institutionInstagramOverride(institutionId) {
   };
 }
 
+/**
+ * Yorum otomasyonunun tüm gönderimleri için kimlik bilgisi.
+ * Ek hesabın otomasyonu → o hesap; müşteri kurumu → kurumun kendi Instagram'ı;
+ * platform → undefined (eski çözüm). `null` → hesap pasif, gönderim yapılmaz.
+ */
+export async function automationSendOverride(automation) {
+  const ig = String(automation?.ig_user_id || '').trim();
+  if (ig) {
+    const account = await resolveInstagramAccount({ igUserId: ig });
+    if (account === null) return null;
+    const override = sendOverrideFor(account);
+    if (override) return override;
+  }
+  return institutionInstagramOverride(automation?.institution_id);
+}
+
 export async function sendOverrideForContact(igScopedId) {
   const contact = String(igScopedId || '').trim();
   if (!contact) return undefined;

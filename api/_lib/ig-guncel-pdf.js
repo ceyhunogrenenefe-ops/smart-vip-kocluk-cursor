@@ -105,14 +105,9 @@ export async function guncelPdfleriGonder({ limit = 15, simdi = Date.now() } = {
     // Mesaj hâlâ eski PDF'i gösteriyorsa gönderilecek yeni bir şey yok
     if (!yeniBag || yeniBag.includes(kampanya.eskiBagParcasi)) continue;
 
-    let override;
-    const hesapIgId = String(automation.ig_user_id || '').trim();
-    if (hesapIgId) {
-      const { resolveInstagramAccount, sendOverrideFor } = await import('./crm-instagram-accounts.js');
-      const hesap = await resolveInstagramAccount({ igUserId: hesapIgId });
-      if (hesap === null) continue;
-      override = sendOverrideFor(hesap);
-    }
+    const { automationSendOverride } = await import('./crm-instagram-accounts.js');
+    const override = await automationSendOverride(automation);
+    if (override === null) continue;
 
     const sinir = new Date(simdi - PENCERE_MS).toISOString();
     const { data: loglar, error } = await supabaseAdmin
