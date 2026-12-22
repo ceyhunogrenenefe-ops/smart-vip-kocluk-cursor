@@ -4,6 +4,7 @@
  */
 import { resolveMetaConnection } from './crm-meta-connection.js';
 import { graphVersion } from './crm-instagram-accounts.js';
+import { loadMetaWhatsAppSecretsFromDb } from './meta-whatsapp.js';
 
 async function graph(path, token) {
   const sep = path.includes('?') ? '&' : '?';
@@ -31,6 +32,9 @@ export async function diagnoseInstitutionInstagram(institutionId) {
   };
   if (!out.connected) return out;
 
+  // Uygulama anahtarı env'de değilse veritabanındaki ayardan yüklenir
+  await loadMetaWhatsAppSecretsFromDb().catch(() => null);
+
   const appId = String(process.env.META_APP_ID || process.env.FACEBOOK_APP_ID || '1290015412657616').trim();
   const secret = String(process.env.META_APP_SECRET || process.env.FACEBOOK_APP_SECRET || '').trim();
   if (appId && secret) {
@@ -44,6 +48,16 @@ export async function diagnoseInstitutionInstagram(institutionId) {
           granular: (d.json?.data?.granular_scopes || []).map((g) => ({ scope: g.scope, targets: g.target_ids || null }))
         }
       : { error: d.error };
+    const app = await graph(`${encodeURIComponent(appId)}/subscriptions`, `${appId}|${secret}`);
+    out.app_subscriptions = app.ok
+      ? (app.json?.data || []).map((r) => ({
+          object: r.object,
+          active: r.active,
+          fields: (r.fields || []).map((f) => f?.name || f)
+        }))
+      : { error: app.error };
+  } else {
+    out.token = { error: 'app_secret_missing' };
   }
 
   const subs = await graph(`${encodeURIComponent(ig.pageId)}/subscribed_apps`, ig.token);
@@ -61,5 +75,10 @@ export async function diagnoseInstitutionInstagram(institutionId) {
   out.ig_conversations = conv.ok
     ? { ok: true, count: (conv.json?.data || []).length, latest: conv.json?.data?.[0]?.updated_time || null }
     : { ok: false, error: conv.error, code: conv.code };
+
+  const media = await graph(`${encodeURIComponent(ig.igUserId)}/media?limit=3&fields=id,comments_count,timestamp`, ig.token);
+  out.ig_media = media.ok
+    ? (media.json?.data || []).map((m) => ({ id: m.id, comments_count: m.comments_count ?? null, timestamp: m.timestamp }))
+    : { error: media.error, code: media.code };
   return out;
 }
