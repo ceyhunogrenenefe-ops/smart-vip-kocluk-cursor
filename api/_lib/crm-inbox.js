@@ -1113,7 +1113,7 @@ export async function sendCrmWhatsAppInteractive({ phone, interactive, instituti
  * override verilmezse (veya boşsa) eski platform/env çözümü aynen kullanılır.
  * @param {{ token?: string, pageId?: string, igUserId?: string }|undefined} override
  */
-async function resolveInstagramSendCreds(override, igScopedId) {
+export async function resolveInstagramSendCreds(override, igScopedId) {
   await loadMetaWhatsAppSecretsFromDb();
   const { resolveSocialToken, resolvePageId, igBusinessIdEnv } = await import('./meta-social-inbound.js');
   /**
