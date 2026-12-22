@@ -211,10 +211,10 @@ async function applyDeliveryStatus(wamid, status, errors) {
  * crm_meta_connections'ta hangi kuruma bağlıysa o kurum. Eşleşme yoksa null döner
  * ve eski davranış (platform / varsayılan kurum) geçerli kalır.
  */
-async function institutionForIncoming({ phoneNumberId, igUserId } = {}) {
+async function institutionForIncoming({ phoneNumberId, igUserId, pageId } = {}) {
   try {
     const { findInstitutionByMetaIds } = await import('../api/_lib/crm-meta-connection.js');
-    return await findInstitutionByMetaIds({ phoneNumberId, igUserId });
+    return await findInstitutionByMetaIds({ phoneNumberId, igUserId, pageId });
   } catch (e) {
     console.warn('[meta-webhook] kurum eşleşmesi:', e instanceof Error ? e.message : e);
     return null;
@@ -448,12 +448,13 @@ export default async function handler(req, res) {
             }
           }
 
-          const r = await ingestInstagramMessagingEvents(messaging);
+          // Kurum, kayıt takibinden ÖNCE bulunur: ilk yazan adım mesajın kurumunu belirler
+          const igInstitutionId = await institutionForIncoming({
+            igUserId: entry?.id || messaging?.[0]?.recipient?.id || null
+          });
+          const r = await ingestInstagramMessagingEvents(messaging, { institutionId: igInstitutionId });
           igIngested += Number(r?.processed || 0);
           try {
-            const igInstitutionId = await institutionForIncoming({
-              igUserId: messaging?.[0]?.recipient?.id || null
-            });
             crmIgSync = await syncInstagramMessagingToCrm(
               messaging,
               igInstitutionId ? { institutionId: igInstitutionId } : {}
@@ -491,8 +492,13 @@ export default async function handler(req, res) {
         if (commentChanges.length) {
           inboundMessageCount += commentChanges.length;
           statusOnly = false;
+          // Yorumu alan hesap bir kurumun kendi Instagram'ıysa yorum ve
+          // otomasyon o kuruma aittir (ana hesaba yazılmaz)
+          const commentInstitutionId = await institutionForIncoming({
+            igUserId: entry?.id != null ? String(entry.id) : null
+          });
           try {
-            const cr = await ingestInstagramCommentChanges(commentChanges);
+            const cr = await ingestInstagramCommentChanges(commentChanges, { institutionId: commentInstitutionId });
             igIngested += Number(cr?.processed || 0);
           } catch (e) {
             console.warn('[meta-webhook] ig comment ingest:', e instanceof Error ? e.message : e);
@@ -503,11 +509,6 @@ export default async function handler(req, res) {
              * yorumlarda otomasyon o hesabın anahtarıyla çalışır; birincil
              * hesapta davranış aynen korunur.
              */
-            // Yorumu alan hesap bir kurumun kendi Instagram'ıysa yorum ve
-            // otomasyon o kuruma aittir (ana hesaba yazılmaz)
-            const commentInstitutionId = await institutionForIncoming({
-              igUserId: entry?.id != null ? String(entry.id) : null
-            });
             const igc = await syncInstagramCommentsToCrm(commentChanges, {
               accountIgUserId: entry?.id != null ? String(entry.id) : null,
               ...(commentInstitutionId ? { institutionId: commentInstitutionId } : {})
@@ -542,10 +543,14 @@ export default async function handler(req, res) {
                 message: { mid: m?.id || m?.mid, text },
                 referral: m?.referral || value?.referral || null
               };
-              const r = await ingestInstagramMessagingEvents([evt]);
+              const evtInstitutionId = await institutionForIncoming({ igUserId: entry?.id || null });
+              const r = await ingestInstagramMessagingEvents([evt], { institutionId: evtInstitutionId });
               igIngested += Number(r?.processed || 0);
               try {
-                const ig = await syncInstagramMessagingToCrm([evt]);
+                const ig = await syncInstagramMessagingToCrm(
+                  [evt],
+                  evtInstitutionId ? { institutionId: evtInstitutionId } : {}
+                );
                 crmIgSync = {
                   processed: Number(crmIgSync?.processed || 0) + Number(ig?.processed || 0)
                 };
@@ -628,12 +633,15 @@ export default async function handler(req, res) {
           byChannel.get(socialChannel).push(evt);
         }
         for (const [socialChannel, batch] of byChannel) {
-          const r = await ingestInstagramMessagingEvents(batch, { channel: socialChannel });
+          const batchInstitutionId =
+            (await institutionForIncoming({ igUserId: batch?.[0]?.recipient?.id || null })) ||
+            (await institutionForIncoming({ pageId: entry?.id || null }));
+          const r = await ingestInstagramMessagingEvents(batch, {
+            channel: socialChannel,
+            institutionId: batchInstitutionId
+          });
           igIngested += Number(r?.processed || 0);
           try {
-            const batchInstitutionId = await institutionForIncoming({
-              igUserId: batch?.[0]?.recipient?.id || null
-            });
             const ig = await syncInstagramMessagingToCrm(batch, {
               channel: socialChannel,
               ...(batchInstitutionId ? { institutionId: batchInstitutionId } : {})
@@ -656,15 +664,19 @@ export default async function handler(req, res) {
       if (fbComments.length) {
         inboundMessageCount += fbComments.length;
         statusOnly = false;
+        const fbInstitutionId = await institutionForIncoming({ pageId: entry?.id || null });
         try {
-          const fr = await ingestFacebookCommentChanges(fbComments);
+          const fr = await ingestFacebookCommentChanges(fbComments, { institutionId: fbInstitutionId });
           igIngested += Number(fr?.processed || 0);
         } catch (e) {
           console.warn('[meta-webhook] fb comment ingest:', e instanceof Error ? e.message : e);
           webhookLogError = e instanceof Error ? e.message : String(e);
         }
         try {
-          const fc = await syncFacebookCommentsToCrm(fbComments);
+          const fc = await syncFacebookCommentsToCrm(
+            fbComments,
+            fbInstitutionId ? { institutionId: fbInstitutionId } : {}
+          );
           crmIgSync = {
             processed: Number(crmIgSync?.processed || 0) + Number(fc?.processed || 0),
             facebook_comments: Number(fc?.processed || 0)
@@ -725,13 +737,13 @@ const changes = Array.isArray(entry?.changes) ? entry.changes : [];
         }
 
         if (Array.isArray(value.messages) && value.messages.length) {
-          const r = await ingestWhatsAppCloudMessages(value);
+          const waInstitutionId = await institutionForIncoming({
+            phoneNumberId: value?.metadata?.phone_number_id
+          });
+          const r = await ingestWhatsAppCloudMessages(value, { institutionId: waInstitutionId });
           waIngested += Number(r?.processed || 0);
           // Şirket hattı (META_PHONE_NUMBER_ID / 0850) gelenleri CRM inbox'a yaz
           try {
-            const waInstitutionId = await institutionForIncoming({
-              phoneNumberId: value?.metadata?.phone_number_id
-            });
             crmWaSync = await syncWhatsAppValueToCrm(
               value,
               waInstitutionId ? { institutionId: waInstitutionId } : {}

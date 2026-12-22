@@ -16,6 +16,7 @@ import { normalizeInstagramMessagingEvent } from './instagram-messaging-normaliz
 import { normalizeInstagramCommentChange } from './instagram-comments-normalize.js';
 import { normalizeFacebookFeedCommentChange } from './facebook-comments-normalize.js';
 import { autoMarkLeadInternal } from './crm-internal-contacts.js';
+import { connectedInstitutionIds, isPlatformInstitutionId, resolveMetaConnection } from './crm-meta-connection.js';
 
 function snippetOf(text, max = 140) {
   const s = String(text || '')
@@ -91,7 +92,33 @@ export async function resolveDefaultInstitutionId() {
   return null;
 }
 
-export async function findLeadByPhone(normalizedPhone, institutionId, { includeAlternate = true } = {}) {
+/**
+ * Kurumda bulunamayan kişi başka kurumlarda aranabilir mi?
+ * Yalnız platform kurumu için (eski kayıtlar), o da müşteri kurumlarına bakmadan.
+ * Müşteri kurumunda hayır: aksi halde mesaj ana kurumun kaydına yazılırdı.
+ */
+async function crossInstitutionLead(institutionId, find) {
+  if (!institutionId || !isPlatformInstitutionId(institutionId)) return null;
+  let customers;
+  try {
+    customers = await connectedInstitutionIds();
+  } catch (e) {
+    console.warn('[channel-ingest] müşteri kurumları okunamadı:', e?.message || e);
+    return null;
+  }
+  return find([...customers].filter((id) => !isPlatformInstitutionId(id)));
+}
+
+function scopeLeadQuery(q, institutionId, excludeInstitutionIds) {
+  if (institutionId) return q.eq('institution_id', institutionId);
+  if (excludeInstitutionIds?.length) {
+    // Kurumsuz (NULL) eski kayıtlar elenmesin
+    return q.or(`institution_id.is.null,institution_id.not.in.(${excludeInstitutionIds.join(',')})`);
+  }
+  return q;
+}
+
+export async function findLeadByPhone(normalizedPhone, institutionId, { includeAlternate = true, excludeInstitutionIds = null } = {}) {
   if (!normalizedPhone) return null;
   const variants = phoneLookupVariants(normalizedPhone);
   if (!variants.length) return null;
@@ -110,25 +137,26 @@ export async function findLeadByPhone(normalizedPhone, institutionId, { includeA
     .or(orParts.join(','))
     .order('updated_at', { ascending: false })
     .limit(8);
-  if (institutionId) q = q.eq('institution_id', institutionId);
+  q = scopeLeadQuery(q, institutionId, excludeInstitutionIds);
 
   const { data, error } = await q;
   if (error) {
     // Eski şemada alternate kolonu yoksa sorgunun tamamı düşmesin
     if (includeAlternate && /normalized_alternate_phone|column/i.test(error.message || '')) {
-      return findLeadByPhone(normalizedPhone, institutionId, { includeAlternate: false });
+      return findLeadByPhone(normalizedPhone, institutionId, { includeAlternate: false, excludeInstitutionIds });
     }
     throw error;
   }
   if (!data?.length) {
-    if (institutionId) return findLeadByPhone(normalizedPhone, null, { includeAlternate });
-    return null;
+    return crossInstitutionLead(institutionId, (exclude) =>
+      findLeadByPhone(normalizedPhone, null, { includeAlternate, excludeInstitutionIds: exclude })
+    );
   }
   const tracking = data.find((l) => l.primary_status === 'tracking');
   return tracking || data[0];
 }
 
-async function findLeadByInstagramId(igId, institutionId) {
+async function findLeadByInstagramId(igId, institutionId, excludeInstitutionIds = null) {
   if (!igId) return null;
   let q = supabaseAdmin
     .from('registration_leads')
@@ -137,18 +165,20 @@ async function findLeadByInstagramId(igId, institutionId) {
     .eq('instagram_scoped_id', String(igId))
     .order('updated_at', { ascending: false })
     .limit(3);
-  if (institutionId) q = q.eq('institution_id', institutionId);
+  q = scopeLeadQuery(q, institutionId, excludeInstitutionIds);
 
   const { data, error } = await q;
   if (error) {
     if (/instagram_scoped_id|column/i.test(error.message || '')) return null;
     throw error;
   }
-  if (!data?.length && institutionId) return findLeadByInstagramId(igId, null);
+  if (!data?.length) {
+    return crossInstitutionLead(institutionId, (exclude) => findLeadByInstagramId(igId, null, exclude));
+  }
   return data?.[0] || null;
 }
 
-async function findLeadByFacebookId(psid, institutionId) {
+async function findLeadByFacebookId(psid, institutionId, excludeInstitutionIds = null) {
   if (!psid) return null;
   const id = String(psid);
   try {
@@ -159,23 +189,24 @@ async function findLeadByFacebookId(psid, institutionId) {
       .eq('facebook_psid', id)
       .order('updated_at', { ascending: false })
       .limit(3);
-    if (institutionId) q = q.eq('institution_id', institutionId);
+    q = scopeLeadQuery(q, institutionId, excludeInstitutionIds);
     const { data, error } = await q;
     if (error) {
       if (/facebook_psid|column/i.test(error.message || '')) {
-        return findLeadByInstagramId(`fb:${id}`, institutionId);
+        return findLeadByInstagramId(`fb:${id}`, institutionId, excludeInstitutionIds);
       }
       throw error;
     }
     if (data?.[0]) return data[0];
-    if (institutionId) return findLeadByFacebookId(psid, null);
+    const other = await crossInstitutionLead(institutionId, (exclude) => findLeadByFacebookId(psid, null, exclude));
+    if (other) return other;
   } catch (e) {
     if (/facebook_psid|column/i.test(e?.message || '')) {
-      return findLeadByInstagramId(`fb:${id}`, institutionId);
+      return findLeadByInstagramId(`fb:${id}`, institutionId, excludeInstitutionIds);
     }
     throw e;
   }
-  return findLeadByInstagramId(`fb:${id}`, institutionId);
+  return findLeadByInstagramId(`fb:${id}`, institutionId, excludeInstitutionIds);
 }
 
 /** Tekillik kısıtı ihlali mi? (aynı kişi için ikinci kayıt denemesi) */
@@ -651,7 +682,7 @@ export async function ingestRegistrationChannelMessage(msg) {
 }
 
 /** WhatsApp Cloud API value.messages → ingest */
-export async function ingestWhatsAppCloudMessages(value) {
+export async function ingestWhatsAppCloudMessages(value, { institutionId = null } = {}) {
   const messages = Array.isArray(value?.messages) ? value.messages : [];
   if (!messages.length) return { processed: 0 };
 
@@ -680,7 +711,8 @@ export async function ingestWhatsAppCloudMessages(value) {
       messageType: type,
       externalMessageId: m?.id ? String(m.id) : null,
       timestamp: m?.timestamp,
-      payload: m
+      payload: m,
+      institutionId
     });
     processed += 1;
   }
@@ -688,9 +720,18 @@ export async function ingestWhatsAppCloudMessages(value) {
 }
 
 /** Instagram / Facebook Messaging API entry.messaging[] (+ standby / ads referral) → ingest */
-export async function ingestInstagramMessagingEvents(messagingEvents, { channel = 'instagram' } = {}) {
+export async function ingestInstagramMessagingEvents(
+  messagingEvents,
+  { channel = 'instagram', institutionId = null } = {}
+) {
   const events = Array.isArray(messagingEvents) ? messagingEvents : [];
   const ch = channel === 'facebook' ? 'facebook' : 'instagram';
+  // Kurumun kendi hesabı: kişinin profili ancak o hesabın anahtarıyla okunur
+  let profileToken = null;
+  if (institutionId && !isPlatformInstitutionId(institutionId)) {
+    const conn = await resolveMetaConnection(institutionId).catch(() => null);
+    profileToken = String(conn?.instagram?.token || '').trim() || null;
+  }
   let processed = 0;
   for (const ev of events) {
     const norm = normalizeInstagramMessagingEvent(ev);
@@ -699,7 +740,10 @@ export async function ingestInstagramMessagingEvents(messagingEvents, { channel 
 
     // FAZ 1: yeni aday "Instagram Lead" yerine gerçek adla açılsın (önbellekli, hata olursa null)
     const { lookupSocialProfile, applyLeadProfile } = await import('./social-profile.js');
-    const profile = await lookupSocialProfile(norm.senderId, { channel: ch }).catch(() => null);
+    const profile = await lookupSocialProfile(norm.senderId, {
+      channel: ch,
+      ...(profileToken ? { token: profileToken } : {})
+    }).catch(() => null);
     const profileName = profile?.name || (profile?.username ? `@${profile.username}` : null);
 
     await ingestRegistrationChannelMessage({
@@ -711,7 +755,8 @@ export async function ingestInstagramMessagingEvents(messagingEvents, { channel 
       messageType: norm.messageType,
       externalMessageId: norm.messageId,
       timestamp: ev?.timestamp,
-      payload: ev
+      payload: ev,
+      institutionId
     });
     if (profile && (profile.name || profile.username || profile.profile_pic)) {
       await applyLeadProfile({ scopedId: norm.senderId }, profile).catch(() => null);
@@ -722,7 +767,7 @@ export async function ingestInstagramMessagingEvents(messagingEvents, { channel 
 }
 
 /** Instagram comments / live_comments webhook changes → kayıt takibi */
-export async function ingestInstagramCommentChanges(changes) {
+export async function ingestInstagramCommentChanges(changes, { institutionId = null } = {}) {
   const list = Array.isArray(changes) ? changes : [];
   let processed = 0;
   for (const change of list) {
@@ -737,7 +782,8 @@ export async function ingestInstagramCommentChanges(changes) {
       messageType: 'comment',
       externalMessageId: norm.commentId ? `ig_comment:${norm.commentId}` : null,
       timestamp: change?.value?.timestamp || null,
-      payload: change
+      payload: change,
+      institutionId
     });
     processed += 1;
   }
@@ -747,7 +793,7 @@ export async function ingestInstagramCommentChanges(changes) {
 /** LGS / belirsiz varsayılanını mesaj özetinden düzelt (cron, sınırlı). */
 
 /** Facebook Page feed comments → kayıt takibi (PSID = Messenger contact) */
-export async function ingestFacebookCommentChanges(changes) {
+export async function ingestFacebookCommentChanges(changes, { institutionId = null } = {}) {
   const list = Array.isArray(changes) ? changes : [];
   let processed = 0;
   for (const change of list) {
@@ -762,7 +808,8 @@ export async function ingestFacebookCommentChanges(changes) {
       messageType: 'comment',
       externalMessageId: norm.commentId ? `fb_comment:${norm.commentId}` : null,
       timestamp: change?.value?.created_time || null,
-      payload: change
+      payload: change,
+      institutionId
     });
     processed += 1;
   }
