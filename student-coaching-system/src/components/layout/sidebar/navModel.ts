@@ -368,6 +368,7 @@ const CRM_ORDER = [
   '/crm/toplu-mesaj',
   '/crm/dashboard',
   '/crm/gunluk-rapor',
+  '/crm/yorumlar',
   '/crm/widgetler',
   '/crm/sablonlar'
 ] as const;
@@ -383,6 +384,7 @@ const CRM_LABELS: Record<string, string> = {
   '/coach-reports': 'Koç Raporları',
   '/veli-memnuniyet': 'Veli Memnuniyet ve Takip',
   '/crm/gunluk-rapor': 'Günlük Rapor',
+  '/crm/yorumlar': 'Instagram Yorumları',
   '/crm/widgetler': 'Widgetler',
   '/crm/sablonlar': 'WhatsApp Şablonları'
 };
@@ -516,7 +518,8 @@ export function getFlatMenuForRoles(tags: UserRole[]): FlatNavItem[] {
       { path: '/crm/toplu-mesaj', icon: MessageCircle, label: 'CRM Toplu mesaj' },
       { path: '/crm/gunluk-rapor', icon: FileText, label: 'CRM Günlük Rapor' },
       { path: '/crm/inbox', icon: ClipboardList, label: 'CRM Inbox' },
-      { path: '/crm/widgetler', icon: Puzzle, label: 'CRM Widgetler' },
+      { path: '/crm/yorumlar', icon: MessageCircle, label: 'CRM Instagram Yorumları' },
+    { path: '/crm/widgetler', icon: Puzzle, label: 'CRM Widgetler' },
       { path: '/crm/sablonlar', icon: FileText, label: 'WhatsApp Şablonları' },
       { path: '/crm', icon: ClipboardList, label: 'CRM Pipeline' },
       NAV_OZEL_DERS_TALEPLERI,
@@ -636,6 +639,7 @@ export function getFlatMenuForRoles(tags: UserRole[]): FlatNavItem[] {
     { path: '/crm/toplu-mesaj', icon: MessageCircle, label: 'CRM Toplu mesaj' },
     { path: '/crm/gunluk-rapor', icon: FileText, label: 'CRM Günlük Rapor' },
     { path: '/crm/inbox', icon: ClipboardList, label: 'CRM Inbox' },
+    { path: '/crm/yorumlar', icon: MessageCircle, label: 'CRM Instagram Yorumları' },
     { path: '/crm/widgetler', icon: Puzzle, label: 'CRM Widgetler' },
     { path: '/crm/sablonlar', icon: FileText, label: 'WhatsApp Şablonları' },
     { path: '/crm', icon: ClipboardList, label: 'CRM Pipeline' },

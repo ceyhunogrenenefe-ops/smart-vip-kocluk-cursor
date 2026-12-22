@@ -58,6 +58,7 @@ export const routeLoaders = {
   'coach-whatsapp-gateway-schedules': () => import('../handlers/coach-whatsapp-gateway-schedules.js'),
   'teacher-reminder-settings': () => import('../handlers/teacher-reminder-settings.js'),
   'crm-comment-automations': () => import('../handlers/crm-comment-automations.js'),
+  'crm-instagram-comments': () => import('../handlers/crm-instagram-comments.js'),
   'crm-ai-assistant': () => import('../handlers/crm-ai-assistant.js'),
   'parent-satisfaction': () => import('../handlers/parent-satisfaction.js'),
   'whatsapp-templates': () => import('../handlers/whatsapp-templates.js'),

@@ -116,6 +116,7 @@ import DenemeKarnePublicPage from './pages/DenemeKarnePublicPage';
 import HomeworkSharePage from './pages/HomeworkSharePage';
 import CrmInboxPage from './pages/crm/CrmInboxPage';
 import CrmAgentsPage from './pages/crm/CrmAgentsPage';
+import CrmCommentsPage from './pages/crm/CrmCommentsPage';
 import CrmWidgetsPage from './pages/crm/CrmWidgetsPage';
 import CrmHome from './pages/crm/CrmHome';
 import CrmOpsDashboardPage from './pages/crm/CrmOpsDashboardPage';
@@ -534,6 +535,14 @@ function App() {
                 element={
                   <ProtectedRoute allowedRoles={rolesForProtectedRoute('/crm/web-siparisler')}>
                     <CrmWebsiteOrdersPage />
+                  </ProtectedRoute>
+                }
+              />
+              <Route
+                path="yorumlar"
+                element={
+                  <ProtectedRoute allowedRoles={rolesForProtectedRoute('/crm/yorumlar')}>
+                    <CrmCommentsPage />
                   </ProtectedRoute>
                 }
               />

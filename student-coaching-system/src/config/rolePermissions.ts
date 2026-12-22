@@ -98,6 +98,7 @@ export const ROUTE_ALLOWED_ROLES = {
   '/crm/web-siparisler': ['super_admin', 'admin', 'crm_agent'],
   '/crm/gunluk-rapor': ['super_admin', 'admin', 'crm_agent'],
   '/crm/inbox': ['super_admin', 'admin', 'crm_agent', 'coach'],
+  '/crm/yorumlar': ['super_admin', 'admin'],
   '/crm/widgetler': ['super_admin', 'admin'],
   '/crm/sablonlar': ['super_admin', 'admin', 'crm_agent'],
   '/ogretmen-beyanlari': ['super_admin', 'admin'],
