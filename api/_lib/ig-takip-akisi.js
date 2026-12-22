@@ -89,14 +89,9 @@ export async function takipButonunuIsle({ payload, igUserId, institutionId, even
      * gönderimler o hesabın sayfa anahtarıyla yapılır. ig_user_id boşsa
      * (eski otomasyonlar) birincil hesap — davranış aynen.
      */
-    let override;
-    const hesapIgId = String(automation.ig_user_id || '').trim();
-    if (hesapIgId) {
-      const { resolveInstagramAccount, sendOverrideFor } = await import('./crm-instagram-accounts.js');
-      const hesap = await resolveInstagramAccount({ igUserId: hesapIgId });
-      if (hesap === null) return { handled: true, reason: 'account_inactive', state: log.follow_state };
-      override = sendOverrideFor(hesap);
-    }
+    const { automationSendOverride } = await import('./crm-instagram-accounts.js');
+    const override = await automationSendOverride(automation);
+    if (override === null) return { handled: true, reason: 'account_inactive', state: log.follow_state };
 
     // 1) Beyan: doğrulama DEĞİL
     await supabaseAdmin
@@ -265,16 +260,11 @@ export async function limitYuzundenKalanPdfleriGonder({ limit = 10 } = {}) {
         sonuc.skipped += 1;
         continue;
       }
-      let override;
-      const hesapIgId = String(automation.ig_user_id || '').trim();
-      if (hesapIgId) {
-        const { resolveInstagramAccount, sendOverrideFor } = await import('./crm-instagram-accounts.js');
-        const hesap = await resolveInstagramAccount({ igUserId: hesapIgId });
-        if (hesap === null) {
-          sonuc.skipped += 1;
-          continue;
-        }
-        override = sendOverrideFor(hesap);
+      const { automationSendOverride } = await import('./crm-instagram-accounts.js');
+      const override = await automationSendOverride(automation);
+      if (override === null) {
+        sonuc.skipped += 1;
+        continue;
       }
       const pdfKey = islemAnahtari({ step: ADIMLAR.PDF, automationId: automation.id, igUserId: kullanici });
       const hak = await gonderimHakkiAl({

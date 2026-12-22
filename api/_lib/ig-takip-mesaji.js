@@ -99,14 +99,9 @@ export async function takipMesajlariniGonder({ limit = 15, simdi = Date.now() } 
     if (sonuc.sent + sonuc.failed >= limit) break;
     if (!String(automation.followup_text || '').trim()) continue;
 
-    let override;
-    const hesapIgId = String(automation.ig_user_id || '').trim();
-    if (hesapIgId) {
-      const { resolveInstagramAccount, sendOverrideFor } = await import('./crm-instagram-accounts.js');
-      const hesap = await resolveInstagramAccount({ igUserId: hesapIgId });
-      if (hesap === null) continue;
-      override = sendOverrideFor(hesap);
-    }
+    const { automationSendOverride } = await import('./crm-instagram-accounts.js');
+    const override = await automationSendOverride(automation);
+    if (override === null) continue;
 
     const { data: loglar, error } = await supabaseAdmin
       .from(LOG_TABLE)
