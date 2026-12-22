@@ -53,6 +53,7 @@ const TEXT = {
     hiddenBadge: 'Gizli',
     noComments: 'Bu gönderide henüz yorum yok.',
     more: 'Daha fazla yorum',
+    confirmYes: 'Evet, sil',
     confirmDelete: 'Bu yorum Instagram’dan kalıcı olarak silinsin mi? Geri alınamaz.',
     added: 'Yorum yayınlandı',
     replied: 'Yanıt yayınlandı',
@@ -86,6 +87,7 @@ const TEXT = {
     hiddenBadge: 'Hidden',
     noComments: 'This post has no comments yet.',
     more: 'Load more comments',
+    confirmYes: 'Yes, delete',
     confirmDelete: 'Permanently delete this comment from Instagram? This cannot be undone.',
     added: 'Comment published',
     replied: 'Reply published',
@@ -132,6 +134,7 @@ export default function CrmCommentsPage() {
   const [newText, setNewText] = useState('');
   const [replyTo, setReplyTo] = useState('');
   const [replyText, setReplyText] = useState('');
+  const [deleteId, setDeleteId] = useState('');
   /** Geç gelen yanıt başka gönderinin yorumlarını göstermesin */
   const commentRequest = useRef(0);
 
@@ -220,7 +223,9 @@ export default function CrmCommentsPage() {
       try {
         const d = await call('comments', { media_id: m.id, ...(after ? { after } : {}) });
         if (commentRequest.current !== id) return;
-        setComments((prev) => (after ? [...prev, ...d.items] : d.items));
+        setComments((prev) => 
+          after ? [...prev.filter((p) => !d.items.some((c: IgComment) => c.id === p.id)), ...d.items] : d.items
+        );
         setNext(d.next);
       } catch (e) {
         if (commentRequest.current === id) setErrorCode(asError(e));
@@ -238,6 +243,7 @@ export default function CrmCommentsPage() {
     setNewText('');
     setReplyTo('');
     setReplyText('');
+    setDeleteId('');
     void loadComments(m);
   };
 
@@ -294,7 +300,7 @@ export default function CrmCommentsPage() {
           type="button"
           className={actionButton}
           disabled={Boolean(busy)}
-          onClick={() => act(`hide:${c.id}`, 'hide', { comment_id: c.id, hidden: !c.hidden }, c.hidden ? t.shownOk : t.hiddenOk)}
+          onClick={() => act(`hide:${c.id}`, 'hide', { comment_id: c.id, media_id: selected?.id || '', hidden: !c.hidden }, c.hidden ? t.shownOk : t.hiddenOk)}
         >
           {busy === `hide:${c.id}` ? (
             <Loader2 className="h-3.5 w-3.5 animate-spin" />
@@ -309,14 +315,34 @@ export default function CrmCommentsPage() {
           type="button"
           className={`${actionButton} text-red-700`}
           disabled={Boolean(busy)}
-          onClick={() => {
-            if (window.confirm(t.confirmDelete)) void act(`delete:${c.id}`, 'delete', { comment_id: c.id }, t.deleted);
-          }}
+          onClick={() => setDeleteId(deleteId === c.id ? '' : c.id)}
         >
-          {busy === `delete:${c.id}` ? <Loader2 className="h-3.5 w-3.5 animate-spin" /> : <Trash2 className="h-3.5 w-3.5" />}
+          <Trash2 className="h-3.5 w-3.5" />
           {t.delete}
         </button>
       </div>
+      {deleteId === c.id && (
+        <div role="alertdialog" aria-label={t.confirmDelete} className="mt-2 rounded-lg border border-red-200 bg-red-50 p-3">
+          <p className="text-sm text-red-800">{t.confirmDelete}</p>
+          <div className="mt-2 flex gap-2">
+            <button
+              type="button"
+              disabled={Boolean(busy)}
+              onClick={async () => {
+                await act(`delete:${c.id}`, 'delete', { comment_id: c.id }, t.deleted);
+                setDeleteId('');
+              }}
+              className="inline-flex items-center gap-1 rounded-lg bg-red-600 px-3 py-1.5 text-xs font-medium text-white disabled:opacity-50"
+            >
+              {busy === `delete:${c.id}` && <Loader2 className="h-3.5 w-3.5 animate-spin" />}
+              {t.confirmYes}
+            </button>
+            <button type="button" className={actionButton} disabled={Boolean(busy)} onClick={() => setDeleteId('')}>
+              {t.cancel}
+            </button>
+          </div>
+        </div>
+      )}
       {replyTo === c.id && (
         <form
           className="mt-2 flex flex-wrap gap-2"

@@ -77,7 +77,7 @@ export default async function handler(req, res) {
     } else if (op === 'comments') data = await listMediaComments(creds, { mediaId, after: input.after });
     else if (op === 'add') data = await addMediaComment(creds, { mediaId, text });
     else if (op === 'reply') data = await replyToComment(creds, { commentId, text });
-    else if (op === 'hide') data = await setCommentHidden(creds, { commentId, hidden: input.hidden });
+    else if (op === 'hide') data = await setCommentHidden(creds, { commentId, mediaId, hidden: input.hidden });
     else if (op === 'delete') data = await deleteComment(creds, { commentId });
     else return res.status(400).json({ error: 'unknown_op' });
 

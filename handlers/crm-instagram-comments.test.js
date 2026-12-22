@@ -16,11 +16,15 @@ const USERS = {
 };
 
 let graphCalls = [];
+let hiddenRows = [];
+let hiddenFails = false;
+let order = [];
 let graphReply = { status: 200, body: { id: '900000' } };
 const gercekFetch = globalThis.fetch;
 globalThis.fetch = async (input, init = {}) => {
   const url = new URL(typeof input === 'string' ? input : input.url);
   if (url.hostname === 'graph.facebook.com') {
+    order.push(`graph:${init.method || 'GET'}`);
     graphCalls.push({
       method: init.method || 'GET',
       path: url.pathname.replace(/^\/v[\d.]+\//, ''),
@@ -33,6 +37,14 @@ globalThis.fetch = async (input, init = {}) => {
   const tablo = url.pathname.split('/').pop();
   const p = (k) => String(url.searchParams.get(k) || '').replace(/^eq\./, '');
   let rows = [];
+  if (tablo === 'crm_ig_hidden_comments') {
+    const m = init.method || 'GET';
+    order.push(`db:${m}`);
+    if (hiddenFails) return new Response(JSON.stringify({ message: 'yok' }), { status: 500 });
+    if (m === 'POST') hiddenRows.push(JSON.parse(init.body));
+    if (m === 'DELETE') hiddenRows = hiddenRows.filter((r) => r.comment_id !== p('comment_id') || r.ig_user_id !== p('ig_user_id'));
+    if (m === 'GET') rows = hiddenRows.filter((r) => r.ig_user_id === p('ig_user_id') && r.media_id === p('media_id'));
+  }
   if (tablo === 'users' && USERS[p('id')]) rows = [{ id: p('id'), ...USERS[p('id')] }];
   if (tablo === 'institution_features') rows = [{ crm_module: true }];
   if (tablo === 'crm_meta_connections' && p('institution_id') === A) {
@@ -48,6 +60,9 @@ after(() => {
 });
 beforeEach(() => {
   graphCalls = [];
+  hiddenRows = [];
+  hiddenFails = false;
+  order = [];
   graphReply = { status: 200, body: { id: '900000' } };
 });
 
@@ -98,11 +113,11 @@ test('yorumları kurumun kendi anahtarıyla listeler', async () => {
 test('ekle, yanıtla, gizle, göster ve sil doğru Graph çağrısını yapar', async () => {
   await call('yonetici', 'POST', 'add', { media_id: '1234567', text: ' selam ' });
   await call('yonetici', 'POST', 'reply', { comment_id: '555555', text: 'yanıt' });
-  await call('yonetici', 'POST', 'hide', { comment_id: '555555', hidden: true });
+  await call('yonetici', 'POST', 'hide', { comment_id: '555555', media_id: '1234567', hidden: true });
   await call('yonetici', 'POST', 'hide', { comment_id: '555555', hidden: false });
   await call('yonetici', 'POST', 'delete', { comment_id: '555555' });
   assert.deepEqual(
-    graphCalls.map((c) => [c.method, c.path, c.body?.message ?? c.query.hide ?? null]),
+    graphCalls.filter((c) => c.method !== 'GET').map((c) => [c.method, c.path, c.body?.message ?? c.query.hide ?? null]),
     [
       ['POST', '1234567/comments', 'selam'],
       ['POST', '555555/replies', 'yanıt'],
@@ -144,4 +159,32 @@ test('Meta izin hatası anlaşılır kodla döner', async () => {
   const r = await call('yonetici', 'GET', 'comments', { media_id: '1234567' });
   assert.equal(r.code, 502);
   assert.equal(r.body.error, 'permission_missing');
+});
+
+test('gizlenen yorum listede kalır, gösterilince kayıt silinir', async () => {
+  graphReply.body = { id: '555555', text: 'spam', username: 'biri', timestamp: '2026-12-22T07:00:00+0000', media: { id: '1234567' } };
+  assert.equal((await call('yonetici', 'POST', 'hide', { comment_id: '555555', hidden: true })).code, 200);
+  assert.deepEqual(order, ['graph:GET', 'db:POST', 'graph:POST']);
+  graphReply.body = { data: [] };
+  const r = await call('yonetici', 'GET', 'comments', { media_id: '1234567' });
+  assert.deepEqual(r.body.data.items.map((c) => [c.id, c.text, c.hidden]), [['555555', 'spam', true]]);
+  await call('yonetici', 'POST', 'hide', { comment_id: '555555', hidden: false });
+  assert.equal(hiddenRows.length, 0);
+});
+
+test('kayıt yazılamazsa yorum gizlenmez', async () => {
+  graphReply.body = { id: '555555', media: { id: '1234567' } };
+  hiddenFails = true;
+  assert.equal((await call('yonetici', 'POST', 'hide', { comment_id: '555555', hidden: true })).code, 500);
+  assert.ok(graphCalls.every((c) => c.method === 'GET'));
+});
+
+test('başka hesabın gizli yorumu görünmez; Instagram’da açılan yorum iki kez çıkmaz', async () => {
+  hiddenRows = [
+    { comment_id: '777777', ig_user_id: '1790000', media_id: '1234567', comment_text: 'yabancı' },
+    { comment_id: '555555', ig_user_id: '1780000', media_id: '1234567', comment_text: 'eski' }
+  ];
+  graphReply.body = { data: [{ id: '555555', text: 'eski', hidden: false }] };
+  const r = await call('yonetici', 'GET', 'comments', { media_id: '1234567' });
+  assert.deepEqual(r.body.data.items.map((c) => [c.id, c.hidden]), [['555555', false]]);
 });
