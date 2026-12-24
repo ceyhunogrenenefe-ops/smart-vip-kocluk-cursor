@@ -21,7 +21,7 @@ const YAZILI = 2;
 const CALISMALAR = [
   { calisma: 1, ek: 'konu-ozeti', ad: 'Konu özeti' },
   { calisma: 2, ek: 'sorulari', ad: 'Yazılı soruları' },
-  { calisma: 3, ek: '100-soruda', ad: '100 soruluk çalışma' }
+  { calisma: 3, ek: '100-soruda', ad: '100 soruluk ek çalışma' }
 ];
 
 const DERSLER = [
@@ -96,6 +96,7 @@ export function hazirCalismalar(siniflar, subjectsByClass = {}, yuklenenler = []
           yazili: YAZILI,
           calisma: c.calisma,
           file_name: c.ad,
+          raf_adi: c.ad,
           updated_at: YAYIN,
           mine: false
         });

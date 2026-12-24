@@ -21,6 +21,8 @@ type Dosya = {
   file_name: string;
   updated_at: string;
   mine?: boolean;
+  /** Yalnız kurumun hazır çalışmalarında gelir (5-8. sınıf) */
+  raf_adi?: string;
 };
 
 const DONEMLER = [
@@ -414,10 +416,11 @@ export default function YaziliHazirlikPage() {
                 {CALISMALAR.map((calisma) => {
                   const liste = rafta(yazili, calisma);
                   const anahtar = `${yazili}-${calisma}`;
+                  const rafAdi = sinifId ? liste.find((d) => d.raf_adi)?.raf_adi : undefined;
                   return (
                     <div key={calisma} className="rounded-lg border border-slate-100 bg-slate-50 p-3">
                       <div className="mb-2 flex items-center justify-between gap-2">
-                        <p className="font-semibold text-slate-800">{calisma}. çalışma</p>
+                        <p className="font-semibold text-slate-800">{calisma}. çalışma{rafAdi ? ` (${rafAdi})` : ''}</p>
                         {yuklemeAcik ? (
                           <label className="inline-flex cursor-pointer items-center gap-1 rounded-lg bg-[#173b70] px-3 py-1.5 text-xs font-semibold text-white">
                             {mesgul === anahtar ? <Loader2 className="h-3.5 w-3.5 animate-spin" /> : <Upload className="h-3.5 w-3.5" />}

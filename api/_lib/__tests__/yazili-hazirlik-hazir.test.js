@@ -38,6 +38,12 @@ test('1 ozet, 2 yazili sorulari, 3 yuz soruluk calisma', () => {
   assert.match(url(3), /\/6-sinif-matematik-1-donem-2-yazili-100-soruda\.pdf$/);
 });
 
+test('raf basligi yalniz 5-8 hazir calismalarinda gelir, lisede hic yoktur', () => {
+  const adlar = [...new Set(hazirCalismalar([sinif('x', '5')]).map((d) => `${d.calisma}:${d.raf_adi}`))];
+  assert.deepEqual(adlar, ['1:Konu özeti', '2:Yazılı soruları', '3:100 soruluk ek çalışma']);
+  for (const s of ['9', '10', '11', '12', 'YKS']) assert.deepEqual(hazirCalismalar([sinif('x', s)]), []);
+});
+
 test('8. sinifta sosyal yerine inkilap vardir', () => {
   const dersler = new Set(hazirCalismalar([sinif('x', 'LGS')]).map((d) => d.subject));
   assert.ok(dersler.has('İNKILAP TARİHİ'));
