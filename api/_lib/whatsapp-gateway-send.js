@@ -518,6 +518,7 @@ export async function sendGatewayTextMessage({
       'WhatsApp gateway mesaj kimliği dönmedi — QR oturumunu yenileyip tekrar deneyin.',
     send_not_acknowledged:
       'WhatsApp sunucusu mesajı onaylamadı — oturum kopuk olabilir; QR ile yeniden bağlanın.',
+    send_rejected_by_whatsapp: 'WhatsApp bu mesajı kabul etmedi; alıcıya ulaşmadı.',
     self_recipient_not_allowed: SELF_RECIPIENT_GATEWAY_HINT
   };
 
@@ -559,6 +560,7 @@ export async function sendGatewayTextMessage({
         bodyPreview: text.slice(0, 200),
         gateway_message_id: mid,
         gateway_session_id: sid,
+        server_ack: r.data?.server_ack ?? null,
         attempts: attempt
       };
     }

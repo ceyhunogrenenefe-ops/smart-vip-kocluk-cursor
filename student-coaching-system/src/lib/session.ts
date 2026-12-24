@@ -82,6 +82,16 @@ export function getGatewaySessionUserId(fallbackUserId?: string): string {
   return String(fallbackUserId || '').trim();
 }
 
+/** «Başka kullanıcı adına görünüm» açıksa o kullanıcının adı (AuthContext'in sakladığı kayıt). */
+export function getImpersonatedUserName(): string {
+  try {
+    const raw = localStorage.getItem('coaching_impersonation');
+    return raw ? String((JSON.parse(raw) as { name?: string })?.name || '').trim() : '';
+  } catch {
+    return '';
+  }
+}
+
 /** auth-login 404: yanlış domain, eski Vercel preview veya API'siz statik host. */
 export function authLoginUnavailableMessage(status: number): string | null {
   if (status !== 404) return null;

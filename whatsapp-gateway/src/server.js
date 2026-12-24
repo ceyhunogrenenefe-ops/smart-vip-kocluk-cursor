@@ -18,6 +18,7 @@ import makeWASocket, {
 } from '@whiskeysockets/baileys';
 import { createMessageStore, createMsgRetryCounterCache } from './message-store.js';
 import { isSelfRecipient, SELF_RECIPIENT_GATEWAY_HINT } from './self-recipient.js';
+import { createSendAckTracker, rejectedSendError } from './send-ack.js';
 import { forwardInboundToRegistration } from './registration-inbound-forward.js';
 
 const SILENCE_SIGNAL_SESSION_LOGS = String(process.env.SILENCE_SIGNAL_SESSION_LOGS || '1') !== '0';
@@ -685,33 +686,19 @@ async function resolveRecipientJid(sock, digits) {
   return jid;
 }
 
-const WA_STATUS_SERVER_ACK = 1;
+/** Sunucu onayı için bekleme; süre dolarsa mesaj «onay bekliyor» sayılır, tekrar gönderilmez. */
+const SEND_ACK_TIMEOUT_MS = Math.min(30_000, Math.max(3_000, Number(process.env.WA_SEND_ACK_TIMEOUT_MS) || 12_000));
+const sendAcks = createSendAckTracker({ logger });
 
-function waitForMessageServerAck(sock, key, timeoutMs = 9000) {
-  return new Promise((resolve) => {
-    if (!key?.id) {
-      resolve(false);
-      return;
-    }
-    const timer = setTimeout(() => {
-      sock.ev.off('messages.update', handler);
-      resolve(false);
-    }, Math.max(2000, timeoutMs));
-
-    const handler = (updates) => {
-      for (const u of updates) {
-        if (!messageKeysMatch(u.key, key)) continue;
-        const st = u.update?.status;
-        if (st !== undefined && st !== null && Number(st) >= WA_STATUS_SERVER_ACK) {
-          clearTimeout(timer);
-          sock.ev.off('messages.update', handler);
-          resolve(true);
-          return;
-        }
-      }
-    };
-    sock.ev.on('messages.update', handler);
-  });
+/** Reddedildiyse hata fırlatır; aksi halde sunucu onayı geldi mi döner. */
+async function confirmServerAck(messageId, coachId) {
+  const ack = await sendAcks.wait(messageId, SEND_ACK_TIMEOUT_MS);
+  if (ack.state === 'rejected') throw rejectedSendError(ack.code);
+  if (ack.state === 'timeout') {
+    logger.warn({ coachId, message_id: messageId }, 'send unconfirmed — no server ack');
+    return false;
+  }
+  return true;
 }
 
 async function warmSignalSession(sock, jid, coachId) {
@@ -767,6 +754,8 @@ async function sendTextWithDeliveryCheck(
     throw err;
   }
 
+  sendAcks.trackSent(mid, { coachId, phoneSuffix: String(aliasJids.at(-1) || jid).split('@')[0].slice(-4) });
+
   const keyAliases = [
     ...aliasJids,
     result?.key?.remoteJid,
@@ -780,22 +769,10 @@ async function sendTextWithDeliveryCheck(
     await messageStore.put({ key: result.key, message: { conversation: message } }, putOpts);
   }
 
-  const immediateStatus = result?.status;
-  if (immediateStatus !== undefined && immediateStatus !== null && Number(immediateStatus) >= WA_STATUS_SERVER_ACK) {
-    return result;
-  }
-
-  const acked = await waitForMessageServerAck(sock, result.key, 9000);
-  if (!acked) {
-    const err = new Error('send_not_acknowledged');
-    err.httpStatus = 502;
-    err.hint =
-      'WhatsApp sunucusu mesajı onaylamadı. Oturumu yenileyin (QR) veya birkaç saniye sonra tekrar deneyin.';
-    throw err;
-  }
+  const serverAck = await confirmServerAck(mid, coachId);
   // ACK sonrası store'u tazele (bazen message alanı sonradan dolar)
   await messageStore.put(result, putOpts);
-  return result;
+  return { key: result.key, serverAck };
 }
 
 async function waitForQrOrConnected(coachId, session, timeoutMs = 20000) {
@@ -1265,6 +1242,7 @@ async function setupSession(coachId, { allowDiskAuth = true } = {}) {
       },
     });
     sessionState.sock = sock;
+    sendAcks.attach(sock, coachId);
 
     sock.ev.on('creds.update', saveCreds);
     sock.ev.on('messages.upsert', async ({ messages, type }) => {
@@ -1857,6 +1835,7 @@ app.post('/sessions/:coachId/send', requireGatewayAuth, requireCoachScope, async
         message_id: mid,
         chars: message.length,
         shared_fallback: sendMeta.sharedFallback,
+        server_ack: result.serverAck,
         correlation_id: correlationId
       },
       'send message ok'
@@ -1865,6 +1844,7 @@ app.post('/sessions/:coachId/send', requireGatewayAuth, requireCoachScope, async
       ok: true,
       id: mid,
       correlation_id: correlationId,
+      server_ack: result.serverAck,
       phone: digits,
       jid: resolvedJid || undefined,
       shared_fallback: sendMeta.sharedFallback,
@@ -1969,6 +1949,7 @@ app.post('/sessions/:coachId/send-document', requireGatewayAuth, requireCoachSco
 
     let sendMeta = { sharedFallback: false, usedCoachId: coachId };
     let resolvedJid = null;
+    let documentAck = false;
     const result = await runInCoachSendQueue(coachId, async () => {
       const resolved = await resolveSendSession(coachId, { strictSession });
       sendMeta = {
@@ -2022,6 +2003,11 @@ app.post('/sessions/:coachId/send-document', requireGatewayAuth, requireCoachSco
           { coachId: sendMeta.usedCoachId, fallbackText: caption || filename, aliasJids: aliases }
         );
       }
+      const docId = sent?.key?.id ? String(sent.key.id).trim() : '';
+      if (docId) {
+        sendAcks.trackSent(docId, { coachId: sendMeta.usedCoachId, phoneSuffix: digits.slice(-4) });
+        documentAck = await confirmServerAck(docId, sendMeta.usedCoachId);
+      }
       return sent;
     });
 
@@ -2038,6 +2024,7 @@ app.post('/sessions/:coachId/send-document', requireGatewayAuth, requireCoachSco
       ok: true,
       id: mid,
       correlation_id: newCorrelationId(),
+      server_ack: documentAck,
       phone: digits,
       jid: resolvedJid ? String(resolvedJid).slice(0, 48) : null,
       shared_fallback: sendMeta.sharedFallback,
