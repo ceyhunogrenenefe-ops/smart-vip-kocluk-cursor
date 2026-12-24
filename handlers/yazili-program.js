@@ -20,6 +20,7 @@ import { supabaseAdmin } from '../api/_lib/supabase-admin.js';
 import { errorMessage } from '../api/_lib/error-msg.js';
 import {
   YAZILI_TAKVIMI,
+  slotBosTarihler,
   ayariTemizle,
   blokCoz,
   dersAnahtari,
@@ -93,7 +94,7 @@ async function durumOku(kurumId) {
     for (const m of members || []) ogrenciSayisi.set(m.class_id, (ogrenciSayisi.get(m.class_id) || 0) + 1);
     const { data: sl, error: sErr } = await supabaseAdmin
       .from('class_weekly_slots')
-      .select('class_id,teacher_id,subject,day_of_week,start_time,end_time')
+      .select('id,class_id,teacher_id,subject,day_of_week,start_time,end_time')
       .in('class_id', classIds);
     if (sErr) throw sErr;
     slots.push(...(sl || []));
@@ -139,15 +140,19 @@ async function durumOku(kurumId) {
 
   // Program aralığındaki tarihli oturumlar (kendi yayınladıklarımız hariç — onlar items'ta)
   const sessions = [];
+  /** İptaller dahil: haftalık şablon saatinin hangi tarihlerde boşaldığını bulmak için */
+  const tumOturumlar = [];
   const gorulen = new Set();
   const oturumEkle = (rows) => {
     for (const s of rows || []) {
       if (yayinliOturum.has(s.id) || gorulen.has(s.id)) continue;
       gorulen.add(s.id);
+      tumOturumlar.push(s);
+      if (s.status === 'cancelled') continue;
       sessions.push({ ...s, start_time: saat(s.start_time), end_time: saat(s.end_time) });
     }
   };
-  const oturumSec = 'id,class_id,teacher_id,subject,lesson_date,start_time,end_time,status';
+  const oturumSec = 'id,class_id,teacher_id,subject,lesson_date,start_time,end_time,status,origin_slot_id';
   /** Supabase tek sorguda en fazla 1000 satır döndürür; aralık uzunsa sonraki günler kesilmesin diye sayfalı okunur. */
   const sayfaliOturumlar = async (alan, degerler) => {
     const SAYFA = 1000;
@@ -158,7 +163,6 @@ async function durumOku(kurumId) {
         .in(alan, degerler)
         .gte('lesson_date', ayar.baslangic)
         .lte('lesson_date', ayar.bitis)
-        .neq('status', 'cancelled')
         .order('lesson_date')
         .order('id')
         .range(bas, bas + SAYFA - 1);
@@ -186,7 +190,8 @@ async function durumOku(kurumId) {
       subject: s.subject,
       day_of_week: s.day_of_week,
       start_time: saat(s.start_time),
-      end_time: saat(s.end_time)
+      end_time: saat(s.end_time),
+      bos_tarihler: slotBosTarihler(s, tumOturumlar)
     }));
 
   // Sınıf-ders satırları
