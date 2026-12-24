@@ -4,7 +4,7 @@ import { useNavigate } from 'react-router-dom';
 import { useAuth } from '../context/AuthContext';
 import { useApp } from '../context/AppContext';
 import { userRoleTags } from '../config/rolePermissions';
-import { formatClassLevelLabel } from '../types';
+import { formatClassLevelLabel, type Student } from '../types';
 import { resolveCoachRecordId } from '../lib/coachResolve';
 import { db } from '../lib/database';
 import { getAuthToken } from '../lib/session';
@@ -22,19 +22,15 @@ import {
   Target,
   Award,
   CheckCircle,
-  XCircle,
-  Clock,
   BarChart3,
-  Calendar,
   AlertTriangle,
   UserCheck,
-  UserCircle,
   BookMarked,
-  Flame,
-  Timer,
   FileText,
   UserPlus,
-  BookOpen
+  BookOpen,
+  ChevronDown,
+  MessageCircle
 } from 'lucide-react';
 import {
   BarChart,
@@ -48,7 +44,9 @@ import {
   Line
 } from 'recharts';
 import { DailyReportTrackingPanel } from '../components/dashboard/DailyReportTrackingPanel';
+import { HeroButton, PanelHero, StatTile } from '../components/ui/PanelKit';
 import { ScoresLoadingPlaceholder } from '../components/ui/ScoresLoadingPlaceholder';
+import { rankAtRisk, rankTopPerformers, type Ranked } from '../lib/coachDashboardLists';
 
 export default function CoachDashboard() {
   const navigate = useNavigate();
@@ -65,6 +63,7 @@ export default function CoachDashboard() {
     getWrittenExamStats,
     coachQuestionStatsTick,
     scoresDataReady,
+    appDataLoading,
   } = useApp();
 
   const coachTags = useMemo(() => userRoleTags(effectiveUser), [effectiveUser]);
@@ -95,6 +94,11 @@ export default function CoachDashboard() {
   }, [myStudents, myCoachRecordId]);
 
   const reportStudents = assignedStudents;
+
+  /** Kayıtlar gelmeden «0» ya da «Doldurmadı» göstermemek için; öğrenci yoksa beklenmez. */
+  const entriesReady = scoresDataReady || (!appDataLoading && students.length === 0);
+  const statsReady = entriesReady && (coachQuestionStatsTick > 0 || assignedStudents.length === 0);
+  const [rosterOpen, setRosterOpen] = useState(false);
 
   const [activityByStudent, setActivityByStudent] = useState<Record<string, StudentActivitySummary>>({});
   const [periodsByStudent, setPeriodsByStudent] = useState<Record<string, StudentActivityPeriod[]>>({});
@@ -294,21 +298,15 @@ export default function CoachDashboard() {
     return null;
   }, [assignedStudents, getStudentStats, coachQuestionStatsTick]);
 
-  // Riskli öğrenciler (başarı %70'in altında)
-  const atRiskStudents = useMemo(() => {
-    return assignedStudents.filter((student) => {
-      const stats = getStudentStats(student.id);
-      return stats && stats.successRate < 70;
-    });
-  }, [assignedStudents, getStudentStats]);
-
-  // Başarılı öğrenciler (başarı %90 ve üzeri)
-  const topPerformers = useMemo(() => {
-    return assignedStudents.filter((student) => {
-      const stats = getStudentStats(student.id);
-      return stats && stats.successRate >= 90;
-    });
-  }, [assignedStudents, getStudentStats]);
+  // Doğruluğu düşük / yüksek öğrenciler — sıralama kuralı coachDashboardLists içinde
+  const atRiskStudents = useMemo(
+    () => rankAtRisk(assignedStudents, getStudentStats),
+    [assignedStudents, getStudentStats]
+  );
+  const topPerformers = useMemo(
+    () => rankTopPerformers(assignedStudents, getStudentStats),
+    [assignedStudents, getStudentStats]
+  );
 
   useEffect(() => {
     if (!isCoachUser || !getAuthToken()) return;
@@ -355,81 +353,33 @@ export default function CoachDashboard() {
           <p className="font-semibold">Kullanabileceğiniz öğrenci hakkınız dolmuştur.</p>
         </div>
       ) : null}
-      {/* Hoşgeldin */}
-      <div className="bg-gradient-to-r from-purple-600 to-purple-700 rounded-2xl p-6 text-white">
-        <div className="flex items-center justify-between">
-          <div className="flex items-center gap-4">
-            <div className="w-16 h-16 bg-white/20 rounded-full flex items-center justify-center text-2xl font-bold">
-              {user.name.charAt(0)}
-            </div>
-            <div>
-              <h2 className="text-2xl font-bold">Merhaba, {user.name}!</h2>
-              <p className="text-purple-200">Eğitim Koçu Paneli</p>
-            </div>
-          </div>
-          <div className="text-right">
-            <p className="text-4xl font-bold">{myStudents.length}</p>
-            <p className="text-purple-200">Öğrenci Sayınız</p>
-            <div className="mt-3 flex flex-col sm:flex-row flex-wrap gap-2 justify-end">
-              <button
-                type="button"
-                onClick={() => navigate('/students?add=1')}
-                className="px-3 py-1.5 rounded-lg bg-white text-purple-700 text-sm font-medium hover:bg-purple-50 flex items-center justify-center gap-1.5"
-              >
-                <UserPlus className="w-4 h-4" />
-                Öğrenci ekle
-              </button>
-              <button
-                type="button"
-                onClick={() => navigate('/coach-kilavuz')}
-                className="px-3 py-1.5 rounded-lg bg-white/20 hover:bg-white/30 text-sm flex items-center justify-center gap-1.5"
-              >
-                <BookOpen className="w-4 h-4" />
-                Kullanım kılavuzu
-              </button>
-              <button
-                type="button"
-                onClick={() => navigate('/coach-whatsapp-settings')}
-                className="px-3 py-1.5 rounded-lg bg-white/20 hover:bg-white/30 text-sm"
-              >
-                WhatsApp merkezine git
-              </button>
-            </div>
-          </div>
-        </div>
-      </div>
-
-      {/* İstatistikler */}
-      <div className="grid grid-cols-2 md:grid-cols-4 gap-4">
-        <div className="bg-white rounded-xl shadow-sm border border-gray-100 p-4">
-          <div className="flex items-center gap-2 mb-2">
-            <Users className="w-5 h-5 text-purple-600" />
-            <span className="text-sm text-gray-500">Toplam Öğrenci</span>
-          </div>
-          <p className="text-2xl font-bold text-slate-800">{myStudents.length}</p>
-        </div>
-        <div className="bg-white rounded-xl shadow-sm border border-gray-100 p-4">
-          <div className="flex items-center gap-2 mb-2">
-            <Target className="w-5 h-5 text-blue-600" />
-            <span className="text-sm text-gray-500">Koç hedefi (toplam)</span>
-          </div>
-          <p className="text-2xl font-bold text-slate-800">{generalStats.totalTarget}</p>
-        </div>
-        <div className="bg-white rounded-xl shadow-sm border border-gray-100 p-4">
-          <div className="flex items-center gap-2 mb-2">
-            <BarChart3 className="w-5 h-5 text-green-600" />
-            <span className="text-sm text-gray-500">Çözülen</span>
-          </div>
-          <p className="text-2xl font-bold text-slate-800">{generalStats.totalSolved}</p>
-        </div>
-        <div className="bg-white rounded-xl shadow-sm border border-gray-100 p-4">
-          <div className="flex items-center gap-2 mb-2">
-            <TrendingUp className="w-5 h-5 text-red-600" />
-            <span className="text-sm text-gray-500">Başarı</span>
-          </div>
-          <p className="text-2xl font-bold text-slate-800">%{generalStats.successRate}</p>
-        </div>
-      </div>
+      {/* Karşılama */}
+      <PanelHero
+        art="coach"
+        initial={user.name.charAt(0)}
+        title={`Merhaba, ${user.name}`}
+        subtitle={
+          appDataLoading
+            ? 'Öğrencileriniz yükleniyor…'
+            : `${assignedStudents.length} koçluk öğrenciniz var · canlı derslerle birlikte ${myStudents.length}`
+        }
+        actions={
+          <>
+            <HeroButton primary onClick={() => navigate('/students?add=1')}>
+              <UserPlus className="h-4 w-4" />
+              Öğrenci ekle
+            </HeroButton>
+            <HeroButton onClick={() => navigate('/coach-whatsapp-settings')}>
+              <MessageCircle className="h-4 w-4" />
+              WhatsApp
+            </HeroButton>
+            <HeroButton onClick={() => navigate('/coach-kilavuz')}>
+              <BookOpen className="h-4 w-4" />
+              Kılavuz
+            </HeroButton>
+          </>
+        }
+      />
 
       <DailyReportTrackingPanel
         students={reportStudents}
@@ -438,257 +388,134 @@ export default function CoachDashboard() {
         subtitle="Koçluk yaptığınız öğrencilerin seçili günde rapor doldurup doldurmadığını görün."
         periodsByStudent={periodsByStudent}
         coachId={myCoachRecordId || undefined}
+        loading={!entriesReady}
+        initialRowLimit={8}
       />
 
-      {/* Detaylı İstatistikler */}
-      <div className="grid grid-cols-3 gap-4">
-        <div className="bg-green-50 rounded-xl p-4 text-center">
-          <CheckCircle className="w-8 h-8 text-green-600 mx-auto mb-2" />
-          <p className="text-3xl font-bold text-green-600">{generalStats.totalCorrect}</p>
-          <p className="text-sm text-gray-500">Doğru</p>
-        </div>
-        <div className="bg-red-50 rounded-xl p-4 text-center">
-          <XCircle className="w-8 h-8 text-red-600 mx-auto mb-2" />
-          <p className="text-3xl font-bold text-red-600">{generalStats.totalWrong}</p>
-          <p className="text-sm text-gray-500">Yanlış</p>
-        </div>
-        <div className="bg-gray-50 rounded-xl p-4 text-center">
-          <Clock className="w-8 h-8 text-gray-600 mx-auto mb-2" />
-          <p className="text-3xl font-bold text-gray-600">{generalStats.totalBlank}</p>
-          <p className="text-sm text-gray-500">Boş</p>
-        </div>
+      {/* Özet sayılar */}
+      <div className="grid grid-cols-1 gap-4 sm:grid-cols-3">
+        <StatTile
+          icon={<Target className="h-5 w-5" />}
+          label="Koç hedefi"
+          value={statsReady ? generalStats.totalTarget.toLocaleString('tr-TR') : null}
+          note="soru, öğrencilerinizin toplamı"
+        />
+        <StatTile
+          icon={<BarChart3 className="h-5 w-5" />}
+          label="Çözülen"
+          value={statsReady ? generalStats.totalSolved.toLocaleString('tr-TR') : null}
+          note={`Hedefin %${generalStats.realizationRate} kadarı`}
+        />
+        <StatTile
+          icon={<CheckCircle className="h-5 w-5" />}
+          label="Doğruluk"
+          value={statsReady ? `%${generalStats.successRate}` : null}
+          note={`${generalStats.totalCorrect.toLocaleString('tr-TR')} doğru · ${generalStats.totalWrong.toLocaleString('tr-TR')} yanlış · ${generalStats.totalBlank.toLocaleString('tr-TR')} boş`}
+        />
       </div>
 
-      {/* 📚 Kitap Okuma Analizi */}
-      {totalReadingMinutes > 0 && (
-        <div className="bg-gradient-to-r from-green-600 to-emerald-600 rounded-2xl p-6 text-white">
-          <div className="flex items-center gap-3 mb-4">
-            <BookMarked className="w-6 h-6" />
-            <h3 className="text-lg font-bold">📚 Öğrencilerin Kitap Okuma Analizi</h3>
-          </div>
-          <div className="grid grid-cols-2 md:grid-cols-4 gap-4">
-            <div className="bg-white/10 rounded-xl p-4">
-              <div className="flex items-center gap-2 mb-1">
-                <Timer className="w-4 h-4 text-green-200" />
-                <span className="text-sm text-green-100">Toplam Sayfa</span>
-              </div>
-              <p className="text-2xl font-bold">{totalReadingMinutes} sayfa</p>
-            </div>
-            <div className="bg-white/10 rounded-xl p-4">
-              <div className="flex items-center gap-2 mb-1">
-                <Users className="w-4 h-4 text-blue-200" />
-                <span className="text-sm text-green-100">Okuyan Öğrenci</span>
-              </div>
-              <p className="text-2xl font-bold">{studentsWithReading.length} / {assignedStudents.length}</p>
-            </div>
-            <div className="bg-white/10 rounded-xl p-4">
-              <div className="flex items-center gap-2 mb-1">
-                <BookMarked className="w-4 h-4 text-yellow-200" />
-                <span className="text-sm text-green-100">Öğrenci başına ort.</span>
-              </div>
-              <p className="text-2xl font-bold">{myStudents.length ? Math.round(totalReadingMinutes / myStudents.length) : 0} sayfa</p>
-            </div>
-            <div className="bg-white/10 rounded-xl p-4">
-              <div className="flex items-center gap-2 mb-1">
-                <Flame className="w-4 h-4 text-orange-300" />
-                <span className="text-sm text-green-100">En Çok Okuyan</span>
-              </div>
-              <p className="text-lg font-bold truncate">{topReaders[0]?.name || '-'}</p>
-            </div>
-          </div>
-          {topReaders.length > 0 && (
-            <div className="mt-4 bg-white/10 rounded-xl p-4">
-              <p className="text-sm text-green-100 mb-3">📖 En Çok Okuyan Öğrenciler:</p>
-              <div className="space-y-2">
-                {topReaders.map((student, idx) => (
-                  <div key={student.id} className="flex items-center justify-between">
-                    <div className="flex items-center gap-3">
-                      <span className={`w-6 h-6 rounded-full flex items-center justify-center text-sm font-bold ${
-                        idx === 0 ? 'bg-yellow-400 text-yellow-900' : idx === 1 ? 'bg-gray-300 text-gray-800' : idx === 2 ? 'bg-amber-600 text-white' : 'bg-white/20 text-white'
-                      }`}>
-                        {idx + 1}
-                      </span>
-                      <span className="text-white">{student.name}</span>
-                    </div>
-                    <span className="text-green-200 font-medium">{student.totalReadingMinutes} sayfa</span>
-                  </div>
-                ))}
-              </div>
-            </div>
-          )}
-        </div>
-      )}
+      {/* Dikkat gerekli ve başarılı öğrenciler */}
+      <div className="grid grid-cols-1 gap-6 lg:grid-cols-2">
+        <RankedStudentsCard
+          icon={<AlertTriangle className="h-5 w-5 text-red-500" />}
+          title="Dikkat gerekli"
+          hint="Doğruluğu %70'in altında olanlar, en düşükten başlar"
+          rows={atRiskStudents}
+          loading={!statsReady}
+          badgeClass={getSuccessColor}
+          empty={
+            <>
+              <UserCheck className="mx-auto mb-2 h-10 w-10 text-green-400" />
+              Tüm öğrencileriniz iyi durumda!
+            </>
+          }
+        />
+        <RankedStudentsCard
+          icon={<Award className="h-5 w-5 text-green-600" />}
+          title="En başarılı öğrenciler"
+          hint="Doğruluğu %90 ve üzeri olanlar, en yüksekten başlar"
+          rows={topPerformers}
+          loading={!statsReady}
+          badgeClass={getSuccessColor}
+          empty={
+            <>
+              <TrendingUp className="mx-auto mb-2 h-10 w-10 text-gray-300" />
+              Henüz başarılı öğrenci bulunamadı.
+            </>
+          }
+        />
+      </div>
 
-      {/* 📝 Yazılı Sınav Analizi */}
+      {/* Kitap okuma ve yazılılar */}
       {!scoresDataReady ? (
-        <ScoresLoadingPlaceholder message="Yazılı skorları yükleniyor…" compact />
-      ) : writtenExamStats.length > 0 && (
-        <div className="bg-gradient-to-r from-blue-600 to-indigo-600 rounded-2xl p-6 text-white">
-          <div className="flex items-center gap-3 mb-4">
-            <FileText className="w-6 h-6" />
-            <h3 className="text-lg font-bold">📝 Öğrencilerin Yazılı Sınav Analizi</h3>
-          </div>
-          <div className="grid grid-cols-2 md:grid-cols-4 gap-4">
-            <div className="bg-white/10 rounded-xl p-4">
-              <div className="flex items-center gap-2 mb-1">
-                <Users className="w-4 h-4 text-blue-200" />
-                <span className="text-sm text-blue-100">Yazılı Giren</span>
-              </div>
-              <p className="text-2xl font-bold">{writtenExamStats.length} / {myStudents.length}</p>
-            </div>
-            <div className="bg-white/10 rounded-xl p-4">
-              <div className="flex items-center gap-2 mb-1">
-                <TrendingUp className="w-4 h-4 text-green-200" />
-                <span className="text-sm text-blue-100">Ortalama</span>
-              </div>
-              <p className="text-2xl font-bold">
-                {Math.round(writtenExamStats.reduce((sum, s) => sum + s.yearlyAverage, 0) / writtenExamStats.length) || '-'}
-              </p>
-            </div>
-            <div className="bg-white/10 rounded-xl p-4">
-              <div className="flex items-center gap-2 mb-1">
-                <CheckCircle className="w-4 h-4 text-green-200" />
-                <span className="text-sm text-blue-100">85+ Alan</span>
-              </div>
-              <p className="text-2xl font-bold">
-                {writtenExamStats.filter(s => s.yearlyAverage >= 85).length}
-              </p>
-            </div>
-            <div className="bg-white/10 rounded-xl p-4">
-              <div className="flex items-center gap-2 mb-1">
-                <AlertTriangle className="w-4 h-4 text-red-200" />
-                <span className="text-sm text-blue-100">70 Altı</span>
-              </div>
-              <p className="text-2xl font-bold">
-                {writtenExamStats.filter(s => s.yearlyAverage > 0 && s.yearlyAverage < 70).length}
-              </p>
-            </div>
-          </div>
-          {topWrittenPerformers.length > 0 && (
-            <div className="mt-4 bg-white/10 rounded-xl p-4">
-              <p className="text-sm text-blue-100 mb-3">🏆 Yazılıda En Başarılı Öğrenciler:</p>
-              <div className="space-y-2">
-                {topWrittenPerformers.map((student, idx) => (
-                  <div key={student.id} className="flex items-center justify-between">
-                    <div className="flex items-center gap-3">
-                      <span className={`w-6 h-6 rounded-full flex items-center justify-center text-sm font-bold ${
-                        idx === 0 ? 'bg-yellow-400 text-yellow-900' : idx === 1 ? 'bg-gray-300 text-gray-800' : idx === 2 ? 'bg-amber-600 text-white' : 'bg-white/20 text-white'
-                      }`}>
-                        {idx + 1}
-                      </span>
-                      <span className="text-white">{student.name}</span>
-                    </div>
-                    <span className={`font-bold ${
-                      student.yearlyAverage >= 85 ? 'text-green-300' :
-                      student.yearlyAverage >= 70 ? 'text-yellow-200' : 'text-red-200'
-                    }`}>
-                      {student.yearlyAverage}
-                    </span>
-                  </div>
-                ))}
-              </div>
-            </div>
-          )}
+        entriesReady ? null : <ScoresLoadingPlaceholder message="Okuma ve yazılı bilgileri yükleniyor…" compact />
+      ) : totalReadingMinutes > 0 || writtenExamStats.length > 0 ? (
+        <div className="grid grid-cols-1 gap-6 lg:grid-cols-2">
+          {totalReadingMinutes > 0 ? (
+            <LeaderboardCard
+              icon={<BookMarked className="h-5 w-5 text-indigo-600" />}
+              title="Kitap okuma"
+              figures={[
+                ['Toplam', `${totalReadingMinutes.toLocaleString('tr-TR')} sayfa`],
+                ['Okuyan öğrenci', `${studentsWithReading.length} / ${assignedStudents.length}`],
+                [
+                  'Öğrenci başına',
+                  `${assignedStudents.length ? Math.round(totalReadingMinutes / assignedStudents.length) : 0} sayfa`
+                ]
+              ]}
+              listTitle="En çok okuyanlar"
+              rows={topReaders.map((s) => ({ id: s.id, name: s.name, value: `${s.totalReadingMinutes} sayfa` }))}
+            />
+          ) : null}
+          {writtenExamStats.length > 0 ? (
+            <LeaderboardCard
+              icon={<FileText className="h-5 w-5 text-indigo-600" />}
+              title="Yazılı sınavlar"
+              figures={[
+                ['Yazılı giren', `${writtenExamStats.length} / ${assignedStudents.length}`],
+                [
+                  'Ortalama',
+                  String(
+                    Math.round(
+                      writtenExamStats.reduce((sum, s) => sum + s.yearlyAverage, 0) / writtenExamStats.length
+                    ) || '-'
+                  )
+                ],
+                ['85 ve üzeri', String(writtenExamStats.filter((s) => s.yearlyAverage >= 85).length)],
+                [
+                  '70 altı',
+                  String(writtenExamStats.filter((s) => s.yearlyAverage > 0 && s.yearlyAverage < 70).length)
+                ]
+              ]}
+              listTitle="En yüksek ortalamalar"
+              rows={topWrittenPerformers.map((s) => ({ id: s.id, name: s.name, value: String(s.yearlyAverage) }))}
+            />
+          ) : null}
         </div>
-      )}
-
-      {/* Riskli ve Başarılı Öğrenciler */}
-      <div className="grid grid-cols-1 lg:grid-cols-2 gap-6">
-        {/* Riskli Öğrenciler */}
-        <div className="bg-white rounded-xl shadow-sm border border-gray-100 p-6">
-          <div className="flex items-center gap-2 mb-4">
-            <AlertTriangle className="w-6 h-6 text-red-500" />
-            <h3 className="text-lg font-semibold text-slate-800">Dikkat Gerekli</h3>
-          </div>
-          {atRiskStudents.length > 0 ? (
-            <div className="space-y-3">
-              {atRiskStudents.slice(0, 5).map(student => {
-                const stats = getStudentStats(student.id);
-                return (
-                  <div key={student.id} className="flex items-center justify-between p-3 bg-red-50 rounded-lg">
-                    <div className="flex items-center gap-3">
-                      <div className="w-10 h-10 bg-red-100 rounded-full flex items-center justify-center text-red-600 font-bold">
-                        {student.name.charAt(0)}
-                      </div>
-                      <div>
-                        <p className="font-medium text-slate-800">{student.name}</p>
-                        <p className="text-sm text-gray-500">{formatClassLevelLabel(student.classLevel)}</p>
-                      </div>
-                    </div>
-                    <span className={`px-3 py-1 rounded-lg text-sm font-medium ${getSuccessColor(stats?.successRate || 0)}`}>
-                      %{stats?.successRate || 0}
-                    </span>
-                  </div>
-                );
-              })}
-            </div>
-          ) : (
-            <div className="text-center py-8">
-              <UserCheck className="w-12 h-12 text-green-400 mx-auto mb-3" />
-              <p className="text-gray-500">Tüm öğrencileriniz iyi durumda!</p>
-            </div>
-          )}
-        </div>
-
-        {/* Başarılı Öğrenciler */}
-        <div className="bg-white rounded-xl shadow-sm border border-gray-100 p-6">
-          <div className="flex items-center gap-2 mb-4">
-            <Award className="w-6 h-6 text-green-500" />
-            <h3 className="text-lg font-semibold text-slate-800">Başarılı Öğrenciler</h3>
-          </div>
-          {topPerformers.length > 0 ? (
-            <div className="space-y-3">
-              {topPerformers.slice(0, 5).map(student => {
-                const stats = getStudentStats(student.id);
-                return (
-                  <div key={student.id} className="flex items-center justify-between p-3 bg-green-50 rounded-lg">
-                    <div className="flex items-center gap-3">
-                      <div className="w-10 h-10 bg-green-100 rounded-full flex items-center justify-center text-green-600 font-bold">
-                        {student.name.charAt(0)}
-                      </div>
-                      <div>
-                        <p className="font-medium text-slate-800">{student.name}</p>
-                        <p className="text-sm text-gray-500">{formatClassLevelLabel(student.classLevel)}</p>
-                      </div>
-                    </div>
-                    <span className={`px-3 py-1 rounded-lg text-sm font-medium ${getSuccessColor(stats?.successRate || 0)}`}>
-                      %{stats?.successRate || 0}
-                    </span>
-                  </div>
-                );
-              })}
-            </div>
-          ) : (
-            <div className="text-center py-8">
-              <TrendingUp className="w-12 h-12 text-gray-300 mx-auto mb-3" />
-              <p className="text-gray-500">Henüz başarılı öğrenci bulunamadı.</p>
-            </div>
-          )}
-        </div>
-      </div>
+      ) : null}
 
       {/* Grafikler */}
       <div className="grid grid-cols-1 lg:grid-cols-2 gap-6">
         {/* Ders Bazlı Başarı */}
-        <div className="bg-white rounded-xl shadow-sm border border-gray-100 p-6">
-          <h3 className="text-lg font-semibold text-slate-800 mb-4">Ders Bazlı Başarı</h3>
-          <div className="h-64">
+        <div className="bg-white rounded-2xl shadow-panel border border-slate-200/80 p-6">
+          <h3 className="text-lg font-semibold text-slate-800 mb-4">Derslere göre doğruluk</h3>
+          <div className="h-56">
             <ResponsiveContainer width="100%" height="100%">
               <BarChart data={subjectStats}>
                 <CartesianGrid strokeDasharray="3 3" stroke="#E5E7EB" />
                 <XAxis dataKey="subject" tick={{ fontSize: 10 }} />
                 <YAxis tick={{ fontSize: 10 }} />
                 <Tooltip />
-                <Bar dataKey="başarı" fill="#8B5CF6" radius={[4, 4, 0, 0]} />
+                <Bar dataKey="başarı" fill="#003399" radius={[4, 4, 0, 0]} />
               </BarChart>
             </ResponsiveContainer>
           </div>
         </div>
 
         {/* Haftalık Trend */}
-        <div className="bg-white rounded-xl shadow-sm border border-gray-100 p-6">
-          <h3 className="text-lg font-semibold text-slate-800 mb-4">Haftalık Performans</h3>
-          <div className="h-64">
+        <div className="bg-white rounded-2xl shadow-panel border border-slate-200/80 p-6">
+          <h3 className="text-lg font-semibold text-slate-800 mb-4">Son 7 günün doğruluğu</h3>
+          <div className="h-56">
             <ResponsiveContainer width="100%" height="100%">
               <LineChart data={dailyTrend}>
                 <CartesianGrid strokeDasharray="3 3" stroke="#E5E7EB" />
@@ -710,14 +537,31 @@ export default function CoachDashboard() {
       </div>
 
       {/* Öğrenci Listesi */}
-      <div className="bg-white rounded-xl shadow-sm border border-gray-100 p-6">
-        <div className="mb-4 flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
+      <div className="bg-white rounded-2xl shadow-panel border border-slate-200/80 p-6">
+        <button
+          type="button"
+          onClick={() => setRosterOpen((v) => !v)}
+          aria-expanded={rosterOpen}
+          className="flex w-full items-center justify-between gap-3 text-left"
+        >
+          <span>
+            <span className="flex items-center gap-2 text-lg font-semibold text-slate-800">
+              <Users className="h-5 w-5 text-indigo-600" />
+              Öğrenci listem ({assignedStudents.length})
+            </span>
+            <span className="mt-0.5 block text-xs text-slate-500">
+              Öğrenciyi aktif ya da pasif yapmak ve sayılarını görmek için açın. Canlı ders öğrencileri bu listede
+              yer almaz.
+            </span>
+          </span>
+          <ChevronDown
+            className={`h-5 w-5 shrink-0 text-slate-500 transition-transform ${rosterOpen ? 'rotate-180' : ''}`}
+          />
+        </button>
+        {rosterOpen ? (
+        <>
+        <div className="mb-4 mt-4 flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
           <div>
-            <h3 className="text-lg font-semibold text-slate-800">Öğrenci Listem (aktif / pasif)</h3>
-            <p className="mt-0.5 text-xs text-slate-500">
-              Size koç olarak atanmış {assignedStudents.length} öğrenci. Canlı ders öğrencileri bu listede yer
-              almaz.
-            </p>
             {hedefAraligi ? (
               <p className="mt-1 inline-flex items-center gap-1 rounded-lg bg-slate-100 px-2 py-0.5 text-[11px] font-medium text-slate-600">
                 Hedef, çözülen ve doğru sayıları {hedefAraligi} aralığına aittir
@@ -738,7 +582,7 @@ export default function CoachDashboard() {
                 onClick={() => setRosterTab(key)}
                 className={`rounded-full px-3 py-1.5 text-xs font-semibold ${
                   rosterTab === key
-                    ? 'bg-violet-600 text-white'
+                    ? 'bg-indigo-600 text-white'
                     : 'bg-slate-100 text-slate-700 hover:bg-slate-200'
                 }`}
               >
@@ -757,7 +601,7 @@ export default function CoachDashboard() {
                 <th className="px-4 py-2 text-center text-xs font-semibold text-gray-600">Koç hedefi</th>
                 <th className="px-4 py-2 text-center text-xs font-semibold text-gray-600">Çözülen</th>
                 <th className="px-4 py-2 text-center text-xs font-semibold text-gray-600">Doğru</th>
-                <th className="px-4 py-2 text-center text-xs font-semibold text-gray-600">Başarı %</th>
+                <th className="px-4 py-2 text-center text-xs font-semibold text-gray-600">Doğruluk</th>
                 <th className="px-4 py-2 text-center text-xs font-semibold text-gray-600">İşlem</th>
               </tr>
             </thead>
@@ -773,7 +617,7 @@ export default function CoachDashboard() {
                   <tr key={student.id} className="hover:bg-gray-50">
                     <td className="px-4 py-2">
                       <div className="flex items-center gap-3">
-                        <div className="w-8 h-8 bg-purple-100 rounded-full flex items-center justify-center text-purple-600 font-bold text-sm">
+                        <div className="w-8 h-8 bg-indigo-100 rounded-full flex items-center justify-center text-indigo-700 font-bold text-sm">
                           {student.name.charAt(0)}
                         </div>
                         <span className="text-sm font-medium text-gray-800">{student.name}</span>
@@ -823,6 +667,8 @@ export default function CoachDashboard() {
             </tbody>
           </table>
         </div>
+        </>
+        ) : null}
       </div>
 
       {statusModal ? (
@@ -834,6 +680,121 @@ export default function CoachDashboard() {
           onClose={() => setStatusModal(null)}
           onSaved={() => void loadActivity()}
         />
+      ) : null}
+    </div>
+  );
+}
+
+function RankedStudentsCard({
+  icon,
+  title,
+  hint,
+  rows,
+  loading,
+  badgeClass,
+  empty
+}: {
+  icon: React.ReactNode;
+  title: string;
+  hint: string;
+  rows: Ranked<Student>[];
+  loading: boolean;
+  badgeClass: (rate: number) => string;
+  empty: React.ReactNode;
+}) {
+  const [showAll, setShowAll] = useState(false);
+  const visible = showAll ? rows : rows.slice(0, 5);
+  return (
+    <div className="rounded-2xl border border-slate-200/80 bg-white p-4 shadow-panel sm:p-6">
+      <h3 className="flex items-center gap-2 text-lg font-semibold text-slate-800">
+        {icon}
+        {title}
+      </h3>
+      <p className="mt-0.5 text-xs text-slate-500">{hint}</p>
+      {loading ? (
+        <div className="mt-4 animate-pulse space-y-3" aria-busy="true">
+          {Array.from({ length: 5 }).map((_, i) => (
+            <div key={i} className="h-9 rounded-lg bg-slate-100" />
+          ))}
+        </div>
+      ) : rows.length === 0 ? (
+        <div className="py-8 text-center text-sm text-slate-500">{empty}</div>
+      ) : (
+        <>
+          <ul className="mt-3 divide-y divide-gray-100">
+            {visible.map(({ student, stats, noWork }) => (
+              <li key={student.id} className="flex items-center justify-between gap-3 py-2.5">
+                <div className="min-w-0">
+                  <p className="truncate text-sm font-medium text-slate-800">{student.name}</p>
+                  <p className="text-xs text-slate-500">{formatClassLevelLabel(student.classLevel)}</p>
+                </div>
+                <span
+                  className={`shrink-0 rounded-lg px-2.5 py-1 text-xs font-semibold ${
+                    noWork ? 'bg-slate-100 text-slate-600' : badgeClass(stats.successRate)
+                  }`}
+                >
+                  {noWork ? 'Çözüm yok' : `%${stats.successRate}`}
+                </span>
+              </li>
+            ))}
+          </ul>
+          {rows.length > 5 ? (
+            <button
+              type="button"
+              onClick={() => setShowAll((v) => !v)}
+              className="mt-2 text-sm font-semibold text-indigo-600 hover:text-indigo-800"
+            >
+              {showAll ? 'Daha az göster' : `Tümünü gör (${rows.length})`}
+            </button>
+          ) : null}
+        </>
+      )}
+    </div>
+  );
+}
+
+function LeaderboardCard({
+  icon,
+  title,
+  figures,
+  listTitle,
+  rows
+}: {
+  icon: React.ReactNode;
+  title: string;
+  figures: [string, string][];
+  listTitle: string;
+  rows: { id: string; name: string; value: string }[];
+}) {
+  return (
+    <div className="rounded-2xl border border-slate-200/80 bg-white p-4 shadow-panel sm:p-6">
+      <h3 className="flex items-center gap-2 text-lg font-semibold text-slate-800">
+        {icon}
+        {title}
+      </h3>
+      <dl className="mt-3 flex flex-wrap gap-x-6 gap-y-2">
+        {figures.map(([label, value]) => (
+          <div key={label}>
+            <dt className="text-xs text-slate-500">{label}</dt>
+            <dd className="text-lg font-bold text-slate-800">{value}</dd>
+          </div>
+        ))}
+      </dl>
+      {rows.length > 0 ? (
+        <>
+          <p className="mt-4 text-xs font-semibold text-slate-500">{listTitle}</p>
+          <ol className="mt-1 divide-y divide-gray-100">
+            {rows.map((row, idx) => (
+              <li key={row.id} className="flex items-center justify-between gap-3 py-2 text-sm">
+                <span className="min-w-0 truncate text-slate-800">
+                  <span className="mr-2 inline-block w-4 text-slate-400">{idx + 1}</span>
+                  {row.name}
+                </span>
+                <span className="shrink-0 font-semibold text-slate-700">{row.value}</span>
+              </li>
+            ))}
+          </ol>
+        </>
       ) : null}
     </div>
   );

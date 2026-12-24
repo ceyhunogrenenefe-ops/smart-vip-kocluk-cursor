@@ -4,7 +4,8 @@ import { useApp } from '../context/AppContext';
 import { useAuth } from '../context/AuthContext';
 import { userRoleTags } from '../config/rolePermissions';
 import { apiFetch } from '../lib/session';
-import { Users, Radio, CheckCircle2, Presentation, FileText } from 'lucide-react';
+import { ActionTile, HeroButton, PanelHero, StatTile } from '../components/ui/PanelKit';
+import { Users, Radio, CheckCircle2, ListChecks, Presentation, FileText } from 'lucide-react';
 
 type ScopeStudent = {
   id: string;
@@ -73,79 +74,58 @@ export default function TeacherPanel() {
 
   return (
     <div className="space-y-6">
-      <div className="bg-gradient-to-r from-violet-600 to-indigo-600 rounded-xl p-6 text-white">
-        <h1 className="text-2xl font-bold">Öğretmen Paneli</h1>
-        <p className="text-violet-100 text-sm mt-1">
-          Atandığınız grup sınıflarındaki ve özel ders öğrencilerinizi görüntüleyin; canlı özel ders oluşturun ve
-          dersi tamamlandı olarak işaretleyin.
-        </p>
-      </div>
+      <PanelHero
+        art="teacher"
+        title="Öğretmen Paneli"
+        subtitle="Grup sınıflarınızdaki ve özel ders öğrencilerinizi görün, canlı özel ders oluşturun, biten dersi tamamlandı olarak işaretleyin."
+        actions={
+          <HeroButton primary onClick={() => navigate('/live-lessons')}>
+            <Radio className="h-4 w-4" />
+            Canlı özel ders
+          </HeroButton>
+        }
+      />
 
-      <div className="grid md:grid-cols-2 lg:grid-cols-4 gap-4">
-        <div className="bg-white border border-slate-100 rounded-xl p-4">
-          <div className="flex items-center gap-2 text-violet-600 mb-1">
-            <Users className="w-4 h-4" />
-            <span className="text-sm">Öğrencilerim</span>
-          </div>
-          <p className="text-2xl font-bold text-slate-800">{loading ? '…' : myStudents.length}</p>
-        </div>
-        <button
-          onClick={() => navigate('/live-lessons')}
-          className="bg-white border border-slate-100 rounded-xl p-4 text-left hover:bg-slate-50"
-        >
-          <div className="flex items-center gap-2 text-indigo-600 mb-1">
-            <Radio className="w-4 h-4" />
-            <span className="text-sm">Canlı özel ders</span>
-          </div>
-          <p className="text-slate-700 text-sm">Ders oluştur / haftalık plan / tekrar / çakışma kontrolü</p>
-        </button>
-        <button
-          type="button"
-          onClick={() => navigate('/yazili-hazirlik')}
-          className="bg-white border border-slate-100 rounded-xl p-4 text-left hover:bg-slate-50"
-        >
-          <div className="flex items-center gap-2 text-[#173b70] mb-1">
-            <FileText className="w-4 h-4" />
-            <span className="text-sm">Yazılıya hazırlık</span>
-          </div>
-          <p className="text-slate-700 text-sm">1. ve 2. dönem yazılıları için 3 çalışma PDF’i yükleyin</p>
-        </button>
-        <button
-          type="button"
-          onClick={() => navigate('/edu-panel')}
-          className="bg-white border border-slate-100 rounded-xl p-4 text-left hover:bg-slate-50"
-        >
-          <div className="flex items-center gap-2 text-violet-600 mb-1">
-            <Presentation className="w-4 h-4" />
-            <span className="text-sm">Ders içerik paneli</span>
-          </div>
-          <p className="text-slate-700 text-sm">HTML animasyon, ödev ve sınıf ders satırları</p>
-        </button>
-        <button
-          type="button"
+      <div className="grid gap-4 sm:grid-cols-2 lg:grid-cols-3">
+        <StatTile
+          icon={<Users className="h-5 w-5" />}
+          label="Öğrencilerim"
+          value={loading ? null : myStudents.length}
+        />
+        <ActionTile
+          icon={<CheckCircle2 className="h-5 w-5" />}
+          title="Bugünkü randevular"
+          description="Soru çözümü randevularını görüntüleyin ve oturum başlatın"
           onClick={() => navigate('/teacher-solution-appointments')}
-          className="bg-white border border-slate-100 rounded-xl p-4 text-left hover:bg-slate-50"
-        >
-          <div className="flex items-center gap-2 text-teal-600 mb-1">
-            <CheckCircle2 className="w-4 h-4" />
-            <span className="text-sm">Bugünkü Randevular</span>
-          </div>
-          <p className="text-slate-700 text-sm">Soru çözümü randevularını görüntüle ve oturum başlat</p>
-        </button>
-        <button
+        />
+        <ActionTile
+          icon={<Radio className="h-5 w-5" />}
+          title="Canlı özel ders"
+          description="Ders oluşturma, haftalık plan, tekrar ve çakışma kontrolü"
           onClick={() => navigate('/live-lessons')}
-          className="bg-white border border-slate-100 rounded-xl p-4 text-left hover:bg-slate-50"
-        >
-          <div className="flex items-center gap-2 text-emerald-600 mb-1">
-            <CheckCircle2 className="w-4 h-4" />
-            <span className="text-sm">Ders tamamlandı</span>
-          </div>
-          <p className="text-slate-700 text-sm">Liste üzerinden canlı özel dersleri tamamlandı olarak işaretleyin</p>
-        </button>
+        />
+        <ActionTile
+          icon={<ListChecks className="h-5 w-5" />}
+          title="Ders tamamlandı"
+          description="Biten canlı özel dersleri listeden tamamlandı olarak işaretleyin"
+          onClick={() => navigate('/live-lessons')}
+        />
+        <ActionTile
+          icon={<FileText className="h-5 w-5" />}
+          title="Yazılıya hazırlık"
+          description="1. ve 2. dönem yazılıları için 3 çalışma PDF’i yükleyin"
+          onClick={() => navigate('/yazili-hazirlik')}
+        />
+        <ActionTile
+          icon={<Presentation className="h-5 w-5" />}
+          title="Ders içerik paneli"
+          description="HTML animasyon, ödev ve sınıf ders satırları"
+          onClick={() => navigate('/edu-panel')}
+        />
       </div>
 
-      <div className="bg-white border border-slate-100 rounded-xl p-4">
-        <h2 className="font-semibold text-slate-800 mb-3">Öğrencilerim</h2>
+      <div className="rounded-2xl border border-slate-200/80 bg-white p-4 shadow-panel sm:p-6">
+        <h2 className="mb-3 text-lg font-semibold text-slate-900">Öğrencilerim</h2>
         {loading ? (
           <p className="text-sm text-slate-500">Yükleniyor…</p>
         ) : myStudents.length === 0 ? (
@@ -156,9 +136,14 @@ export default function TeacherPanel() {
         ) : (
           <div className="grid sm:grid-cols-2 lg:grid-cols-3 gap-2">
             {myStudents.map((s) => (
-              <div key={s.id} className="border border-slate-100 rounded-lg px-3 py-2">
-                <p className="text-sm font-medium text-slate-800">{studentDisplayName(s)}</p>
-                <p className="text-xs text-slate-500">{s.email || '-'}</p>
+              <div key={s.id} className="flex items-center gap-3 rounded-xl border border-slate-200/80 px-3 py-2.5">
+                <span className="flex h-9 w-9 shrink-0 items-center justify-center rounded-full bg-brand-50 text-sm font-bold text-brand-600">
+                  {studentDisplayName(s).charAt(0)}
+                </span>
+                <span className="min-w-0">
+                  <span className="block truncate text-sm font-medium text-slate-800">{studentDisplayName(s)}</span>
+                  <span className="block truncate text-xs text-slate-500">{s.email || '-'}</span>
+                </span>
               </div>
             ))}
           </div>

@@ -55,8 +55,8 @@ export function SidebarNavGroup({
             className={cn(
               'flex w-full min-h-[44px] items-center justify-center rounded-xl p-2.5 transition-all duration-200 ease-out touch-manipulation',
               routeIn
-                ? 'bg-blue-500/25 text-white ring-1 ring-blue-300/45 shadow-[0_0_18px_-6px_rgba(59,130,246,0.4)]'
-                : 'text-slate-300 hover:bg-white/10 hover:text-white'
+                ? 'bg-white/[0.14] text-white'
+                : 'text-brand-200 hover:bg-white/[0.08] hover:text-white'
             )}
           >
             <Icon className="h-[18px] w-[18px]" strokeWidth={1.75} />
@@ -67,9 +67,9 @@ export function SidebarNavGroup({
             side="right"
             align="start"
             sideOffset={10}
-            className="z-[200] min-w-[13.5rem] overflow-hidden rounded-xl border border-slate-500/40 bg-slate-900 p-1.5 shadow-2xl shadow-black/40 backdrop-blur-xl"
+            className="z-[200] min-w-[13.5rem] overflow-hidden rounded-xl border border-white/10 bg-brand-900 p-1.5 shadow-xl"
           >
-            <div className="px-2 py-1.5 text-[10px] font-semibold uppercase tracking-wider text-slate-400">
+            <div className="px-2 py-1.5 text-xs font-semibold text-brand-200">
               {label}
             </div>
             {items.map((it) => {
@@ -81,7 +81,7 @@ export function SidebarNavGroup({
                   onSelect={() => onNavigate(it.path)}
                   className={cn(
                     'flex cursor-pointer select-none items-center gap-2 rounded-lg px-2 py-2 text-[13px] outline-none transition-colors',
-                    active ? 'bg-blue-500/20 text-white' : 'text-slate-200 hover:bg-white/10'
+                    active ? 'bg-white/[0.14] text-white' : 'text-brand-100 hover:bg-white/10'
                   )}
                 >
                   <SubIcon className="h-4 w-4 shrink-0 opacity-80" strokeWidth={1.75} />
@@ -106,21 +106,21 @@ export function SidebarNavGroup({
           type="button"
           className={cn(
             'flex w-full min-h-[44px] items-center gap-2 rounded-xl px-3 py-2.5 text-left text-[13px] font-semibold transition-all duration-200 ease-out touch-manipulation',
-            mergedOpen ? 'bg-slate-700/55 text-white shadow-inner' : 'text-white/90 hover:bg-white/12 hover:text-white'
+            mergedOpen ? 'text-white' : 'text-brand-100 hover:bg-white/[0.08] hover:text-white'
           )}
         >
-          <Icon className="h-[18px] w-[18px] shrink-0 text-slate-200" strokeWidth={1.75} />
+          <Icon className="h-[18px] w-[18px] shrink-0 text-brand-200" strokeWidth={1.75} />
           <span className="min-w-0 flex-1 truncate">{label}</span>
           <ChevronDown
             className={cn(
-              'h-4 w-4 shrink-0 text-slate-300 transition-transform duration-300 ease-out',
+              'h-4 w-4 shrink-0 text-brand-200 transition-transform duration-300 ease-out',
               mergedOpen && 'rotate-180'
             )}
           />
         </button>
       </Collapsible.Trigger>
       <Collapsible.Content className="overflow-hidden data-[state=closed]:animate-collapsible-up data-[state=open]:animate-collapsible-down">
-        <div className="mx-0.5 rounded-xl bg-slate-950/45 py-1 ring-1 ring-white/[0.06]">
+        <div className="mx-0.5 rounded-xl bg-black/20 py-1">
         <ul className="space-y-0.5 px-0.5 pb-1 pt-0.5">
           {items.map((it) => {
             const active = pathnameAndSearchMatchNavItem(pathname, search, it.path, itemMatchExact);
@@ -131,14 +131,13 @@ export function SidebarNavGroup({
                   type="button"
                   onClick={() => onNavigate(it.path)}
                   className={cn(
-                    'group flex w-full min-h-[40px] items-center gap-2 rounded-lg py-2 pl-5 pr-3 text-left text-[13px] font-medium transition-all duration-200 ease-out touch-manipulation',
+                    'group relative flex w-full min-h-[40px] items-center gap-2 rounded-lg py-2 pl-5 pr-3 text-left text-[13px] font-medium transition-all duration-200 ease-out touch-manipulation',
                     active
-                      ? 'bg-blue-500/20 text-white shadow-[0_0_18px_-8px_rgba(59,130,246,0.4)] ring-1 ring-blue-300/35'
-                      : 'text-slate-100/95 hover:bg-white/12 hover:text-white'
+                      ? 'bg-white/[0.14] text-white before:absolute before:inset-y-2 before:left-0 before:w-1 before:rounded-r-full before:bg-vipred-500'
+                      : 'text-brand-100 hover:bg-white/[0.08] hover:text-white'
                   )}
                 >
-                  <span className="h-1 w-1 shrink-0 rounded-full bg-current opacity-35 group-hover:opacity-60" />
-                  <SubIcon className="h-3.5 w-3.5 shrink-0 opacity-70" strokeWidth={1.75} />
+                  <SubIcon className="h-4 w-4 shrink-0 opacity-80" strokeWidth={1.75} />
                   <span className="min-w-0 flex-1 truncate">{it.label}</span>
                 </button>
               </li>

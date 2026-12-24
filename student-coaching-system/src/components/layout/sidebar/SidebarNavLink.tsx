@@ -25,17 +25,17 @@ export function SidebarNavLink({
       onClick={onNavigate}
       title={collapsed ? label : undefined}
       className={cn(
-        'group flex w-full min-h-[44px] items-center gap-3 rounded-xl px-3 py-2.5 text-left text-[13px] font-medium leading-snug transition-all duration-200 ease-out touch-manipulation',
-        indent && 'ml-2 border-l border-slate-500/35 pl-4',
+        'group relative flex w-full min-h-[44px] items-center gap-3 rounded-xl px-3 py-2.5 text-left text-[13px] font-medium leading-snug transition-all duration-200 ease-out touch-manipulation',
+        indent && 'ml-2 border-l border-white/15 pl-4',
         active
-          ? 'bg-blue-500/20 text-white shadow-[0_0_24px_-8px_rgba(59,130,246,0.45)] ring-1 ring-blue-300/40'
-          : 'text-white/90 hover:bg-white/12 hover:text-white hover:shadow-[inset_0_1px_0_0_rgba(255,255,255,0.1)]'
+          ? 'bg-white/[0.14] text-white before:absolute before:inset-y-2.5 before:left-0 before:w-1 before:rounded-r-full before:bg-vipred-500'
+          : 'text-brand-100 hover:bg-white/[0.08] hover:text-white'
       )}
     >
       <Icon
         className={cn(
           'h-[18px] w-[18px] shrink-0 transition-transform duration-200 ease-out',
-          active ? 'text-blue-100' : 'text-slate-200 group-hover:scale-[1.04] group-hover:text-white'
+          active ? 'text-white' : 'text-brand-200 group-hover:text-white'
         )}
         strokeWidth={1.75}
       />

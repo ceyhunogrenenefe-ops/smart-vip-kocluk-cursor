@@ -144,7 +144,7 @@ export default function TopBar({ onMenuClick, drawerOpen = false, hideMenuButton
   return (
     <header
       className={cn(
-        'z-30 flex shrink-0 items-center justify-between gap-2 border-b border-gray-200 bg-white px-3 shadow-sm backdrop-blur-md supports-[backdrop-filter]:bg-white/92 sm:gap-4 sm:px-5 lg:flex-shrink-0 lg:px-6 pt-safe',
+        'z-30 flex shrink-0 items-center justify-between gap-2 border-b border-slate-200/80 bg-white px-3 backdrop-blur-md supports-[backdrop-filter]:bg-white/92 sm:gap-4 sm:px-5 lg:flex-shrink-0 lg:px-6 pt-safe',
         mobileAppShell ? 'min-h-12 py-1.5' : 'min-h-14 py-2 sm:py-0 lg:min-h-16',
         'max-lg:sticky max-lg:top-0',
         drawerOpen && 'max-lg:z-0 max-lg:shadow-none'
@@ -164,7 +164,7 @@ export default function TopBar({ onMenuClick, drawerOpen = false, hideMenuButton
         ) : null}
 
         <div className="min-w-0 flex-1">
-          <h1 className="truncate text-base font-bold leading-tight text-slate-800 sm:text-lg lg:text-xl">
+          <h1 className="truncate text-base font-bold leading-tight text-brand-900 sm:text-lg lg:text-xl">
             {getPageTitle()}
           </h1>
           {!mobileAppShell ? (
@@ -206,7 +206,7 @@ export default function TopBar({ onMenuClick, drawerOpen = false, hideMenuButton
             className={cn(
               'flex min-h-[44px] min-w-[44px] touch-manipulation items-center justify-center rounded-lg transition-colors hover:bg-gray-100 active:bg-gray-200',
               location.pathname.startsWith('/kitap-magazasi') || location.pathname.startsWith('/sepet')
-                ? 'text-orange-600'
+                ? 'text-vipred-600'
                 : 'text-gray-600'
             )}
           >
@@ -224,7 +224,7 @@ export default function TopBar({ onMenuClick, drawerOpen = false, hideMenuButton
               onClick={() => setShowUserMenu(!showUserMenu)}
               className="flex touch-manipulation items-center gap-2 rounded-lg px-2 py-1.5 transition-colors hover:bg-gray-100 sm:gap-3 sm:px-3 sm:py-2 min-h-[44px]"
             >
-              <div className="w-8 h-8 bg-gradient-to-br from-blue-500 to-blue-600 rounded-full flex items-center justify-center text-white font-bold text-sm">
+              <div className="w-8 h-8 bg-brand-600 rounded-full flex items-center justify-center text-white font-bold text-sm">
                 {user.name.charAt(0)}
               </div>
               <div className="hidden md:block text-left">

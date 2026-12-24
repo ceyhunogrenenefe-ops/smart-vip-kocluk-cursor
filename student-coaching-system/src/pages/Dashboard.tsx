@@ -6,20 +6,15 @@ import { DashboardStatsSkeleton } from '../components/ui/ScoresLoadingPlaceholde
 import {
   GraduationCap,
   Users,
-  TrendingUp,
   Target,
-  CheckCircle,
-  XCircle,
-  Clock,
   Award,
-  ArrowUpRight,
-  ArrowDownRight,
   Calendar,
   BookOpen,
   BarChart3,
   MessageCircle
 } from 'lucide-react';
 import { BarChart, Bar, XAxis, YAxis, CartesianGrid, Tooltip, ResponsiveContainer, LineChart, Line, PieChart, Pie, Cell } from 'recharts';
+import { ActionTile, HeroButton, PanelHero, StatTile } from '../components/ui/PanelKit';
 import { CLASS_LEVELS, formatClassLevelLabel } from '../types';
 import { DailyReportTrackingPanel } from '../components/dashboard/DailyReportTrackingPanel';
 import { fetchStudentActivity, type StudentActivityPeriod } from '../lib/studentActivityApi';
@@ -132,117 +127,69 @@ export default function Dashboard() {
     [students.length, coaches.length, weeklyEntries.length]
   );
 
-  const statCards = [
-    {
-      title: 'Toplam Öğrenci',
-      value: totalStats.students,
-      icon: GraduationCap,
-      color: 'from-blue-500 to-blue-600',
-      trend: '+12%',
-      trendUp: true,
-      onClick: () => navigate('/students'),
-    },
-    {
-      title: 'Toplam Koç',
-      value: totalStats.coaches,
-      icon: Users,
-      color: 'from-purple-500 to-purple-600',
-      trend: '+3%',
-      trendUp: true,
-      onClick: () => navigate('/coaches'),
-    },
-    {
-      title: 'Gerçekleşme Oranı',
-      value: `%${realizationRate}`,
-      icon: Target,
-      color: 'from-orange-500 to-orange-600',
-      trend: realizationRate >= 80 ? '+5%' : '-8%',
-      trendUp: realizationRate >= 80,
-    },
-    {
-      title: 'Başarı Oranı',
-      value: `%${successRate}`,
-      icon: Award,
-      color: 'from-green-500 to-green-600',
-      trend: successRate >= 70 ? '+3%' : '-5%',
-      trendUp: successRate >= 70,
-    },
-  ];
-
   return (
     <div className="space-y-6">
-      {/* Hoşgeldin Banner */}
-      <div className="bg-gradient-to-r from-slate-800 via-slate-700 to-slate-800 rounded-2xl p-6 text-white">
-        <div className="flex items-center justify-between">
-          <div>
-            <h2 className="text-2xl font-bold mb-2">Hoş Geldiniz!</h2>
-            <p className="text-slate-300">
-              {institution.name} - Öğrenci Koçluk ve Takip Sistemi
-            </p>
-            <p className="text-sm text-slate-400 mt-2">
+      {/* Karşılama */}
+      <PanelHero
+        art="admin"
+        title="Hoş geldiniz"
+        subtitle={
+          <>
+            {institution.name} · Öğrenci koçluk ve takip sistemi
+            <span className="block">
               {new Date().toLocaleDateString('tr-TR', {
                 weekday: 'long',
                 year: 'numeric',
                 month: 'long',
                 day: 'numeric'
               })}
-            </p>
-          </div>
-          <div className="hidden md:flex items-center gap-4">
-            <button
-              onClick={() => navigate('/weekly-planner')}
-              className="px-4 py-2 bg-white/10 rounded-lg hover:bg-white/20 transition-colors flex items-center gap-2"
-            >
-              <Calendar className="w-4 h-4" />
+            </span>
+          </>
+        }
+        actions={
+          <>
+            <HeroButton primary onClick={() => navigate('/reports')}>
+              <BarChart3 className="h-4 w-4" />
+              Rapor oluştur
+            </HeroButton>
+            <HeroButton onClick={() => navigate('/weekly-planner')}>
+              <Calendar className="h-4 w-4" />
               Haftalık plan
-            </button>
-            <button
-              onClick={() => navigate('/reports')}
-              className="px-4 py-2 bg-red-500 rounded-lg hover:bg-red-600 transition-colors flex items-center gap-2"
-            >
-              <BarChart3 className="w-4 h-4" />
-              Rapor Oluştur
-            </button>
-          </div>
-        </div>
-      </div>
+            </HeroButton>
+          </>
+        }
+      />
 
-      {/* İstatistik Kartları */}
+      {/* Özet sayılar */}
       {appDataLoading ? (
         <DashboardStatsSkeleton />
       ) : (
-      <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-4 gap-6">
-        {statCards.map((card, index) => {
-          const Icon = card.icon;
-          return (
-            <div
-              key={index}
-              onClick={card.onClick}
-              className={`bg-white rounded-xl shadow-sm border border-gray-100 p-6 cursor-pointer hover:shadow-md transition-shadow ${
-                card.onClick ? '' : 'cursor-default'
-              }`}
-            >
-              <div className="flex items-center justify-between mb-4">
-                <div className={`w-12 h-12 rounded-xl bg-gradient-to-br ${card.color} flex items-center justify-center`}>
-                  <Icon className="w-6 h-6 text-white" />
-                </div>
-                <div className={`flex items-center gap-1 text-sm font-medium ${
-                  card.trendUp ? 'text-green-600' : 'text-red-600'
-                }`}>
-                  {card.trendUp ? (
-                    <ArrowUpRight className="w-4 h-4" />
-                  ) : (
-                    <ArrowDownRight className="w-4 h-4" />
-                  )}
-                  {card.trend}
-                </div>
-              </div>
-              <h3 className="text-3xl font-bold text-slate-800">{card.value}</h3>
-              <p className="text-gray-500 text-sm mt-1">{card.title}</p>
-            </div>
-          );
-        })}
-      </div>
+        <div className="grid grid-cols-1 gap-4 sm:grid-cols-2 lg:grid-cols-4">
+          <StatTile
+            icon={<GraduationCap className="h-5 w-5" />}
+            label="Toplam öğrenci"
+            value={totalStats.students}
+            onClick={() => navigate('/students')}
+          />
+          <StatTile
+            icon={<Users className="h-5 w-5" />}
+            label="Toplam koç"
+            value={totalStats.coaches}
+            onClick={() => navigate('/coaches')}
+          />
+          <StatTile
+            icon={<Target className="h-5 w-5" />}
+            label="Hedefe ulaşma"
+            value={`%${realizationRate}`}
+            note={`${weeklyStats.totalSolved.toLocaleString('tr-TR')} çözülen / ${weeklyStats.totalTarget.toLocaleString('tr-TR')} hedef`}
+          />
+          <StatTile
+            icon={<Award className="h-5 w-5" />}
+            label="Doğruluk"
+            value={`%${successRate}`}
+            note={`${weeklyStats.totalCorrect.toLocaleString('tr-TR')} doğru · ${weeklyStats.totalWrong.toLocaleString('tr-TR')} yanlış · ${weeklyStats.totalBlank.toLocaleString('tr-TR')} boş`}
+          />
+        </div>
       )}
 
       <DailyReportTrackingPanel
@@ -254,58 +201,10 @@ export default function Dashboard() {
         showActivityScopeFilter
       />
 
-      {/* Hızlı İstatistikler */}
-      <div className="grid grid-cols-1 md:grid-cols-4 gap-4">
-        <div className="bg-white rounded-xl shadow-sm border border-gray-100 p-4">
-          <div className="flex items-center gap-3">
-            <div className="w-10 h-10 rounded-lg bg-green-100 flex items-center justify-center">
-              <CheckCircle className="w-5 h-5 text-green-600" />
-            </div>
-            <div>
-              <p className="text-2xl font-bold text-slate-800">{weeklyStats.totalCorrect}</p>
-              <p className="text-sm text-gray-500">Doğru Sayısı</p>
-            </div>
-          </div>
-        </div>
-        <div className="bg-white rounded-xl shadow-sm border border-gray-100 p-4">
-          <div className="flex items-center gap-3">
-            <div className="w-10 h-10 rounded-lg bg-red-100 flex items-center justify-center">
-              <XCircle className="w-5 h-5 text-red-600" />
-            </div>
-            <div>
-              <p className="text-2xl font-bold text-slate-800">{weeklyStats.totalWrong}</p>
-              <p className="text-sm text-gray-500">Yanlış Sayısı</p>
-            </div>
-          </div>
-        </div>
-        <div className="bg-white rounded-xl shadow-sm border border-gray-100 p-4">
-          <div className="flex items-center gap-3">
-            <div className="w-10 h-10 rounded-lg bg-gray-100 flex items-center justify-center">
-              <Clock className="w-5 h-5 text-gray-600" />
-            </div>
-            <div>
-              <p className="text-2xl font-bold text-slate-800">{weeklyStats.totalBlank}</p>
-              <p className="text-sm text-gray-500">Boş Sayısı</p>
-            </div>
-          </div>
-        </div>
-        <div className="bg-white rounded-xl shadow-sm border border-gray-100 p-4">
-          <div className="flex items-center gap-3">
-            <div className="w-10 h-10 rounded-lg bg-blue-100 flex items-center justify-center">
-              <Target className="w-5 h-5 text-blue-600" />
-            </div>
-            <div>
-              <p className="text-2xl font-bold text-slate-800">{weeklyStats.totalSolved}/{weeklyStats.totalTarget}</p>
-              <p className="text-sm text-gray-500">Hedef/Çözülen</p>
-            </div>
-          </div>
-        </div>
-      </div>
-
       {/* Grafikler */}
       <div className="grid grid-cols-1 lg:grid-cols-2 gap-6">
         {/* Ders Bazlı Başarı */}
-        <div className="bg-white rounded-xl shadow-sm border border-gray-100 p-6">
+        <div className="bg-white rounded-2xl shadow-panel border border-slate-200/80 p-6">
           <h3 className="text-lg font-semibold text-slate-800 mb-4">Ders Bazlı Başarı (%)</h3>
           <div className="h-64">
             <ResponsiveContainer width="100%" height="100%">
@@ -316,14 +215,14 @@ export default function Dashboard() {
                 <Tooltip
                   contentStyle={{ borderRadius: 8, border: 'none', boxShadow: '0 4px 6px -1px rgb(0 0 0 / 0.1)' }}
                 />
-                <Bar dataKey="başarı" fill="#3B82F6" radius={[4, 4, 0, 0]} />
+                <Bar dataKey="başarı" fill="#003399" radius={[4, 4, 0, 0]} />
               </BarChart>
             </ResponsiveContainer>
           </div>
         </div>
 
         {/* Günlük Performans */}
-        <div className="bg-white rounded-xl shadow-sm border border-gray-100 p-6">
+        <div className="bg-white rounded-2xl shadow-panel border border-slate-200/80 p-6">
           <h3 className="text-lg font-semibold text-slate-800 mb-4">Günlük Performans</h3>
           <div className="h-64">
             <ResponsiveContainer width="100%" height="100%">
@@ -352,7 +251,7 @@ export default function Dashboard() {
         </div>
 
         {/* Doğru/Yanlış Dağılımı */}
-        <div className="bg-white rounded-xl shadow-sm border border-gray-100 p-6">
+        <div className="bg-white rounded-2xl shadow-panel border border-slate-200/80 p-6">
           <h3 className="text-lg font-semibold text-slate-800 mb-4">Doğru/Yanlış/Boş Dağılımı</h3>
           <div className="h-64 flex items-center">
             <ResponsiveContainer width="100%" height="100%">
@@ -386,7 +285,7 @@ export default function Dashboard() {
         </div>
 
         {/* Sınıf Bazlı Dağılım */}
-        <div className="bg-white rounded-xl shadow-sm border border-gray-100 p-6">
+        <div className="bg-white rounded-2xl shadow-panel border border-slate-200/80 p-6">
           <h3 className="text-lg font-semibold text-slate-800 mb-4">Sınıf Bazlı Öğrenci Dağılımı</h3>
           <div className="h-64">
             <ResponsiveContainer width="100%" height="100%">
@@ -397,7 +296,7 @@ export default function Dashboard() {
                 <Tooltip
                   contentStyle={{ borderRadius: 8, border: 'none', boxShadow: '0 4px 6px -1px rgb(0 0 0 / 0.1)' }}
                 />
-                <Bar dataKey="öğrenci" fill="#8B5CF6" radius={[4, 4, 0, 0]} />
+                <Bar dataKey="öğrenci" fill="#4F78D3" radius={[4, 4, 0, 0]} />
               </BarChart>
             </ResponsiveContainer>
           </div>
@@ -405,7 +304,7 @@ export default function Dashboard() {
       </div>
 
       {/* En Başarılı Öğrenciler */}
-      <div className="bg-white rounded-xl shadow-sm border border-gray-100 p-6">
+      <div className="bg-white rounded-2xl shadow-panel border border-slate-200/80 p-6">
         <div className="flex items-center justify-between mb-4">
           <h3 className="text-lg font-semibold text-slate-800">En Başarılı Öğrenciler</h3>
           <button
@@ -419,12 +318,12 @@ export default function Dashboard() {
           {topStudents.map((student, index) => (
             <div
               key={student.id}
-              className="bg-gradient-to-br from-gray-50 to-gray-100 rounded-xl p-4 hover:shadow-md transition-shadow cursor-pointer"
+              className="rounded-xl border border-slate-200/80 bg-slate-50/60 p-4 cursor-pointer transition-colors hover:border-brand-300"
               onClick={() => navigate(`/students/${student.id}`)}
             >
               <div className="flex items-center gap-3 mb-3">
                 <div className={`w-10 h-10 rounded-full flex items-center justify-center text-white font-bold ${
-                  index === 0 ? 'bg-yellow-500' : index === 1 ? 'bg-gray-400' : index === 2 ? 'bg-amber-600' : 'bg-blue-500'
+                  index === 0 ? 'bg-vipred-600' : 'bg-brand-600'
                 }`}>
                   {index + 1}
                 </div>
@@ -444,44 +343,28 @@ export default function Dashboard() {
         </div>
       </div>
 
-      {/* Hızlı İşlemler */}
-      <div className="grid grid-cols-2 md:grid-cols-4 gap-4">
-        <button
+      {/* Hızlı işlemler */}
+      <div className="grid gap-4 sm:grid-cols-2 lg:grid-cols-4">
+        <ActionTile
+          icon={<GraduationCap className="h-5 w-5" />}
+          title="Öğrenci ekle"
           onClick={() => navigate('/students')}
-          className="bg-white rounded-xl shadow-sm border border-gray-100 p-4 hover:shadow-md transition-shadow flex items-center gap-3"
-        >
-          <div className="w-10 h-10 rounded-lg bg-blue-100 flex items-center justify-center">
-            <GraduationCap className="w-5 h-5 text-blue-600" />
-          </div>
-          <span className="font-medium text-slate-800">Öğrenci Ekle</span>
-        </button>
-        <button
+        />
+        <ActionTile
+          icon={<Users className="h-5 w-5" />}
+          title="Öğretmen ekle"
           onClick={() => navigate('/coaches')}
-          className="bg-white rounded-xl shadow-sm border border-gray-100 p-4 hover:shadow-md transition-shadow flex items-center gap-3"
-        >
-          <div className="w-10 h-10 rounded-lg bg-purple-100 flex items-center justify-center">
-            <Users className="w-5 h-5 text-purple-600" />
-          </div>
-          <span className="font-medium text-slate-800">Öğretmen Ekle</span>
-        </button>
-        <button
+        />
+        <ActionTile
+          icon={<BookOpen className="h-5 w-5" />}
+          title="Haftalık plan"
           onClick={() => navigate('/weekly-planner')}
-          className="bg-white rounded-xl shadow-sm border border-gray-100 p-4 hover:shadow-md transition-shadow flex items-center gap-3"
-        >
-          <div className="w-10 h-10 rounded-lg bg-green-100 flex items-center justify-center">
-            <BookOpen className="w-5 h-5 text-green-600" />
-          </div>
-          <span className="font-medium text-slate-800">Haftalık plan</span>
-        </button>
-        <button
+        />
+        <ActionTile
+          icon={<MessageCircle className="h-5 w-5" />}
+          title="WhatsApp"
           onClick={() => navigate('/whatsapp')}
-          className="bg-white rounded-xl shadow-sm border border-gray-100 p-4 hover:shadow-md transition-shadow flex items-center gap-3"
-        >
-          <div className="w-10 h-10 rounded-lg bg-green-500 flex items-center justify-center">
-            <MessageCircle className="w-5 h-5 text-white" />
-          </div>
-          <span className="font-medium text-slate-800">WhatsApp</span>
-        </button>
+        />
       </div>
     </div>
   );

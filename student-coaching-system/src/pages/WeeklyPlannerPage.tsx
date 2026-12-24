@@ -101,27 +101,17 @@ export default function WeeklyPlannerPage() {
       )}
     >
       {!mobileAppShell ? (
-      <div
-        className={cn(
-          'relative overflow-hidden rounded-2xl border p-4 sm:p-8 shadow-sm',
-          isStudentUi
-            ? 'border-indigo-200/80 bg-gradient-to-br from-indigo-50 via-white to-violet-50 dark:from-indigo-950/40 dark:via-slate-900 dark:to-violet-950/30 dark:border-indigo-900/50'
-            : 'border-slate-200/90 bg-gradient-to-br from-slate-50 via-white to-slate-50 dark:from-slate-900 dark:via-slate-900 dark:to-slate-950 dark:border-slate-700'
-        )}
-      >
-        <div
-          className="pointer-events-none absolute -right-16 -top-16 h-48 w-48 rounded-full bg-gradient-to-br from-indigo-400/15 to-violet-400/10 blur-2xl dark:from-indigo-500/10 dark:to-violet-500/5"
-          aria-hidden
-        />
+      <div className="relative overflow-hidden rounded-2xl bg-gradient-to-br from-brand-700 via-brand-600 to-brand-800 p-4 pl-6 shadow-panel sm:p-7 sm:pl-9">
+        <span aria-hidden className="absolute inset-y-0 left-0 w-1.5 bg-vipred-600" />
         <div className="relative flex flex-col gap-5 sm:flex-row sm:items-end sm:justify-between">
           <div className="max-w-2xl">
-            <p className="text-xs font-semibold uppercase tracking-wider text-indigo-600/90 dark:text-indigo-400/90">
+            <p className="text-sm font-medium text-brand-200">
               {isStudentUi ? 'Çalışma merkezin' : 'Planlama'}
             </p>
-            <h2 className="mt-1 text-xl font-bold tracking-tight text-slate-900 dark:text-slate-50 sm:text-3xl">
+            <h2 className="mt-1 text-xl font-bold tracking-tight text-white sm:text-2xl">
               {isStudentUi ? 'Haftalık çalışma planın' : 'Öğrenci haftalık planı'}
             </h2>
-            <p className="mt-2 hidden text-sm leading-relaxed text-slate-600 dark:text-slate-400 sm:block">
+            <p className="mt-2 hidden text-sm leading-relaxed text-brand-100 sm:block">
               {isStudentUi
                 ? selfCoachingMode
                   ? 'Koçun olmasa da haftalık hedeflerini buradan belirleyebilir, takvimine görev ekleyip çalışmanı kaydedebilirsin. Küçük adımlarla ilerlemeni takip et.'

@@ -107,7 +107,7 @@ export default function Layout({ children }: LayoutProps) {
 
         <div
           className={cn(
-            'mobile-scroll-port fixed inset-0 z-0 bg-slate-50',
+            'mobile-scroll-port fixed inset-0 z-0 bg-[#f4f6fb]',
             mobileAppShell && 'mobile-app-scroll-port student-mobile-scroll-port'
           )}
         >
@@ -132,7 +132,7 @@ export default function Layout({ children }: LayoutProps) {
   }
 
   return (
-    <div className="flex h-[100dvh] max-h-[100dvh] min-h-0 overflow-hidden bg-slate-50">
+    <div className="flex h-[100dvh] max-h-[100dvh] min-h-0 overflow-hidden bg-[#f4f6fb]">
       {!mobileAppShell ? (
         <Sidebar
           mobileOpen={mobileDrawerOpen}
@@ -145,7 +145,7 @@ export default function Layout({ children }: LayoutProps) {
       <div
         data-app-content-col
         className={cn(
-          'relative z-10 flex h-full min-h-0 w-full min-w-0 flex-col bg-slate-50 transition-[padding] duration-300',
+          'relative z-10 flex h-full min-h-0 w-full min-w-0 flex-col bg-[#f4f6fb] transition-[padding] duration-300',
           !mobileAppShell && (desktopWide ? 'lg:pl-64' : 'lg:pl-[4.5rem]')
         )}
       >

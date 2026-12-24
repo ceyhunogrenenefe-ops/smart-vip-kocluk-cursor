@@ -140,11 +140,10 @@ export default function Sidebar({
           ? 'max-lg:z-[160] max-lg:flex'
           : 'max-lg:hidden',
         'lg:fixed lg:inset-y-0 lg:left-0 lg:z-40 lg:flex',
-        'border-r border-slate-400/25 text-white',
-        'bg-gradient-to-b from-slate-800 via-slate-800 to-slate-950',
-        '[box-shadow:inset_1px_0_0_0_rgba(255,255,255,0.045)]',
-        'shadow-[4px_0_32px_-12px_rgba(15,23,42,0.45)] transition-[width,transform] duration-300 ease-out',
-        'max-lg:border-r-2 max-lg:border-slate-700/60 max-lg:rounded-r-3xl max-lg:shadow-[12px_0_48px_-8px_rgba(0,0,0,0.55)]',
+        'text-white',
+        'bg-gradient-to-b from-brand-800 to-brand-950',
+        'transition-[width,transform] duration-300 ease-out',
+        'max-lg:rounded-r-3xl max-lg:shadow-[12px_0_48px_-8px_rgba(0,0,0,0.55)]',
         mobileOpen ? 'max-lg:translate-x-0' : 'max-lg:-translate-x-full',
         'max-lg:w-[min(19.5rem,calc(100vw-1rem))]',
         desktopWide ? 'lg:w-64' : 'lg:w-[72px]'
@@ -153,7 +152,7 @@ export default function Sidebar({
       {/* Logo */}
       <div
         className={cn(
-          'flex h-14 flex-shrink-0 items-center border-b border-slate-500/40 bg-slate-950/35 px-3 backdrop-blur-md transition-all duration-300 max-lg:bg-slate-950/55 max-lg:border-slate-600/50',
+          'flex h-14 flex-shrink-0 items-center border-b border-white/10 px-3 transition-all duration-300 lg:h-16',
           railCollapsed && isLg && 'lg:justify-center lg:px-2'
         )}
       >
@@ -161,25 +160,25 @@ export default function Sidebar({
           <img
             src={institution.logo}
             alt=""
-            className="h-9 w-9 shrink-0 rounded-lg bg-slate-100 object-contain p-0.5 ring-2 ring-slate-600/40 shadow-md"
+            className="h-9 w-9 shrink-0 rounded-lg bg-white object-contain p-0.5"
           />
         ) : (
           <BrandLogo
             variant="mark"
-            className="h-9 w-9 shrink-0 rounded-lg ring-2 ring-slate-600/40 shadow-md"
+            className="h-9 w-9 shrink-0 rounded-lg"
           />
         )}
         {(!railCollapsed || !isLg) && (
           <div className="ml-2.5 min-w-0 flex-1 max-lg:block lg:block">
             <p className="truncate text-sm font-semibold tracking-tight text-white">{institution.name}</p>
-            <p className="truncate text-[10px] font-medium uppercase tracking-wider text-slate-300/90">
+            <p className="truncate text-xs text-brand-200">
               Ders &amp; Koçluk
             </p>
           </div>
         )}
       </div>
 
-      <nav className="flex min-h-0 flex-1 flex-col gap-0.5 overflow-y-auto overflow-x-hidden px-2 py-3">
+      <nav className="flex min-h-0 flex-1 flex-col gap-0.5 overflow-y-auto overflow-x-hidden px-2 py-3 [scrollbar-color:rgb(255_255_255/0.25)_transparent] [scrollbar-width:thin]">
         {isStudentOnlyNav ? (
           <>
             <SidebarNavGroup
@@ -275,7 +274,7 @@ export default function Sidebar({
 
         {hasGroupedSection ? (
           <>
-            <div className="my-2 h-px bg-gradient-to-r from-transparent via-slate-400/35 to-transparent" />
+            <div className="my-2 h-px bg-white/10" />
             {nav.academicCenter ? (
               <SidebarNavLink
                 label={nav.academicCenter.label}
@@ -359,19 +358,19 @@ export default function Sidebar({
 
         {restNav.length > 0 ? (
           <>
-            <div className="my-2 h-px bg-gradient-to-r from-transparent via-slate-400/35 to-transparent" />
+            <div className="my-2 h-px bg-white/10" />
             <div className="flex flex-col gap-0.5">{restNav.map(renderRestLink)}</div>
           </>
         ) : null}
       </nav>
 
       {/* Desktop: geniş / dar */}
-      <div className="hidden flex-shrink-0 border-t border-slate-500/30 p-2 lg:block">
+      <div className="hidden flex-shrink-0 border-t border-white/10 p-2 lg:block">
         <button
           type="button"
           onClick={() => persistWide(!desktopWide)}
           title={desktopWide ? 'Menüyü daralt' : 'Menüyü genişlet'}
-          className="flex min-h-[44px] w-full touch-manipulation items-center justify-center gap-2 rounded-xl py-2.5 text-slate-300 transition-all duration-200 hover:bg-white/10 hover:text-white"
+          className="flex min-h-[44px] w-full touch-manipulation items-center justify-center gap-2 rounded-xl py-2.5 text-brand-200 transition-colors duration-200 hover:bg-white/10 hover:text-white"
         >
           {desktopWide ? (
             <ChevronLeft className="h-5 w-5" strokeWidth={1.75} />

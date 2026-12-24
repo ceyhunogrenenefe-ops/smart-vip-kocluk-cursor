@@ -25,6 +25,10 @@ type Props = {
   coachId?: string;
   /** Yönetici: aktiflik filtresi UI */
   showActivityScopeFilter?: boolean;
+  /** Veriler gelene kadar kimse «Doldurmadı» gösterilmez */
+  loading?: boolean;
+  /** Tabloda ilk açılışta görünen satır sayısı; kalanı «Tümünü gör» ile açılır */
+  initialRowLimit?: number;
 };
 
 type FilterMode = 'all' | 'filled' | 'missing';
@@ -37,7 +41,9 @@ export function DailyReportTrackingPanel({
   subtitle = 'Hangi öğrenciler seçili günde rapor doldurdu?',
   periodsByStudent,
   coachId,
-  showActivityScopeFilter = false
+  showActivityScopeFilter = false,
+  loading = false,
+  initialRowLimit
 }: Props) {
   const navigate = useNavigate();
   const todayYmd = getIstanbulDateString();
@@ -45,6 +51,7 @@ export function DailyReportTrackingPanel({
   const [filter, setFilter] = useState<FilterMode>('all');
   const [activityScope, setActivityScope] = useState<ActivityScope>('active_on_date');
   const [search, setSearch] = useState('');
+  const [showAllRows, setShowAllRows] = useState(false);
 
   const scopedStudents = useMemo(() => {
     if (!periodsByStudent) return students;
@@ -130,9 +137,30 @@ export function DailyReportTrackingPanel({
   };
 
   const isToday = selectedDate === todayYmd;
+  // Arama yapılırken sonuçlar kısaltılmaz.
+  const visibleRows =
+    initialRowLimit && !showAllRows && !search.trim() ? rows.slice(0, initialRowLimit) : rows;
+
+  if (loading) {
+    return (
+      <div className="rounded-2xl border border-slate-200/80 bg-white p-4 shadow-panel sm:p-6" aria-busy="true">
+        <div className="flex items-center gap-2">
+          <ClipboardList className="h-5 w-5 text-indigo-600" />
+          <h3 className="text-lg font-semibold text-slate-800">{title}</h3>
+        </div>
+        <p className="mt-1 text-sm text-gray-500">Raporlar yükleniyor…</p>
+        <div className="mt-4 animate-pulse space-y-3">
+          <div className="h-16 rounded-xl bg-slate-100" />
+          {Array.from({ length: 4 }).map((_, i) => (
+            <div key={i} className="h-9 rounded-lg bg-slate-100" />
+          ))}
+        </div>
+      </div>
+    );
+  }
 
   return (
-    <div className="bg-white rounded-xl shadow-sm border border-gray-100 overflow-hidden">
+    <div className="bg-white rounded-2xl shadow-panel border border-slate-200/80 overflow-hidden">
       <div className="border-b border-gray-100 px-4 py-4 sm:px-6">
         <div className="flex flex-col gap-3 sm:flex-row sm:items-start sm:justify-between">
           <div>
@@ -308,7 +336,7 @@ export function DailyReportTrackingPanel({
               </tr>
             </thead>
             <tbody className="divide-y divide-gray-100">
-              {rows.map(({ student, status }) => (
+              {visibleRows.map(({ student, status }) => (
                 <tr key={student.id} className="hover:bg-gray-50/80">
                   <td className="px-4 py-3 font-medium text-slate-800 sm:px-6">{student.name}</td>
                   <td className="px-4 py-3 text-gray-600">
@@ -360,6 +388,15 @@ export function DailyReportTrackingPanel({
               ))}
             </tbody>
           </table>
+          {initialRowLimit && rows.length > initialRowLimit && !search.trim() ? (
+            <button
+              type="button"
+              onClick={() => setShowAllRows((v) => !v)}
+              className="w-full border-t border-gray-100 px-4 py-3 text-sm font-semibold text-indigo-600 hover:bg-gray-50"
+            >
+              {showAllRows ? 'Daha az göster' : `Tümünü gör (${rows.length})`}
+            </button>
+          ) : null}
         </div>
       )}
     </div>

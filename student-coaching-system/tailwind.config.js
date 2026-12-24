@@ -1,3 +1,12 @@
+/**
+ * Bu dört renk index.css içindeki değişkenlerden gelir: genel sayfalarda Tailwind'in
+ * kendi değerleri, panel içinde (html.app-shell / html.mobile-app-viewport) logo renkleri.
+ */
+const panelRamp = (name) =>
+	Object.fromEntries(
+		[50, 100, 200, 300, 400, 500, 600, 700, 800, 900, 950].map((k) => [k, `rgb(var(--c-${name}-${k}) / <alpha-value>)`])
+	);
+
 /** @type {import('tailwindcss').Config} */
 module.exports = {
 	darkMode: ['class'],
@@ -17,6 +26,13 @@ module.exports = {
 		},
 		extend: {
 			colors: {
+				blue: panelRamp('blue'),
+				indigo: panelRamp('indigo'),
+				violet: panelRamp('violet'),
+				purple: panelRamp('purple'),
+				/** Logo laciverti ve kırmızısı */
+				brand: { 50: '#eef3fc', 100: '#dae4f8', 200: '#b7caf1', 300: '#86a4e5', 400: '#4f78d3', 500: '#1f52bc', 600: '#003399', 700: '#002b80', 800: '#022368', 900: '#061d52', 950: '#031236' },
+				vipred: { 50: '#fef1f1', 100: '#fde0e1', 500: '#ef2f36', 600: '#e2121a', 700: '#bc0d14' },
 				border: 'hsl(var(--border))',
 				input: 'hsl(var(--input))',
 				ring: 'hsl(var(--ring))',
@@ -51,6 +67,10 @@ module.exports = {
 					foreground: 'hsl(var(--card-foreground))',
 				},
 			},
+			boxShadow: {
+				panel: '0 1px 2px rgb(6 29 82 / 0.05), 0 10px 24px -18px rgb(6 29 82 / 0.25)',
+			},
+			opacity: { 12: '0.12' },
 			borderRadius: {
 				lg: 'var(--radius)',
 				md: 'calc(var(--radius) - 2px)',
