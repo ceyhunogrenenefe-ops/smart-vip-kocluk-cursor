@@ -7,6 +7,7 @@ import { getIstanbulDateString, getIstanbulHour } from './istanbul-time.js';
 import { renderMessageTemplate } from './template-engine.js';
 import { getReportReminderRecipients } from './meetings-resolve.js';
 import { studentNeedsReportReminder } from './report-reminder-eligibility.js';
+import { buildLanes, runLanes } from './report-reminder-lanes.js';
 import {
   loadInstitutionWhatsappAutomationMap,
   studentAllowsWhatsappAutomation
@@ -57,6 +58,28 @@ export function reportReminderIstHour() {
 function reportReminderPhoneKey(studentId, phone) {
   const norm = normalizePhoneToE164(phone) || String(phone || '').trim();
   return `${studentId}:${norm}`;
+}
+
+/** Vercel işi 300 sn'de keser; ondan önce düzgün bitir, kalan bir sonraki 15 dk turunda gider. */
+const STOP_STARTING_AFTER_MS = 265_000;
+const RETURN_AFTER_MS = 285_000;
+
+const ENTRY_COLUMNS =
+  'student_id,correct,wrong,blank,solved_questions,study_minutes,reading_minutes,pages_read,screen_time_minutes';
+const PLANNER_COLUMNS = 'student_id,status,completed_quantity';
+
+/** Mesajdan hemen önce: öğrenci iş başladıktan sonra raporunu doldurmuş olabilir. */
+async function stillNeedsReminder(studentId, today) {
+  const [entries, planner] = await Promise.all([
+    supabaseAdmin.from('weekly_entries').select(ENTRY_COLUMNS).eq('student_id', studentId).eq('date', today),
+    supabaseAdmin
+      .from('weekly_planner_entries')
+      .select(PLANNER_COLUMNS)
+      .eq('student_id', studentId)
+      .eq('planner_date', today)
+  ]);
+  if (entries.error || planner.error) return true;
+  return studentNeedsReportReminder(studentId, entries.data, planner.data);
 }
 
 const coachPrefsCache = new Map();
@@ -133,6 +156,7 @@ export async function runDailyReportReminderJob(opts = {}) {
   const expectedHour = reportReminderIstHour();
   const hourIst = opts.istanbulHour != null ? opts.istanbulHour : getIstanbulHour();
   const today = opts.todayTr ?? getIstanbulDateString();
+  const startedAt = Date.now();
   const log = [];
 
   if (!opts.skipHourCheck && hourIst !== expectedHour) {
@@ -157,6 +181,9 @@ export async function runDailyReportReminderJob(opts = {}) {
     return { ok: true, skipped: 'no_report_reminder_template', channel, log };
   }
 
+  // Sunucu örneği turlar arasında açık kalabilir; bağlantı durumu her turda yeniden okunur
+  coachPrefsCache.clear();
+  coachGatewayCache.clear();
   const eligibleCoachIds = await resolveEligibleCoachIds();
   if (!eligibleCoachIds.length) {
     return {
@@ -173,30 +200,32 @@ export async function runDailyReportReminderJob(opts = {}) {
 
   const { data: entries, error: eErr } = await supabaseAdmin
     .from('weekly_entries')
-    .select('student_id,correct,wrong,blank,solved_questions')
+    .select(ENTRY_COLUMNS)
     .eq('date', today);
   if (eErr) throw eErr;
 
   const { data: plannerRows, error: pErr } = await supabaseAdmin
     .from('weekly_planner_entries')
-    .select('student_id')
+    .select(PLANNER_COLUMNS)
     .eq('planner_date', today);
   if (pErr) throw pErr;
 
-  const plannerStudentIds = new Set((plannerRows || []).map((r) => String(r.student_id)));
-
-  const { data: sentRows } = await supabaseAdmin
+  const { data: logRows } = await supabaseAdmin
     .from('message_logs')
-    .select('student_id, kind, phone')
+    .select('student_id, kind, phone, status')
     .in('kind', ['report_reminder', 'report_reminder_parent'])
     .eq('log_date', today)
-    .eq('status', 'sent');
+    .in('status', ['sent', 'failed']);
+  const sentRows = (logRows || []).filter((r) => r.status === 'sent');
+  const failedStudentIds = new Set(
+    (logRows || []).filter((r) => r.status === 'failed').map((r) => String(r.student_id))
+  );
 
   const sentKeys = new Set(
-    (sentRows || []).map((r) => `${r.student_id}:${r.kind}:${String(r.phone || '').trim()}`)
+    sentRows.map((r) => `${r.student_id}:${r.kind}:${String(r.phone || '').trim()}`)
   );
   const sentPhoneKeys = new Set(
-    (sentRows || [])
+    sentRows
       .filter((r) => r.phone)
       .map((r) => reportReminderPhoneKey(r.student_id, r.phone))
   );
@@ -235,6 +264,7 @@ export async function runDailyReportReminderJob(opts = {}) {
   const studentIds = (students || []).map((s) => String(s.id));
   const periodsByStudent = await loadPeriodsForStudents(studentIds);
 
+  const queue = [];
   for (const student of students || []) {
     if (!studentActiveForReminders(student, userActiveById)) {
       log.push({ student_id: student.id, note: 'student_inactive' });
@@ -257,7 +287,7 @@ export async function runDailyReportReminderJob(opts = {}) {
       continue;
     }
 
-    if (!studentNeedsReportReminder(student.id, entries || [], plannerStudentIds)) {
+    if (!studentNeedsReportReminder(student.id, entries, plannerRows)) {
       continue;
     }
 
@@ -278,6 +308,25 @@ export async function runDailyReportReminderJob(opts = {}) {
       continue;
     }
 
+    // Bugün alması gereken herkes aldıysa kuyruğa hiç girmesin
+    const pending = recipients.filter(
+      ({ phone, kind }) =>
+        !sentKeys.has(`${student.id}:${kind}:${phone}`) &&
+        !sentPhoneKeys.has(reportReminderPhoneKey(student.id, phone))
+    );
+    if (!pending.length) {
+      log.push({ student_id: student.id, note: 'already_sent_today' });
+      continue;
+    }
+    queue.push({ student, coachId, recipients: pending, lane: coachGate.gateway?.session_id || coachId });
+  }
+
+  const sendToStudent = async ({ student, coachId, recipients }, canStart) => {
+    if (!(await stillNeedsReminder(String(student.id), today))) {
+      log.push({ student_id: student.id, note: 'report_filled_meanwhile' });
+      return;
+    }
+
     const tmplVars = {
       student_name: student.name || 'Öğrenci',
       studentName: student.name || 'Öğrenci'
@@ -285,6 +334,7 @@ export async function runDailyReportReminderJob(opts = {}) {
     const body = renderMessageTemplate(template.content, tmplVars);
 
     for (const { phone, role, kind } of recipients) {
+      if (!canStart()) return;
       let lastSendViaMeta = false;
       const dedupeKey = `${student.id}:${kind}:${phone}`;
       const phoneDedupeKey = reportReminderPhoneKey(student.id, phone);
@@ -373,7 +423,20 @@ export async function runDailyReportReminderJob(opts = {}) {
       // Gateway hattı için insan benzeri aralık; Meta API'de gerek yok (cron süresi aşılmasın)
       if (channel !== 'meta' && !lastSendViaMeta) await waitAutoSendGap();
     }
-  }
+  };
+
+  const lanes = buildLanes(
+    queue,
+    (q) => q.lane,
+    (q) => failedStudentIds.has(String(q.student.id))
+  );
+  const run = await runLanes(lanes, sendToStudent, {
+    startedAt,
+    stopStartingAfterMs: STOP_STARTING_AFTER_MS,
+    returnAfterMs: RETURN_AFTER_MS,
+    onError: ({ student }, e) =>
+      log.push({ student_id: student.id, error: e instanceof Error ? e.message : String(e) })
+  });
 
   const sent = log.filter((x) => x && x.ok === true).length;
   const failed = log.filter((x) => x && x.error).length;
@@ -388,6 +451,8 @@ export async function runDailyReportReminderJob(opts = {}) {
     processed: sent,
     messages_sent: sent,
     messages_failed: failed,
+    finished: run.finished,
+    students_left: run.notStarted,
     log
   };
 }
