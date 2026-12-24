@@ -36,6 +36,9 @@ import {
   yolBuOgretmeneAit,
   yuklemeYolu
 } from '../api/_lib/yazili-hazirlik-slots.js';
+import { hazirCalismalar, hazirIdMi, hazirIdSinifi, hazirIndirme } from '../api/_lib/yazili-hazirlik-hazir.js';
+
+const SINIF_ALANLARI = 'id,name,class_level,institution_id';
 
 function parseBody(req) {
   const b = req.body;
@@ -72,7 +75,7 @@ function canUpload(roles) {
 
 async function visibleClassIds(actor, roles) {
   if (roleSetHasSuperAdmin(roles) || roleSetHasAdmin(roles)) {
-    let q = supabaseAdmin.from('classes').select('id,name').order('name', { ascending: true });
+    let q = supabaseAdmin.from('classes').select(SINIF_ALANLARI).order('name', { ascending: true });
     if (actor.institution_id && !roleSetHasSuperAdmin(roles)) {
       q = q.eq('institution_id', actor.institution_id);
     }
@@ -83,7 +86,7 @@ async function visibleClassIds(actor, roles) {
   if (roles.has('teacher') || roles.has('coach')) {
     const ids = await getTeacherPanelClassIds(actor.sub);
     if (!ids.length) return [];
-    const { data, error } = await supabaseAdmin.from('classes').select('id,name').in('id', ids).order('name');
+    const { data, error } = await supabaseAdmin.from('classes').select(SINIF_ALANLARI).in('id', ids).order('name');
     if (error) throw error;
     return data || [];
   }
@@ -96,7 +99,7 @@ async function visibleClassIds(actor, roles) {
   if (me) throw me;
   const ids = [...new Set((members || []).map((r) => r.class_id).filter(Boolean))];
   if (!ids.length) return [];
-  const { data, error } = await supabaseAdmin.from('classes').select('id,name').in('id', ids).order('name');
+  const { data, error } = await supabaseAdmin.from('classes').select(SINIF_ALANLARI).in('id', ids).order('name');
   if (error) throw error;
   return data || [];
 }
@@ -206,6 +209,13 @@ export default async function handler(req, res) {
     if (req.method === 'GET' && op === 'download') {
       const id = String(req.query?.id || '').trim();
       if (!id) return res.status(400).json({ error: 'id_required' });
+      if (hazirIdMi(id)) {
+        const sinif = await assertClassAllowed(actor, roles, hazirIdSinifi(id));
+        if (!sinif) return res.status(403).json({ error: 'forbidden' });
+        const hazir = hazirIndirme(id, sinif);
+        if (!hazir) return res.status(404).json({ error: 'not_found' });
+        return res.status(200).json(hazir);
+      }
       const { data: row, error } = await supabaseAdmin.from(YAZILI_HAZIRLIK_TABLE).select('*').eq('id', id).maybeSingle();
       if (error) throw error;
       if (!row) return res.status(404).json({ error: 'not_found' });
@@ -235,6 +245,8 @@ export default async function handler(req, res) {
       }
       const teacherFilter = uploader && !roleSetHasAdmin(roles) && !roleSetHasSuperAdmin(roles) ? actor.sub : '';
       const subjectsByClass = await subjectsFor(classIds, teacherFilter);
+      // Kurumun hazır çalışmaları öğretmen yüklemelerinin yanında, aynı raflarda görünür
+      files = [...files, ...hazirCalismalar(classes, subjectsByClass, files)];
       const maxBytes = uploader ? await ensureYaziliHazirlikBucket().catch(() => MAX_PDF_BYTES) : MAX_PDF_BYTES;
       return res.status(200).json({
         canUpload: uploader,
@@ -348,6 +360,7 @@ export default async function handler(req, res) {
       if (!uploader) return res.status(403).json({ error: 'forbidden' });
       const id = String(req.query?.id || '').trim();
       if (!id) return res.status(400).json({ error: 'id_required' });
+      if (hazirIdMi(id)) return hataYaniti(res, 403, 'forbidden', 'Kurumun hazır çalışması buradan kaldırılamaz.');
       const { data: row, error } = await supabaseAdmin.from(YAZILI_HAZIRLIK_TABLE).select('*').eq('id', id).maybeSingle();
       if (error) throw error;
       if (!row) return res.status(404).json({ error: 'not_found' });
