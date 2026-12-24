@@ -1,4 +1,5 @@
-import { apiFetch, getAuthToken, peekJwtClaims } from './session';
+import { apiFetch, getAuthToken, getImpersonatedUserName, peekJwtClaims } from './session';
+import { gatewayCanAttemptSend, gatewaySentNotice, lineNotConnectedNotice } from './whatsappSendNotice';
 import { displayInstitutionName } from './appBrand';
 
 export function formatWhatsAppPhone(value: string): string {
@@ -19,6 +20,9 @@ function humanizeGatewayError(status: number, data: { error?: string; detail?: s
   const code = String(data.error || '').trim();
   if (code === 'session_not_connected') {
     return 'WhatsApp oturumu bağlı değil. WhatsApp merkezinden QR ile yeniden bağlanın.';
+  }
+  if (code === 'send_rejected_by_whatsapp') {
+    return data.hint || 'WhatsApp bu mesajı kabul etmedi; mesaj veliye ulaşmadı.';
   }
   if (code === 'send_message_timeout') {
     return 'WhatsApp sunucusu zaman aşımına uğradı. VPS’te gateway (pm2) çalışıyor mu kontrol edin; tekrar deneyin.';
@@ -90,6 +94,8 @@ type GatewaySendAck = {
   ok?: boolean;
   id?: string | null;
   message_id?: string | null;
+  /** true: WhatsApp sunucusu kabul etti; false: süre içinde onay gelmedi */
+  server_ack?: boolean;
   error?: string;
   detail?: string;
   hint?: string;
@@ -183,6 +189,15 @@ async function callGateway<T>(coachUserId: string, endpoint: string, init?: Requ
   return data as T;
 }
 
+async function readGatewayStatus(coachUserId: string): Promise<string> {
+  try {
+    const data = await callGateway<GatewayStatusPayload>(coachUserId, `/sessions/${coachUserId}/status`);
+    return String(data.status || '');
+  } catch {
+    return '';
+  }
+}
+
 export async function isGatewayWhatsAppConnected(coachUserId: string): Promise<boolean> {
   try {
     const data = await callGateway<GatewayStatusPayload>(coachUserId, `/sessions/${coachUserId}/status`);
@@ -237,14 +252,14 @@ export async function sendWhatsAppOutbound(opts: {
   const hasJwt = Boolean(getAuthToken());
 
   if (gatewayUrl && coachUserId && hasJwt) {
-    const gatewayConnected = await isGatewayWhatsAppConnected(coachUserId);
-    if (gatewayConnected) {
+    // Hatlar ~50 dakikada bir birkaç saniye yeniden bağlanır; gateway bunu bekler, burada vazgeçme.
+    if (gatewayCanAttemptSend(await readGatewayStatus(coachUserId))) {
       try {
-        await callGateway(coachUserId, `/sessions/${coachUserId}/send`, {
+        const ack = await callGateway<GatewaySendAck>(coachUserId, `/sessions/${coachUserId}/send`, {
           method: 'POST',
           body: JSON.stringify({ phone: target, message })
         });
-        return { channel: 'gateway', notice: 'Mesaj veliye WhatsApp gateway üzerinden gönderildi.' };
+        return { channel: 'gateway', notice: gatewaySentNotice(ack.server_ack) };
       } catch (e) {
       const err = e instanceof Error ? e.message : 'gateway_send_failed';
       const { opened, url } = openWaMeLink(target, message);
@@ -296,7 +311,7 @@ export async function sendWhatsAppOutbound(opts: {
       notice:
         gatewayUrl && !hasJwt
           ? 'Sunucu oturumu (JWT) gerekli. wa.me yeni sekmede açıldı — gateway için çıkış yapıp tekrar giriş yapın.'
-          : 'WhatsApp gateway bağlı değil; analiz metni wa.me ile yeni sekmede açıldı.'
+          : `${lineNotConnectedNotice(getImpersonatedUserName())} Metin wa.me ile yeni sekmede açıldı; oradan «Gönder»e basmadan mesaj gitmez.`
     };
   }
   try {
@@ -309,7 +324,7 @@ export async function sendWhatsAppOutbound(opts: {
   return {
     channel: 'wame',
     waUrl: url,
-    notice: 'Tarayıcı yeni sekme açmayı engelledi. Bağlantı panoya kopyalandı veya aşağıdan açılabilir.'
+    notice: `${lineNotConnectedNotice(getImpersonatedUserName())} MESAJ GÖNDERİLMEDİ: tarayıcı yeni sekmeyi de engelledi. Aşağıdaki bağlantıyı açıp «Gönder»e basın.`
   };
 }
 
