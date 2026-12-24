@@ -59,7 +59,9 @@ export default async function handler(req, res) {
         channel: out.channel,
         istanbul_hour: out.istanbul_hour,
         expected_hour: reportReminderIstHour(),
-        send_channel_config: reportReminderSendChannel()
+        send_channel_config: reportReminderSendChannel(),
+        finished: out.finished,
+        students_left: out.students_left
       }
     });
     return res.status(200).json({
