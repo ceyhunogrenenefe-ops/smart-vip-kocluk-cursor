@@ -16,6 +16,7 @@ import { toast } from 'sonner';
 import { apiFetch } from '../../lib/session';
 import PlannerSekmeleri from '../../components/schedule/PlannerSekmeleri';
 import SinifProgrami from './SinifProgrami';
+import { ortakDersMi } from './cakisma';
 
 /* ---------- Tipler ---------- */
 export type Ayar = {
@@ -192,7 +193,7 @@ export default function YaziliProgramPage() {
 
   /** Bir dersin sorunları: çakışma, yazılıdan sonra, öğretmen yok */
   const sorunlar = useCallback(
-    (d: { id?: string; class_id: string; subject_key: string; teacher_id: string | null; lesson_date: string; start_time: string; end_time: string }) => {
+    (d: { id?: string; class_id: string; subject: string; subject_key: string; teacher_id: string | null; lesson_date: string; start_time: string; end_time: string }) => {
       if (!durum) return [] as string[];
       const out: string[] = [];
       const satir = satirMap.get(`${d.class_id}|${d.subject_key}`);
@@ -207,8 +208,8 @@ export default function YaziliProgramPage() {
       if (sinifCakisan) out.push(`Sınıfın aynı saatte dersi var (${sinifCakisan.subject})`);
       if (d.teacher_id) {
         const ogretmenCakisan =
-          digerleri.find((x) => x.teacher_id === d.teacher_id) ||
-          [...durum.slots, ...durum.sessions].find((m) => m.teacher_id === d.teacher_id && ayniGun(m) && cakisir(m, d));
+          digerleri.find((x) => x.teacher_id === d.teacher_id && !ortakDersMi(x, d)) ||
+          [...durum.slots, ...durum.sessions].find((m) => m.teacher_id === d.teacher_id && ayniGun(m) && cakisir(m, d) && !ortakDersMi(m, d));
         if (ogretmenCakisan) {
           out.push(`Öğretmenin aynı saatte dersi var (${sinifAd.get(ogretmenCakisan.class_id) || 'başka sınıf'} · ${ogretmenCakisan.subject})`);
         }
@@ -921,7 +922,7 @@ function DersPenceresi({
   gunler: string[];
   satirMap: Map<string, Satir>;
   sinifAd: Map<string, string>;
-  sorunlar: (d: { id?: string; class_id: string; subject_key: string; teacher_id: string | null; lesson_date: string; start_time: string; end_time: string }) => string[];
+  sorunlar: (d: { id?: string; class_id: string; subject: string; subject_key: string; teacher_id: string | null; lesson_date: string; start_time: string; end_time: string }) => string[];
   kapat: () => void;
   kaydet: (veri: { lesson_date: string; start_time: string; end_time: string; teacher_id: string | null }) => Promise<void>;
   mesgul: boolean;
@@ -941,7 +942,7 @@ function DersPenceresi({
   const [bit, setBit] = useState(pencere.tur === 'duzenle' ? pencere.ders.end_time : '');
   const [ogretmen, setOgretmen] = useState<string>(temel.teacher_id || '');
 
-  const aday = { id: pencere.tur === 'duzenle' ? pencere.ders.id : undefined, class_id: temel.class_id, subject_key: temel.subject_key, teacher_id: ogretmen || null, lesson_date: tarih, start_time: bas, end_time: bit };
+  const aday = { id: pencere.tur === 'duzenle' ? pencere.ders.id : undefined, class_id: temel.class_id, subject: temel.subject, subject_key: temel.subject_key, teacher_id: ogretmen || null, lesson_date: tarih, start_time: bas, end_time: bit };
   const blokSorunu = (b: { start_time: string; end_time: string }) => sorunlar({ ...aday, start_time: b.start_time, end_time: b.end_time }).filter((s) => !s.startsWith('Öğretmen seçilmemiş'));
   const gecerli = Boolean(tarih && blokCoz(`${bas}-${bit}`));
   const uyarilar = gecerli ? sorunlar(aday) : [];

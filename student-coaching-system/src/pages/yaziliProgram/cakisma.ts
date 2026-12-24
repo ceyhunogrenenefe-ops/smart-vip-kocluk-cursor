@@ -32,6 +32,10 @@ const dersAnahtari = (s: string) =>
     .toLocaleLowerCase('tr')
     .replace(/\s+/g, ' ');
 
+/** Farklı sınıfta aynı ders = ortak (birleşik) ders; öğretmen çakışması sayılmaz (sunucu kuralıyla aynı) */
+export const ortakDersMi = (a: { class_id: string; subject: string }, b: { class_id: string; subject: string }) =>
+  a.class_id !== b.class_id && dersAnahtari(a.subject) === dersAnahtari(b.subject);
+
 export function ortakOdaDersi(subject: string) {
   const s = String(subject || '').trim().toLocaleUpperCase('tr-TR');
   return (
@@ -81,7 +85,7 @@ export function cakismalar(
         x.teacher_id === d.teacher_id &&
         !ortakOdaDersi(x.subject) &&
         // farklı sınıfta aynı ders = ortak ders, çakışma değil
-        !(x.class_id !== d.class_id && dersAnahtari(x.subject) === dersAnahtari(d.subject))
+        !ortakDersMi(x, d)
     );
     if (ogr && ogr !== sinif) {
       const ad = ogretmenAd?.get(d.teacher_id) || 'Öğretmen';
