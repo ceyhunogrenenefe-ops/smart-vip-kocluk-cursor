@@ -7,6 +7,7 @@
  * DELETE ?id=                 — öğretmen kendi dosyasını kaldırır
  * GET  ?op=report             — yönetici: öğretmen bazında yükleme takibi
  * GET  ?op=reminder-list      — yönetici: planlı dersi olup PDF yüklemeyen öğretmenler
+ * GET  ?op=karsilama           — 5-8. sınıf giriş mesajı
  * POST ?op=reminder-send      — yönetici: seçilenlere WhatsApp hatırlatması
  */
 import { requireAuthenticatedActor } from '../api/_lib/auth.js';
@@ -37,6 +38,7 @@ import {
   yuklemeYolu
 } from '../api/_lib/yazili-hazirlik-slots.js';
 import { hazirCalismalar, hazirIdMi, hazirIdSinifi, hazirIndirme } from '../api/_lib/yazili-hazirlik-hazir.js';
+import { karsilamaAcik, ogrenciMesajlari, ogretmenMesajlari, veliKarsilamasi } from '../api/_lib/yazili-karsilama.js';
 
 const SINIF_ALANLARI = 'id,name,class_level,institution_id';
 
@@ -156,8 +158,23 @@ async function decorateFiles(rows) {
   }));
 }
 
+async function karsilamaMesajlari(req) {
+  const ilk = requireAuthenticatedActor(req, { allowParent: true });
+  if (String(ilk.role || '').trim().toLowerCase() === 'parent') return veliKarsilamasi(ilk);
+  const actor = await enrichStudentActor(ilk);
+  const roles = await actorRoleSet(actor);
+  if (roleSetHasAdmin(roles) || roleSetHasSuperAdmin(roles)) return [];
+  if (roles.has('teacher')) return ogretmenMesajlari(await visibleClassIds(actor, roles));
+  if (roles.has('student') && !canUpload(roles)) return ogrenciMesajlari(await visibleClassIds(actor, roles));
+  return [];
+}
+
 export default async function handler(req, res) {
   try {
+    if (req.method === 'GET' && String(req.query?.op || '') === 'karsilama') {
+      return res.status(200).json({ mesajlar: karsilamaAcik() ? await karsilamaMesajlari(req) : [] });
+    }
+
     let actor = requireAuthenticatedActor(req);
     actor = await enrichStudentActor(actor);
     const roles = await actorRoleSet(actor);

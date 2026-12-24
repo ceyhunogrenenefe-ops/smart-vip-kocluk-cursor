@@ -6,6 +6,7 @@ import { AuthProvider, useAuth } from './context/AuthContext';
 import NotificationAuthBridge from './components/notifications/NotificationAuthBridge';
 import { OrganizationProvider } from './context/OrganizationContext';
 import Layout from './components/layout/Layout';
+import YaziliKarsilama from './components/yazili/YaziliKarsilama';
 import ProtectedRoute from './components/auth/ProtectedRoute';
 import Login from './pages/Login';
 import Register from './pages/Register';
@@ -1134,6 +1135,7 @@ function App() {
             {/* Bulunamadı sayfası */}
             <Route path="*" element={<Navigate to="/" replace />} />
             </Routes>
+            <YaziliKarsilama />
             <Toaster position="top-center" richColors closeButton duration={3500} />
           </Router>
         </AppProvider>
