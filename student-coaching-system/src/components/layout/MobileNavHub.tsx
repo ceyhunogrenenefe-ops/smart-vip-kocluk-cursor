@@ -38,7 +38,7 @@ export default function MobileNavHub({
         className={cn(
           'flex w-full items-center gap-3 rounded-2xl border text-left transition-colors touch-manipulation active:scale-[0.99]',
           featuredTile
-            ? 'border-indigo-200 bg-gradient-to-br from-indigo-50 to-violet-50 p-4 shadow-sm'
+            ? 'border-brand-200 bg-brand-50 p-4'
             : 'border-slate-200/90 bg-white p-3.5 shadow-sm hover:bg-slate-50 active:bg-slate-100'
         )}
       >

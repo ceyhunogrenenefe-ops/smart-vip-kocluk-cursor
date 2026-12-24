@@ -3,6 +3,7 @@ import React, { useEffect, useMemo, useState } from 'react';
 import { Link, useNavigate, useParams } from 'react-router-dom';
 import { useAuth } from '../context/AuthContext';
 import { userRoleTags } from '../config/rolePermissions';
+import { ActionTile, PanelHero, StatTile, panelCardClass } from '../components/ui/PanelKit';
 import { ScoresLoadingPlaceholder } from '../components/ui/ScoresLoadingPlaceholder';
 import { useApp } from '../context/AppContext';
 import { resolveStudentRecordId } from '../lib/coachResolve';
@@ -28,7 +29,6 @@ import {
   MessageCircle,
   BookMarked,
   Flame,
-  Timer,
   CloudDownload,
   Loader2,
   AlertTriangle
@@ -341,127 +341,94 @@ export default function StudentDashboard() {
           {linkedStudentError}
         </div>
       )}
-      {/* Hoşgeldin */}
-      <div className="bg-gradient-to-r from-blue-600 to-blue-700 rounded-2xl p-6 text-white">
-        <div className="flex items-center justify-between">
-          <div className="flex items-center gap-4">
-            <div className="w-16 h-16 bg-white/20 rounded-full flex items-center justify-center text-2xl font-bold">
-              {user.name.charAt(0)}
-            </div>
-            <div>
-              <h2 className="text-2xl font-bold">Merhaba, {user.name}!</h2>
-              <p className="text-blue-200">Başarılar dileriz</p>
-            </div>
-          </div>
-          <div className="text-right">
-            <p className="text-4xl font-bold">%{myStats?.successRate || 0}</p>
-            <p className="text-blue-200">Genel Başarın</p>
-          </div>
-        </div>
-      </div>
+      {/* Karşılama */}
+      <PanelHero
+        art="student"
+        initial={user.name.charAt(0)}
+        title={`Merhaba, ${user.name}!`}
+        subtitle="Başarılar dileriz"
+        figure={{ value: `%${myStats?.successRate || 0}`, label: 'Genel başarın' }}
+      />
 
-      {/* 📚 Kitap Okuma Durumum */}
-      {myReadingStats && myReadingStats.totalMinutes > 0 && (
-        <div className="bg-gradient-to-r from-green-600 to-emerald-600 rounded-2xl p-6 text-white">
-          <div className="flex items-center gap-3 mb-4">
-            <BookMarked className="w-6 h-6" />
-            <h3 className="text-lg font-bold">📚 Kitap Okuma Durumum</h3>
-          </div>
-          <div className="grid grid-cols-2 md:grid-cols-4 gap-4">
-            <div className="bg-white/10 rounded-xl p-4">
-              <div className="flex items-center gap-2 mb-1">
-                <Timer className="w-4 h-4 text-green-200" />
-                <span className="text-sm text-green-100">Toplam Sayfa</span>
+      {/* Kitap okuma özeti — aynı sayılar Kitaplarım sekmesinde de olduğu için orada tekrarlanmaz */}
+      {myReadingStats && myReadingStats.totalMinutes > 0 && activeTab !== 'books' && (
+        <section className={`${panelCardClass} p-4 sm:p-6`}>
+          <h3 className="flex items-center gap-2 text-lg font-semibold text-slate-900">
+            <BookMarked className="h-5 w-5 text-brand-600" />
+            Kitap okuma durumum
+          </h3>
+          <dl className="mt-4 grid grid-cols-2 gap-4 md:grid-cols-4">
+            {[
+              ['Toplam', `${myReadingStats.totalMinutes} sayfa`],
+              ['Okuma serisi', `${myReadingStats.readingStreak} gün`],
+              ['Günlük ortalama (30 gün)', `${myReadingStats.averageDailyMinutes} sayfa`],
+              ['Tamamlanan', `${myReadingStats.completedBooks} kitap`]
+            ].map(([label, value]) => (
+              <div key={label} className="border-l-2 border-brand-200 pl-3">
+                <dt className="text-xs text-slate-500">{label}</dt>
+                <dd className="text-xl font-bold tabular-nums text-slate-900">{value}</dd>
               </div>
-              <p className="text-2xl font-bold">{myReadingStats.totalMinutes} sayfa</p>
-            </div>
-            <div className="bg-white/10 rounded-xl p-4">
-              <div className="flex items-center gap-2 mb-1">
-                <Flame className="w-4 h-4 text-orange-300" />
-                <span className="text-sm text-green-100">Okuma Serisi</span>
-              </div>
-              <p className="text-2xl font-bold">{myReadingStats.readingStreak} gün 🔥</p>
-            </div>
-            <div className="bg-white/10 rounded-xl p-4">
-              <div className="flex items-center gap-2 mb-1">
-                <BookOpen className="w-4 h-4 text-blue-200" />
-                <span className="text-sm text-green-100">Günlük Ort. (30 gün)</span>
-              </div>
-              <p className="text-2xl font-bold">{myReadingStats.averageDailyMinutes} sayfa/gün</p>
-            </div>
-            <div className="bg-white/10 rounded-xl p-4">
-              <div className="flex items-center gap-2 mb-1">
-                <BookMarked className="w-4 h-4 text-yellow-200" />
-                <span className="text-sm text-green-100">Tamamlanan</span>
-              </div>
-              <p className="text-2xl font-bold">{myReadingStats.completedBooks} kitap</p>
-            </div>
-          </div>
+            ))}
+          </dl>
           {myBooks.length > 0 && (
-            <div className="mt-4 bg-white/10 rounded-xl p-4">
-              <p className="text-sm text-green-100 mb-2">Okunan Kitaplar:</p>
-              <div className="flex flex-wrap gap-2">
-                {myBooks.slice(0, 5).map(book => (
-                  <span key={book.id} className="px-3 py-1 bg-white/20 rounded-full text-sm">
-                    📖 {book.title}
-                  </span>
-                ))}
-              </div>
+            <div className="mt-4 flex flex-wrap items-center gap-2">
+              <span className="text-sm text-slate-500">Okunan kitaplar:</span>
+              {myBooks.slice(0, 5).map((book) => (
+                <span key={book.id} className="rounded-full bg-brand-50 px-3 py-1 text-sm text-brand-700">
+                  {book.title}
+                </span>
+              ))}
             </div>
           )}
-        </div>
+        </section>
       )}
 
-      <Link
-        to="/yazili-hazirlik"
-        className="flex items-center justify-between gap-3 rounded-xl border border-indigo-100 bg-white px-4 py-4 shadow-sm hover:bg-indigo-50"
-      >
-        <span>
-          <span className="block font-semibold text-[#173b70]">Yazılıya hazırlık</span>
-          <span className="text-sm text-slate-500">1. ve 2. dönem yazılılarının 1. 2. ve 3. çalışmalarını indirin</span>
-        </span>
-        <FileText className="h-5 w-5 shrink-0 text-indigo-700" />
-      </Link>
+      <ActionTile
+        icon={<FileText className="h-5 w-5" />}
+        title="Yazılıya hazırlık"
+        description="1. ve 2. dönem yazılılarının 1., 2. ve 3. çalışmalarını indirin"
+        onClick={() => navigate('/yazili-hazirlik')}
+      />
 
       {/* Tab Navigation */}
-      <div className="bg-white rounded-xl shadow-sm border border-gray-100 overflow-hidden">
+      <div className="bg-white rounded-2xl shadow-panel border border-slate-200/80 overflow-hidden">
         <div className="flex border-b border-gray-100">
           <button
             onClick={() => goTab('exams')}
             className={`flex-1 flex items-center justify-center gap-2 px-4 py-4 text-sm font-medium transition-colors ${
               activeTab === 'exams'
-                ? 'text-blue-600 bg-blue-50 border-b-2 border-blue-600'
+                ? 'text-brand-600 bg-brand-50/60 border-b-2 border-vipred-600'
                 : 'text-gray-500 hover:text-gray-700 hover:bg-gray-50'
             }`}
           >
-            <ClipboardList className="w-4 h-4" />
+            <ClipboardList className="h-4 w-4 shrink-0" />
             Deneme Sınavları
           </button>
           <button
             onClick={() => goTab('written')}
             className={`flex-1 flex items-center justify-center gap-2 px-4 py-4 text-sm font-medium transition-colors ${
               activeTab === 'written'
-                ? 'text-blue-600 bg-blue-50 border-b-2 border-blue-600'
+                ? 'text-brand-600 bg-brand-50/60 border-b-2 border-vipred-600'
                 : 'text-gray-500 hover:text-gray-700 hover:bg-gray-50'
             }`}
           >
-            <FileText className="w-4 h-4" />
+            <FileText className="h-4 w-4 shrink-0" />
             Yazılı
           </button>
           <button
             onClick={() => goTab('books')}
             className={`flex-1 flex items-center justify-center gap-2 px-4 py-4 text-sm font-medium transition-colors ${
               activeTab === 'books'
-                ? 'text-emerald-600 bg-emerald-50 border-b-2 border-emerald-600'
+                ? 'text-brand-600 bg-brand-50/60 border-b-2 border-vipred-600'
                 : 'text-gray-500 hover:text-gray-700 hover:bg-gray-50'
             }`}
           >
-            <BookMarked className="w-4 h-4" />
+            <BookMarked className="h-4 w-4 shrink-0" />
             Kitaplarım
           </button>
         </div>
 
-        <div className="p-6">
+        <div className="p-4 sm:p-6">
           {/* Deneme Sınavları Tab */}
           {activeTab === 'exams' && (
             !scoresDataReady ? (
@@ -478,35 +445,25 @@ export default function StudentDashboard() {
                   Edesis deneme / optik
                 </Link>
               </div>
-              <div className="grid grid-cols-2 md:grid-cols-4 gap-4">
-                <div className="bg-blue-50 rounded-xl p-4 text-center">
-                  <ClipboardList className="w-8 h-8 text-blue-600 mx-auto mb-2" />
-                  <p className="text-3xl font-bold text-blue-600">{myExamResults.length}</p>
-                  <p className="text-sm text-gray-500">Toplam Deneme</p>
-                </div>
-                <div className="bg-green-50 rounded-xl p-4 text-center">
-                  <TrendingUp className="w-8 h-8 text-green-600 mx-auto mb-2" />
-                  <p className="text-3xl font-bold text-green-600">{myExamResults[0]?.totalNet ?? 0}</p>
-                  <p className="text-sm text-gray-500">Son Net</p>
-                </div>
-                <div className="bg-purple-50 rounded-xl p-4 text-center">
-                  <Award className="w-8 h-8 text-purple-600 mx-auto mb-2" />
-                  <p className="text-3xl font-bold text-purple-600">
-                    {myExamResults.length > 0
+              <div className="grid grid-cols-1 gap-3 min-[420px]:grid-cols-2 lg:grid-cols-4">
+                <StatTile icon={<ClipboardList className="h-5 w-5" />} label="Toplam deneme" value={myExamResults.length} />
+                <StatTile icon={<TrendingUp className="h-5 w-5" />} label="Son net" value={myExamResults[0]?.totalNet ?? 0} />
+                <StatTile
+                  icon={<Award className="h-5 w-5" />}
+                  label="Ortalama"
+                  value={
+                    myExamResults.length > 0
                       ? Math.round(
                           (myExamResults.reduce((sum, r) => sum + r.totalNet, 0) / myExamResults.length) * 10
                         ) / 10
-                      : 0}
-                  </p>
-                  <p className="text-sm text-gray-500">Ortalama</p>
-                </div>
-                <div className="bg-orange-50 rounded-xl p-4 text-center">
-                  <Target className="w-8 h-8 text-orange-600 mx-auto mb-2" />
-                  <p className="text-3xl font-bold text-orange-600">
-                    {myExamResults.length ? Math.max(...myExamResults.map((r) => r.totalNet)) : 0}
-                  </p>
-                  <p className="text-sm text-gray-500">En İyi</p>
-                </div>
+                      : 0
+                  }
+                />
+                <StatTile
+                  icon={<Target className="h-5 w-5" />}
+                  label="En iyi"
+                  value={myExamResults.length ? Math.max(...myExamResults.map((r) => r.totalNet)) : 0}
+                />
               </div>
 
               <div className="space-y-4">
@@ -647,14 +604,14 @@ export default function StudentDashboard() {
               {/* Yazılı İstatistikleri */}
               {myWrittenExamStats && myWrittenExamStats.totalExams > 0 && (
                 <div className="grid grid-cols-2 md:grid-cols-4 gap-4">
-                  <div className="bg-gradient-to-br from-blue-500 to-blue-600 rounded-xl shadow-sm p-4 text-white">
+                  <div className="bg-brand-600 rounded-2xl p-4 text-white">
                     <div className="flex items-center gap-2 mb-2">
                       <FileText className="w-5 h-5" />
                       <span className="text-sm opacity-80">Toplam Sınav</span>
                     </div>
                     <p className="text-2xl font-bold">{myWrittenExamStats.totalExams}</p>
                   </div>
-                  <div className="bg-white rounded-xl shadow-sm border border-gray-100 p-4">
+                  <div className="bg-white rounded-2xl shadow-panel border border-slate-200/80 p-4">
                     <div className="flex items-center gap-2 mb-2">
                       <Award className="w-5 h-5 text-green-600" />
                       <span className="text-sm text-gray-500">Yıl Sonu Ort.</span>
@@ -666,7 +623,7 @@ export default function StudentDashboard() {
                       {myWrittenExamStats.yearlyAverage || '-'}
                     </p>
                   </div>
-                  <div className="bg-white rounded-xl shadow-sm border border-gray-100 p-4">
+                  <div className="bg-white rounded-2xl shadow-panel border border-slate-200/80 p-4">
                     <div className="flex items-center gap-2 mb-2">
                       <TrendingUp className="w-5 h-5 text-green-600" />
                       <span className="text-sm text-gray-500">1. Dönem Ort.</span>
@@ -678,7 +635,7 @@ export default function StudentDashboard() {
                       {myWrittenExamStats.semester1Average || '-'}
                     </p>
                   </div>
-                  <div className="bg-white rounded-xl shadow-sm border border-gray-100 p-4">
+                  <div className="bg-white rounded-2xl shadow-panel border border-slate-200/80 p-4">
                     <div className="flex items-center gap-2 mb-2">
                       <TrendingUp className="w-5 h-5 text-indigo-600" />
                       <span className="text-sm text-gray-500">2. Dönem Ort.</span>
@@ -710,7 +667,7 @@ export default function StudentDashboard() {
               </div>
 
               {/* Öğrenci yazılı girişi */}
-              <div className="bg-white rounded-xl shadow-sm border border-gray-100 p-5">
+              <div className="bg-white rounded-2xl shadow-panel border border-slate-200/80 p-5">
                 <h3 className="text-md font-semibold text-slate-800 mb-3 flex items-center gap-2">
                   <Plus className="w-5 h-5 text-blue-600" />
                   Yazılı notu ekle
@@ -856,15 +813,15 @@ export default function StudentDashboard() {
 
               {/* Ders Bazlı Yazılı Notları */}
               {myWrittenScores.length > 0 ? (
-                <div className="bg-white rounded-xl shadow-sm border border-gray-100 overflow-hidden">
+                <div className="bg-white rounded-2xl shadow-panel border border-slate-200/80 overflow-hidden">
                   <div className="overflow-x-auto">
                     <table className="w-full">
-                      <thead className="bg-gradient-to-r from-blue-50 to-indigo-50">
+                      <thead className="bg-brand-50">
                         <tr>
                           <th className="px-4 py-3 text-left text-xs font-semibold text-gray-600 uppercase">Ders</th>
                           <th className="px-3 py-3 text-center text-xs font-semibold text-gray-600 uppercase">1. Dönem</th>
                           <th className="px-3 py-3 text-center text-xs font-semibold text-gray-600 uppercase">2. Dönem</th>
-                          <th className="px-3 py-3 text-center text-xs font-semibold text-gray-600 uppercase bg-gradient-to-r from-purple-100 to-pink-100">Yıl Sonu</th>
+                          <th className="px-3 py-3 text-center text-xs font-semibold text-gray-600 uppercase bg-brand-100">Yıl Sonu</th>
                         </tr>
                       </thead>
                       <tbody className="divide-y divide-gray-100">
@@ -885,7 +842,7 @@ export default function StudentDashboard() {
                             }`}>
                               {sem2Avg || '-'}
                             </td>
-                            <td className={`px-3 py-3 text-center font-bold bg-gradient-to-r from-purple-50 to-pink-50 ${
+                            <td className={`px-3 py-3 text-center font-bold bg-brand-50/60 ${
                               yearAvg >= 85 ? 'text-green-600' :
                               yearAvg >= 70 ? 'text-yellow-600' :
                               yearAvg > 0 ? 'text-red-600' : 'text-gray-400'
@@ -899,7 +856,7 @@ export default function StudentDashboard() {
                   </div>
                 </div>
               ) : (
-                <div className="bg-white rounded-xl shadow-sm border border-gray-100 p-8 text-center">
+                <div className="bg-white rounded-2xl shadow-panel border border-slate-200/80 p-8 text-center">
                   <FileText className="w-12 h-12 text-gray-300 mx-auto mb-4" />
                   <h3 className="text-lg font-semibold text-gray-700 mb-2">Henüz Yazılı Notu Yok</h3>
                   <p className="text-gray-500">Koçunuz yazılı notlarınızı girdiğinde burada görünecek.</p>
@@ -955,28 +912,28 @@ export default function StudentDashboard() {
               {myReadingStats && myReadingStats.totalMinutes > 0 ? (
                 <>
                   <div className="grid grid-cols-2 md:grid-cols-4 gap-4">
-                    <div className="bg-gradient-to-br from-emerald-500 to-teal-600 rounded-xl shadow-sm p-4 text-white">
+                    <div className="bg-brand-600 rounded-2xl p-4 text-white">
                       <div className="flex items-center gap-2 mb-2">
                         <Clock className="w-5 h-5" />
                         <span className="text-sm opacity-80">Toplam Sayfa</span>
                       </div>
                       <p className="text-2xl font-bold">{myReadingStats.totalMinutes} sayfa</p>
                     </div>
-                    <div className="bg-white rounded-xl shadow-sm border border-gray-100 p-4">
+                    <div className="bg-white rounded-2xl shadow-panel border border-slate-200/80 p-4">
                       <div className="flex items-center gap-2 mb-2">
                         <Flame className="w-5 h-5 text-orange-500" />
                         <span className="text-sm text-gray-500">Okuma Serisi</span>
                       </div>
-                      <p className="text-2xl font-bold text-slate-800">{myReadingStats.readingStreak} gün 🔥</p>
+                      <p className="text-2xl font-bold text-slate-800">{myReadingStats.readingStreak} gün</p>
                     </div>
-                    <div className="bg-white rounded-xl shadow-sm border border-gray-100 p-4">
+                    <div className="bg-white rounded-2xl shadow-panel border border-slate-200/80 p-4">
                       <div className="flex items-center gap-2 mb-2">
                         <TrendingUp className="w-5 h-5 text-blue-500" />
                         <span className="text-sm text-gray-500">Günlük Ort. (30 gün)</span>
                       </div>
                       <p className="text-2xl font-bold text-slate-800">{myReadingStats.averageDailyMinutes} sayfa/gün</p>
                     </div>
-                    <div className="bg-white rounded-xl shadow-sm border border-gray-100 p-4">
+                    <div className="bg-white rounded-2xl shadow-panel border border-slate-200/80 p-4">
                       <div className="flex items-center gap-2 mb-2">
                         <Award className="w-5 h-5 text-green-500" />
                         <span className="text-sm text-gray-500">Tamamlanan</span>
@@ -1019,8 +976,8 @@ export default function StudentDashboard() {
                         return (
                           <div key={book.id} className="bg-white rounded-xl border border-gray-200 p-4 hover:shadow-md transition-shadow">
                             <div className="flex items-start gap-3">
-                              <div className="w-12 h-12 bg-emerald-100 rounded-xl flex items-center justify-center flex-shrink-0">
-                                <BookOpen className="w-6 h-6 text-emerald-600" />
+                              <div className="w-12 h-12 bg-brand-50 rounded-xl flex items-center justify-center flex-shrink-0">
+                                <BookOpen className="w-6 h-6 text-brand-600" />
                               </div>
                               <div className="flex-1 min-w-0">
                                 <h4 className="font-semibold text-slate-800 truncate">{book.title}</h4>
@@ -1035,7 +992,7 @@ export default function StudentDashboard() {
                                 </div>
                                 <div className="w-full bg-gray-200 rounded-full h-2">
                                   <div
-                                    className={`h-2 rounded-full transition-all ${progress === 100 ? 'bg-green-500' : 'bg-emerald-500'}`}
+                                    className={`h-2 rounded-full transition-all ${progress === 100 ? 'bg-green-500' : 'bg-brand-500'}`}
                                     style={{ width: `${progress}%` }}
                                   />
                                 </div>
@@ -1044,7 +1001,7 @@ export default function StudentDashboard() {
                             <div className="mt-3 flex flex-col gap-2">
                               <div className="flex items-center justify-between">
                                 <span className="px-2 py-0.5 rounded text-xs font-medium bg-blue-100 text-blue-700">
-                                  📖 Okunuyor
+                                  Okunuyor
                                 </span>
                                 <span className="text-xs text-gray-400">
                                   {totalPagesRead > 0 ? `${totalPagesRead} sayfa` : 'Henüz başlamadı'}
@@ -1053,7 +1010,7 @@ export default function StudentDashboard() {
                               <button
                                 type="button"
                                 onClick={() => handleMarkMyBookFinished(book.id)}
-                                className="w-full rounded-lg bg-emerald-600 py-2 text-xs font-semibold text-white hover:bg-emerald-700"
+                                className="w-full rounded-lg bg-brand-600 py-2 text-xs font-semibold text-white hover:bg-brand-700"
                               >
                                 Kitabı bitirdim
                               </button>
@@ -1075,7 +1032,7 @@ export default function StudentDashboard() {
                   <BookMarked className="w-16 h-16 text-gray-300 mx-auto mb-4" />
                   <h3 className="text-xl font-semibold text-gray-700 mb-2">Kitap Okuma Takibi</h3>
                   <p className="text-gray-500 mb-4">Henüz okuma kaydınız bulunmuyor.</p>
-                  <div className="bg-emerald-50 rounded-xl p-4 text-sm text-emerald-700">
+                  <div className="bg-brand-50 rounded-xl p-4 text-sm text-brand-800">
                     <p className="font-medium mb-2">Çalışma kaydı haftalık plandan</p>
                     <p>Kitap okuma ve çalışma sürelerini Haftalık Plan üzerinden girebilirsiniz; koçunuz kitap eklediğinde burada da görünür.</p>
                   </div>

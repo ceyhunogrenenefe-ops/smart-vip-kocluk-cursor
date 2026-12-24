@@ -5,7 +5,7 @@ import {
   ClipboardList,
   School,
   ExternalLink,
-  Sparkles,
+  GraduationCap,
   KeyRound,
   Loader2,
   ScanLine,
@@ -397,9 +397,9 @@ export default function AcademicCenter() {
       short: 'Etüt',
       icon: School,
       activeClass:
-        'bg-gradient-to-br from-indigo-600 to-violet-600 text-white shadow-lg shadow-indigo-300/50 ring-2 ring-white/30 scale-[1.02]',
+        'bg-brand-600 text-white',
       inactiveClass:
-        'bg-white/90 text-indigo-900 border-2 border-indigo-100 hover:border-indigo-300 hover:bg-indigo-50/90'
+        'bg-white text-brand-800 border border-slate-200 hover:border-brand-300'
     },
     {
       id: 'exam',
@@ -407,9 +407,9 @@ export default function AcademicCenter() {
       short: 'Deneme',
       icon: ClipboardList,
       activeClass:
-        'bg-gradient-to-br from-emerald-600 to-teal-600 text-white shadow-lg shadow-emerald-300/50 ring-2 ring-white/30 scale-[1.02]',
+        'bg-brand-600 text-white',
       inactiveClass:
-        'bg-white/90 text-emerald-900 border-2 border-emerald-100 hover:border-emerald-300 hover:bg-emerald-50/90'
+        'bg-white text-brand-800 border border-slate-200 hover:border-brand-300'
     },
     {
       id: 'pool',
@@ -417,9 +417,9 @@ export default function AcademicCenter() {
       short: 'Havuz',
       icon: BookOpen,
       activeClass:
-        'bg-gradient-to-br from-sky-600 to-cyan-600 text-white shadow-lg shadow-sky-300/50 ring-2 ring-white/30 scale-[1.02]',
+        'bg-brand-600 text-white',
       inactiveClass:
-        'bg-white/90 text-sky-900 border-2 border-sky-100 hover:border-sky-300 hover:bg-sky-50/90'
+        'bg-white text-brand-800 border border-slate-200 hover:border-brand-300'
     }
   ];
 
@@ -436,12 +436,11 @@ export default function AcademicCenter() {
       <AcademicHataKarnesiCard />
       <MobileExamCalendarCard />
       <MobileStoreEntryCard />
-      <div className="relative overflow-hidden rounded-2xl border border-indigo-100 bg-gradient-to-br from-indigo-600 via-violet-600 to-fuchsia-600 p-4 text-white shadow-xl shadow-indigo-400/25 sm:p-6">
-        <div className="absolute -right-8 -top-8 h-32 w-32 rounded-full bg-white/10 blur-2xl" />
-        <div className="absolute -bottom-10 left-1/4 h-24 w-40 rounded-full bg-fuchsia-400/20 blur-2xl" />
+      <div className="relative overflow-hidden rounded-2xl bg-gradient-to-br from-brand-700 via-brand-600 to-brand-800 p-4 pl-6 text-white shadow-panel sm:p-6 sm:pl-8">
+        <span aria-hidden className="absolute inset-y-0 left-0 w-1.5 bg-vipred-600" />
         <div className="relative flex flex-wrap items-start gap-4">
-          <div className="flex h-12 w-12 shrink-0 items-center justify-center rounded-xl bg-white/20 backdrop-blur">
-            <Sparkles className="h-7 w-7 text-amber-200" />
+          <div className="flex h-12 w-12 shrink-0 items-center justify-center rounded-xl bg-white text-brand-600">
+            <GraduationCap className="h-7 w-7" />
           </div>
           <div>
             <h1 className="text-2xl font-bold tracking-tight">Akademik Merkez</h1>

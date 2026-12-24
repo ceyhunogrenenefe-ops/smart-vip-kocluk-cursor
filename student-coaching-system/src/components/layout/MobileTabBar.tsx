@@ -49,9 +49,9 @@ export default function MobileTabBar() {
                 end={end}
                 aria-current={isActive ? 'page' : undefined}
                 className={cn(
-                  'flex min-h-[50px] flex-col items-center justify-center gap-0.5 rounded-lg px-0.5 py-1 text-[9px] font-semibold leading-tight transition-colors touch-manipulation sm:text-[10px]',
+                  'relative flex min-h-[50px] flex-col items-center justify-center gap-0.5 rounded-lg px-0.5 py-1 text-[9px] font-semibold leading-tight transition-colors touch-manipulation sm:text-[10px]',
                   isActive
-                    ? 'bg-indigo-50 text-indigo-700'
+                    ? 'text-brand-600 before:absolute before:inset-x-4 before:-top-1 before:h-[3px] before:rounded-b-full before:bg-vipred-600'
                     : 'text-slate-500 hover:text-slate-800 active:bg-slate-100'
                 )}
               >

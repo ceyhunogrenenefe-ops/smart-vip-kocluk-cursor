@@ -518,7 +518,8 @@ export default function Students() {
     const id = coachId.trim();
     const teacher = coaches.find((t) => t.id === id);
     if (teacher) return teacher.name;
-    return `Koç (${id.slice(0, 8)}…)`;
+    // Koç yalnız kendi kaydını görür; başka koçun adı listede olmaz.
+    return effectiveUser?.role === 'coach' ? 'Başka bir koç' : 'Koç kaydı bulunamadı';
   };
 
   const platformUserLabel = (userId: string) =>
@@ -599,7 +600,7 @@ export default function Students() {
       </div>
 
       {/* Filters */}
-      <div className="bg-white rounded-xl shadow-sm border border-gray-100 p-4">
+      <div className="bg-white rounded-2xl shadow-panel border border-slate-200/80 p-4">
         <div className="flex flex-col md:flex-row gap-4">
           {/* Arama */}
           <div className="flex-1 relative">
@@ -679,16 +680,16 @@ export default function Students() {
             <div
               key={student.id}
               id={`student-card-${student.id}`}
-              className="bg-white rounded-xl shadow-sm border border-gray-100 p-5 hover:shadow-md transition-shadow"
+              className="bg-white rounded-2xl shadow-panel border border-slate-200/80 p-5 hover:shadow-md transition-shadow"
             >
               {/* Header */}
-              <div className="flex items-start justify-between mb-4">
-                <div className="flex items-center gap-3">
-                  <div className="w-12 h-12 bg-gradient-to-br from-blue-500 to-blue-600 rounded-full flex items-center justify-center text-white font-bold text-lg">
+              <div className="flex items-start justify-between gap-2 mb-4">
+                <div className="flex min-w-0 items-center gap-3">
+                  <div className="w-12 h-12 shrink-0 bg-brand-600 rounded-full flex items-center justify-center text-white font-bold text-lg">
                     {student.name.charAt(0)}
                   </div>
-                  <div>
-                    <h3 className="font-semibold text-slate-800">{student.name}</h3>
+                  <div className="min-w-0">
+                    <h3 className="font-semibold text-slate-800 break-words">{student.name}</h3>
                     <p className="text-sm text-gray-500">{formatClassLevelLabel(student.classLevel)}</p>
                     <p className="text-xs text-indigo-600 font-medium">{(student.programName || inferProgramName(student.classLevel)).toUpperCase()}</p>
                     {(programGroups.membershipIndex.get(student.id) || []).length ? (
@@ -697,7 +698,7 @@ export default function Students() {
                           <span
                             key={c.id}
                             title={groupLabel(c, programGroups.programsById)}
-                            className="max-w-[180px] truncate rounded bg-violet-50 px-1.5 py-0.5 text-[10px] font-semibold text-violet-800"
+                            className="max-w-full truncate rounded bg-violet-50 px-1.5 py-0.5 text-[10px] font-semibold text-violet-800"
                           >
                             {groupLabel(c, programGroups.programsById)}
                           </span>
@@ -711,7 +712,7 @@ export default function Students() {
                     ) : null}
                   </div>
                 </div>
-                <div className="flex items-center gap-1">
+                <div className="flex shrink-0 items-center">
                   {canEnterStudentAccount(student) ? (
                     <button
                       type="button"
@@ -783,7 +784,7 @@ export default function Students() {
                 </div>
                 <div className="text-center">
                   <p className="text-lg font-bold text-slate-800">%{stats.realizationRate}</p>
-                  <p className="text-xs text-gray-500">Oran</p>
+                  <p className="text-xs text-gray-500">Hedefe ulaşma</p>
                 </div>
               </div>
             </div>
@@ -793,7 +794,7 @@ export default function Students() {
 
       {/* Empty State */}
       {filteredStudents.length === 0 && (
-        <div className="bg-white rounded-xl shadow-sm border border-gray-100 p-12 text-center">
+        <div className="bg-white rounded-2xl shadow-panel border border-slate-200/80 p-12 text-center">
           <GraduationCap className="w-16 h-16 text-gray-300 mx-auto mb-4" />
           <h3 className="text-lg font-semibold text-slate-800 mb-2">Öğrenci Bulunamadı</h3>
           <p className="text-gray-500 mb-4">
@@ -1220,7 +1221,7 @@ export default function Students() {
           <>
             <AppModalHeader className="!items-start">
               <div className="flex items-center gap-4 min-w-0">
-                <div className="w-16 h-16 shrink-0 bg-gradient-to-br from-blue-500 to-blue-600 rounded-full flex items-center justify-center text-white text-2xl font-bold">
+                <div className="w-16 h-16 shrink-0 bg-brand-600 rounded-full flex items-center justify-center text-white text-2xl font-bold">
                   {selectedStudent.name.charAt(0)}
                 </div>
                 <div className="min-w-0">
