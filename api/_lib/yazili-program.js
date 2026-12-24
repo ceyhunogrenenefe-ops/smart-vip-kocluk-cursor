@@ -1,7 +1,7 @@
 /**
  * Yazılıya hazırlık programı — saf yardımcılar (DB'siz, test edilebilir).
  * - Ders adı eşleme (programdaki "FEN BİLGİSİ" = takvimdeki "Fen Bilimleri")
- * - 2026-2027 1. dönem 1. yazılı ortak takvimi
+ * - 2026-2027 1. dönem 2. yazılı ortak takvimi
  * - Varsayılan ayarlar ve otomatik yerleştirme
  */
 
@@ -48,30 +48,30 @@ export function yaziliDersiMi(value) {
 }
 
 /**
- * 2026-2027 1. dönem 1. ortak yazılı takvimi (kurumun paylaştığı görsellerden).
+ * 2026-2027 1. dönem 2. ortak yazılı takvimi (MEB, 4-12 Ocak 2027).
  * levels: sınıf seviyesi. not: ekranda gösterilecek kısa açıklama.
  */
 export const YAZILI_TAKVIMI = {
-  ad: '2026-2027 1. dönem 1. yazılı',
+  ad: '2026-2027 1. dönem 2. yazılı',
   sinavlar: [
-    { key: 'fen', ad: 'Fen Bilimleri', tarih: '2026-11-03', levels: [5, 6, 7] },
-    { key: 'matematik', ad: 'Matematik', tarih: '2026-11-05', levels: [5, 7] },
-    { key: 'sosyal', ad: 'Sosyal Bilgiler', tarih: '2026-11-06', levels: [5, 6, 7] },
-    { key: 'turkce', ad: 'Türkçe', tarih: '2026-11-10', levels: [5, 6, 7], not: '4. ders saatinde' },
-    { key: 'matematik', ad: 'Matematik', tarih: '2026-11-11', levels: [6], not: 'Ülke geneli' },
-    { key: 'ingilizce', ad: 'İngilizce', tarih: '2026-11-12', levels: [5, 6], not: '7. sınıfta ortak yazılı yok' },
-    { key: 'din', ad: 'Din Kültürü ve Ahlak Bilgisi', tarih: '2026-11-13', levels: [5, 6, 7] },
-    { key: 'biyoloji', ad: 'Biyoloji', tarih: '2026-11-03', levels: [9, 10, 11] },
-    { key: 'kimya', ad: 'Kimya', tarih: '2026-11-04', levels: [9, 10, 11] },
-    { key: 'tarih', ad: 'Tarih', tarih: '2026-11-04', levels: [9, 10, 11] },
-    { key: 'matematik', ad: 'Matematik', tarih: '2026-11-05', levels: [9, 10, 11] },
-    { key: 'fizik', ad: 'Fizik', tarih: '2026-11-06', levels: [9, 10, 11] },
-    { key: 'felsefe', ad: 'Felsefe', tarih: '2026-11-06', levels: [9, 10, 11] },
-    { key: 'cografya', ad: 'Coğrafya', tarih: '2026-11-10', levels: [9, 10, 11], not: '4. ders saatinde' },
-    { key: 'edebiyat', ad: 'Türk Dili ve Edebiyatı', tarih: '2026-11-11', levels: [9, 11] },
-    { key: 'din', ad: 'Din Kültürü ve Ahlak Bilgisi', tarih: '2026-11-11', levels: [9, 10, 11] },
-    { key: 'edebiyat', ad: 'Türk Dili ve Edebiyatı', tarih: '2026-11-12', levels: [10], not: 'Ülke geneli' },
-    { key: 'ingilizce', ad: 'İngilizce', tarih: '2026-11-13', levels: [9, 10], not: '11. sınıfta ortak yazılı yok' }
+    { key: 'matematik', ad: 'Matematik', tarih: '2027-01-04', levels: [5, 6, 7] },
+    { key: 'turkce', ad: 'Türkçe', tarih: '2027-01-05', levels: [7], not: 'Ülke geneli' },
+    { key: 'din', ad: 'Din Kültürü ve Ahlak Bilgisi', tarih: '2027-01-06', levels: [5, 6, 7] },
+    { key: 'fen', ad: 'Fen Bilimleri', tarih: '2027-01-07', levels: [5, 6, 7] },
+    { key: 'turkce', ad: 'Türkçe', tarih: '2027-01-08', levels: [5, 6] },
+    { key: 'ingilizce', ad: 'İngilizce', tarih: '2027-01-11', levels: [5, 6], not: '7. sınıfta ortak yazılı yok' },
+    { key: 'sosyal', ad: 'Sosyal Bilgiler', tarih: '2027-01-12', levels: [5, 6, 7] },
+    { key: 'fizik', ad: 'Fizik', tarih: '2027-01-04', levels: [9, 10, 11] },
+    { key: 'felsefe', ad: 'Felsefe', tarih: '2027-01-04', levels: [9, 10, 11] },
+    { key: 'biyoloji', ad: 'Biyoloji', tarih: '2027-01-05', levels: [9, 10, 11] },
+    { key: 'tarih', ad: 'Tarih', tarih: '2027-01-05', levels: [9, 10, 11] },
+    { key: 'matematik', ad: 'Matematik', tarih: '2027-01-06', levels: [9], not: 'Ülke geneli' },
+    { key: 'kimya', ad: 'Kimya', tarih: '2027-01-07', levels: [9, 10, 11] },
+    { key: 'cografya', ad: 'Coğrafya', tarih: '2027-01-07', levels: [9, 10, 11] },
+    { key: 'edebiyat', ad: 'Türk Dili ve Edebiyatı', tarih: '2027-01-08', levels: [9, 10, 11] },
+    { key: 'din', ad: 'Din Kültürü ve Ahlak Bilgisi', tarih: '2027-01-08', levels: [9, 10, 11] },
+    { key: 'ingilizce', ad: 'İngilizce', tarih: '2027-01-11', levels: [9, 10], not: '11. sınıfta ortak yazılı yok' },
+    { key: 'matematik', ad: 'Matematik', tarih: '2027-01-12', levels: [10, 11] }
   ]
 };
 

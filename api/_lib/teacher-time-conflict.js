@@ -67,3 +67,18 @@ export function slotFreedByCancelledSession({ slot, cancelledRows }) {
       timeRangesOverlapHms(slot.start_time, slot.end_time, row?.start_time, row?.end_time)
   );
 }
+
+/**
+ * Şablondan üretilen o günkü oturum başka saate taşınmış, başka öğretmene verilmiş
+ * ya da (taşındıktan sonra) iptal edilmişse şablonun eski saati o tarihte boştur.
+ * Oturum hâlâ o saatteyse zaten oturum çakışması olarak yakalanır; burada yalnızca
+ * şablonun kendi engeli değerlendirilir.
+ *
+ * @param {{slot: {id?: string}, sessionsOnDate: Array<{origin_slot_id?: string}>}} args
+ * @returns {boolean} true = şablon engeli düşer
+ */
+export function slotReplacedBySessionOnDate({ slot, sessionsOnDate }) {
+  const slotId = String(slot?.id || '').trim();
+  if (!slotId) return false;
+  return (sessionsOnDate || []).some((row) => String(row?.origin_slot_id || '').trim() === slotId);
+}

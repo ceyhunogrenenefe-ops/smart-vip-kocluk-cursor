@@ -117,7 +117,9 @@ import {
 import { isSolutionLessonSubject } from '../api/_lib/solution-appointments-core.js';
 import {
   findBlockingTeacherRow,
-  slotFreedByCancelledSession
+  slotFreedByCancelledSession,
+  slotReplacedBySessionOnDate,
+  teacherRowBlocksNewLesson
 } from '../api/_lib/teacher-time-conflict.js';
 import { listScheduledSessionBatchPeers } from '../api/_lib/class-session-batch-peers.js';
 import { ensureClassTeacherLink, getTeacherPanelClassIds } from '../api/_lib/teacher-class-scope.js';
@@ -421,31 +423,30 @@ async function teacherTimeConflictOnDate({
     .eq('teacher_id', teacherId)
     .eq('day_of_week', dow);
   if (slErr) throw slErr;
-  const slotHit = findBlockingTeacherRow({
-    start,
-    end,
-    subject,
-    ownClassId,
-    rows: slots || []
-  });
-  if (slotHit) {
+  const slotHits = (slots || []).filter((row) =>
+    teacherRowBlocksNewLesson({ start, end, subject, ownClassId }, row)
+  );
+  if (slotHits.length) {
     /**
-     * Şablon o gün ders olduğunu söylüyor ama bu TARİHTEKİ oturum iptal edilmişse
-     * gerçekte ders yok; yerine yenisi eklenebilmeli. İptal edilmiş oturum aynı
-     * sınıf ve çakışan saatteyse şablon engeli düşer.
+     * Şablon o gün ders olduğunu söylüyor ama bu TARİHTEKİ oturum iptal edilmiş ya da
+     * başka saate taşınmışsa gerçekte o saatte ders yok; yerine yenisi eklenebilmeli.
      */
-    const { data: cancelledRows, error: cErr } = await supabaseAdmin
+    const { data: dayRows, error: dErr } = await supabaseAdmin
       .from('class_sessions')
-      .select('id,class_id,start_time,end_time,status')
-      .eq('teacher_id', teacherId)
+      .select('id,class_id,teacher_id,start_time,end_time,status,origin_slot_id')
       .eq('lesson_date', lessonDate)
-      .eq('status', 'cancelled');
-    if (cErr) throw cErr;
-    const freedByCancellation = slotFreedByCancelledSession({
-      slot: slotHit,
-      cancelledRows: cancelledRows || []
-    });
-    if (!freedByCancellation) {
+      .in('class_id', [...new Set(slotHits.map((r) => r.class_id).filter(Boolean))]);
+    if (dErr) throw dErr;
+    const sessionsOnDate = dayRows || [];
+    const cancelledRows = sessionsOnDate.filter(
+      (r) => String(r.status || '') === 'cancelled' && String(r.teacher_id || '') === String(teacherId)
+    );
+    const slotHit = slotHits.find(
+      (slot) =>
+        !slotFreedByCancelledSession({ slot, cancelledRows }) &&
+        !slotReplacedBySessionOnDate({ slot, sessionsOnDate })
+    );
+    if (slotHit) {
       return {
         ok: false,
         reason: await teacherConflictMessage({ teacherId, row: slotHit, lessonDate, weekly: true }),

@@ -24,15 +24,25 @@ test('ders adlari takvimle eslesir', () => {
   assert.equal(yaziliDersiMi('MATEMATİK'), true);
 });
 
-test('seviye ve takvim: 6. sinif matematik 11 Kasim, 7. sinif ingilizce yok', () => {
+test('seviye ve takvim: 2. yazili tarihleri (4-12 Ocak 2027)', () => {
   assert.equal(sinifSeviyesi('6'), 6);
   assert.equal(sinifSeviyesi('LGS'), 8);
   assert.equal(sinifSeviyesi('YKS SAYISAL'), null);
-  const alti = takvimSinavlari(6);
-  assert.deepEqual(alti.filter((s) => s.key === 'matematik').map((s) => s.tarih), ['2026-11-11']);
-  assert.equal(takvimSinavlari(7).some((s) => s.key === 'ingilizce'), false);
-  assert.deepEqual(takvimSinavlari(10).filter((s) => s.key === 'edebiyat').map((s) => s.tarih), ['2026-11-12']);
-  assert.equal(takvimSinavlari(11).some((s) => s.key === 'ingilizce'), false);
+  const gun = (seviye, key) => takvimSinavlari(seviye).filter((s) => s.key === key).map((s) => s.tarih);
+  assert.deepEqual(gun(6, 'matematik'), ['2027-01-04']);
+  assert.deepEqual(gun(7, 'turkce'), ['2027-01-05']);
+  assert.deepEqual(gun(5, 'turkce'), ['2027-01-08']);
+  assert.deepEqual(gun(7, 'ingilizce'), []);
+  assert.deepEqual(gun(9, 'matematik'), ['2027-01-06']);
+  assert.deepEqual(gun(10, 'matematik'), ['2027-01-12']);
+  assert.deepEqual(gun(11, 'edebiyat'), ['2027-01-08']);
+  assert.deepEqual(gun(11, 'ingilizce'), []);
+  // Her seviyede bir dersin tek yazılı tarihi olur; hepsi MEB aralığında ve hafta içidir
+  for (const seviye of [5, 6, 7, 9, 10, 11]) {
+    const liste = takvimSinavlari(seviye);
+    assert.equal(new Set(liste.map((s) => s.key)).size, liste.length);
+    assert.ok(liste.every((s) => s.tarih >= '2027-01-04' && s.tarih <= '2027-01-12' && haftaGunu(s.tarih) <= 5));
+  }
 });
 
 test('tarih yardimcilari: 31 Ekim 2026 cumartesi, aralik 9 gun', () => {
