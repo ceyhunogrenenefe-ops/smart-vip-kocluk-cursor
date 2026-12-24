@@ -55,7 +55,7 @@ export type Ders = {
   status: 'draft' | 'published';
   session_id: string | null;
 };
-export type Mesgul = { id?: string; class_id: string; teacher_id: string | null; lesson_date?: string; day_of_week?: number; start_time: string; end_time: string; subject: string };
+export type Mesgul = { id?: string; class_id: string; teacher_id: string | null; lesson_date?: string; day_of_week?: number; /** Haftalık dersin o gün silindiği/taşındığı tarihler */ bos_tarihler?: string[]; start_time: string; end_time: string; subject: string };
 export type Durum = {
   institution_id: string;
   institutions: { id: string; name: string }[];
@@ -200,7 +200,7 @@ export default function YaziliProgramPage() {
       if (satir?.exam_date && d.lesson_date >= satir.exam_date) out.push(`Yazılı ${kisaTarih(satir.exam_date)}; ders yazılıdan sonra`);
       if (!d.teacher_id) out.push('Öğretmen seçilmemiş');
       const dow = haftaGunu(d.lesson_date);
-      const ayniGun = (m: Mesgul) => m.lesson_date === d.lesson_date || m.day_of_week === dow;
+      const ayniGun = (m: Mesgul) => m.lesson_date === d.lesson_date || (m.day_of_week === dow && !m.bos_tarihler?.includes(d.lesson_date));
       const digerleri = durum.items.filter((x) => x.id !== d.id && x.lesson_date === d.lesson_date && cakisir(x, d));
       const sinifCakisan =
         digerleri.find((x) => x.class_id === d.class_id) ||

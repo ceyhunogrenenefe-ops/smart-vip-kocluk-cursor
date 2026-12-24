@@ -4,6 +4,8 @@
  * - 2026-2027 1. dönem 2. yazılı ortak takvimi
  * - Varsayılan ayarlar ve otomatik yerleştirme
  */
+import { slotFreedByCancelledSession, slotReplacedBySessionOnDate } from './teacher-time-conflict.js';
+
 
 const TR_MAP = { ı: 'i', İ: 'i', ç: 'c', ş: 's', ğ: 'g', ö: 'o', ü: 'u', â: 'a', î: 'i', û: 'u' };
 
@@ -192,6 +194,28 @@ export function gununBloklari(iso, ayar) {
 const cakisir = (a, b) => dakika(a.start) < dakika(b.end) && dakika(b.start) < dakika(a.end);
 
 /**
+ * Haftalık şablondaki dersin boş kaldığı tarihler: o günkü oturumu silinmiş, başka saate
+ * taşınmış ya da başka öğretmene verilmişse şablon saati o tarihte dolu sayılmaz
+ * (öğretmen çakışma kontrolüyle aynı kural). Oturum yerinde duruyorsa zaten oturum olarak görünür.
+ * @param {{id?: string, class_id: string, day_of_week: number, start_time: string, end_time: string}} slot
+ * @param {object[]} oturumlar iptal edilenler dahil tarihli oturumlar
+ * @returns {string[]}
+ */
+export function slotBosTarihler(slot, oturumlar) {
+  const out = new Set();
+  for (const o of oturumlar || []) {
+    if (!o.lesson_date || haftaGunu(o.lesson_date) !== Number(slot.day_of_week)) continue;
+    if (
+      slotReplacedBySessionOnDate({ slot, sessionsOnDate: [o] }) ||
+      (o.status === 'cancelled' && slotFreedByCancelledSession({ slot, cancelledRows: [o] }))
+    ) {
+      out.add(o.lesson_date);
+    }
+  }
+  return [...out].sort();
+}
+
+/**
  * Meşguliyet listesi: weekly slot'lar (haftanın günü) + tarihli oturumlar + programdaki dersler.
  * @returns {(tur:'class'|'teacher', id:string, iso:string) => {start:string,end:string}[]}
  */
@@ -204,7 +228,7 @@ export function mesguliyetOlustur({ slots = [], sessions = [], items = [] }) {
     map.get(k).push(aralik);
   };
   for (const s of slots) {
-    const a = { start: String(s.start_time).slice(0, 5), end: String(s.end_time).slice(0, 5) };
+    const a = { start: String(s.start_time).slice(0, 5), end: String(s.end_time).slice(0, 5), bos: s.bos_tarihler };
     ekle('class', s.class_id, `dow${s.day_of_week}`, a);
     ekle('teacher', s.teacher_id, `dow${s.day_of_week}`, a);
   }
@@ -214,7 +238,7 @@ export function mesguliyetOlustur({ slots = [], sessions = [], items = [] }) {
     ekle('teacher', s.teacher_id, s.lesson_date, a);
   }
   return (tur, id, iso) => [
-    ...(map.get(`${tur}|${id}|dow${haftaGunu(iso)}`) || []),
+    ...(map.get(`${tur}|${id}|dow${haftaGunu(iso)}`) || []).filter((x) => !x.bos?.includes(iso)),
     ...(map.get(`${tur}|${id}|${iso}`) || [])
   ];
 }

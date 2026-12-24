@@ -6,8 +6,10 @@ import {
   dersAnahtari,
   gunler,
   haftaGunu,
+  mesguliyetOlustur,
   otomatikYerlestir,
   sinifSeviyesi,
+  slotBosTarihler,
   takvimSinavlari,
   yaziliDersiMi
 } from '../yazili-program.js';
@@ -136,4 +138,18 @@ test('ortak program baglari: gecersizler atilir, tarih sirasi duzeltilir', () =>
     [{ siniflar: [A, B], baslangic: '2026-10-31', bitis: '2026-11-13' }]
   );
   assert.deepEqual(ayariTemizle({}).baglar, []);
+});
+
+test('silinen ya da tasinan haftalik ders o tarihte bos sayilir, diger haftalarda dolu kalir', () => {
+  const slot = { id: 's1', class_id: 'a', teacher_id: 't1', day_of_week: 2, start_time: '17:50:00', end_time: '18:30:00' };
+  const bos = slotBosTarihler(slot, [
+    { class_id: 'a', lesson_date: '2027-01-05', start_time: '17:00', end_time: '17:40', status: 'scheduled', origin_slot_id: 's1' },
+    { class_id: 'a', lesson_date: '2027-01-12', start_time: '17:50', end_time: '18:30', status: 'cancelled', origin_slot_id: null },
+    { class_id: 'b', lesson_date: '2027-01-19', start_time: '17:50', end_time: '18:30', status: 'cancelled', origin_slot_id: null },
+    { class_id: 'a', lesson_date: '2027-01-26', start_time: '19:30', end_time: '20:10', status: 'cancelled', origin_slot_id: null }
+  ]);
+  assert.deepEqual(bos, ['2027-01-05', '2027-01-12']);
+  const mesgul = mesguliyetOlustur({ slots: [{ ...slot, bos_tarihler: bos }] });
+  assert.equal(mesgul('teacher', 't1', '2027-01-05').length, 0);
+  assert.equal(mesgul('class', 'a', '2027-01-19').length, 1);
 });
