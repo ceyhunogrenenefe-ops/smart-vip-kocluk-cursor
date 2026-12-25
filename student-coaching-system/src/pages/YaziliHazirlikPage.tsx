@@ -21,7 +21,7 @@ type Dosya = {
   file_name: string;
   updated_at: string;
   mine?: boolean;
-  /** Yalnız kurumun hazır çalışmalarında gelir (5-8. sınıf) */
+  /** Yalnız kurumun hazır çalışmalarında gelir (5-11. sınıf) */
   raf_adi?: string;
 };
 

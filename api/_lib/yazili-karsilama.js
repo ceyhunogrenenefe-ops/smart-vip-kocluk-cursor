@@ -1,7 +1,8 @@
 /**
  * Yazılı çalışmaları karşılama mesajı — girişte açılan pencerenin metinleri.
  *
- * Yalnızca hazır çalışması olan sınıflar (5–8 / LGS, bkz. hazirSeviye) mesaj görür; lise görmez.
+ * Yalnızca 5–8 / LGS sınıfları (bkz. hazirSeviye) mesaj görür. Lisenin de hazır çalışması var ama
+ * metinler ortaokula göre yazıldığından lise görmez.
  * 8. sınıfta derste yazılı çalışması yapılmaz, öğrenci PDF'leri etüt saatlerinde çözer.
  */
 import { supabaseAdmin } from './supabase-admin.js';
@@ -34,7 +35,7 @@ const OGRETMEN = {
 
 /** Sınıflardan mesaj türleri: 'ders' (5–7), 'etut' (8). Lise ve başka kurum: boş. */
 export function mesajTurleri(siniflar) {
-  const seviyeler = (siniflar || []).map(hazirSeviye).filter(Boolean);
+  const seviyeler = (siniflar || []).map(hazirSeviye).filter((s) => s && s <= 8);
   const turler = [];
   if (seviyeler.some((s) => s < 8)) turler.push('ders');
   if (seviyeler.includes(8)) turler.push('etut');
