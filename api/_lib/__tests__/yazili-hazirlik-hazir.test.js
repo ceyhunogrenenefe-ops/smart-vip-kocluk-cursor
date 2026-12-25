@@ -11,16 +11,19 @@ import {
 
 const sinif = (id, class_level, institution_id = HAZIR_KURUM_ID) => ({ id, name: id, class_level, institution_id });
 
-test('yalnizca bu kurumun 5-8. siniflari hazir calisma gorur', () => {
+test('yalnizca bu kurumun 5-11. siniflari hazir calisma gorur', () => {
   assert.equal(hazirSeviye(sinif('a', '5')), 5);
   assert.equal(hazirSeviye(sinif('a', 'LGS')), 8);
-  assert.equal(hazirSeviye(sinif('a', '9')), null);
+  assert.equal(hazirSeviye(sinif('a', '9')), 9);
+  assert.equal(hazirSeviye(sinif('a', '11')), 11);
+  assert.equal(hazirSeviye(sinif('a', '12')), null);
+  assert.equal(hazirSeviye(sinif('a', '9', 'baska-kurum')), null);
   assert.equal(hazirSeviye(sinif('a', '4')), null);
   assert.equal(hazirSeviye(sinif('a', null)), null);
   assert.equal(hazirSeviye(sinif('a', '7', 'baska-kurum')), null);
 });
 
-test('her sinifta 6 ders x 3 calisma, hepsi 1. donem 2. yazili', () => {
+test('ortaokulda her sinifta 6 ders x 3 calisma, hepsi 1. donem 2. yazili', () => {
   for (const s of ['5', '6', '7', 'LGS']) {
     const liste = hazirCalismalar([sinif('x', s)]);
     assert.equal(liste.length, 18);
@@ -38,10 +41,10 @@ test('1 ozet, 2 yazili sorulari, 3 yuz soruluk calisma', () => {
   assert.match(url(3), /\/6-sinif-matematik-1-donem-2-yazili-100-soruda\.pdf$/);
 });
 
-test('raf basligi yalniz 5-8 hazir calismalarinda gelir, lisede hic yoktur', () => {
+test('ortaokulda uc rafin da basligi gelir, 12 ve YKS hic calisma gormez', () => {
   const adlar = [...new Set(hazirCalismalar([sinif('x', '5')]).map((d) => `${d.calisma}:${d.raf_adi}`))];
   assert.deepEqual(adlar, ['1:Konu özeti', '2:Yazılı soruları', '3:100 soruluk ek çalışma']);
-  for (const s of ['9', '10', '11', '12', 'YKS']) assert.deepEqual(hazirCalismalar([sinif('x', s)]), []);
+  for (const s of ['12', 'YKS']) assert.deepEqual(hazirCalismalar([sinif('x', s)]), []);
 });
 
 test('8. sinifta sosyal yerine inkilap vardir', () => {
@@ -67,4 +70,25 @@ test('kimlik baska sinifla ya da olmayan dersle kullanilamaz', () => {
   assert.equal(hazirIndirme('hazir~x~sosyal~1', s), null);
   assert.equal(hazirIndirme('hazir~x~fen~4', s), null);
   assert.equal(hazirIndirme('hazir~x~fen~1', { ...s, institution_id: 'baska' }), null);
+});
+
+test('lisede 5 ders x 2 calisma: ozet ve sorular, 100 soruluk calisma yok', () => {
+  for (const s of ['9', '10', '11']) {
+    const sn = sinif('x', s);
+    const liste = hazirCalismalar([sn]);
+    assert.equal(liste.length, 10);
+    assert.deepEqual([...new Set(liste.map((d) => `${d.calisma}:${d.raf_adi}`))], ['1:Konu özeti', '2:Yazılı soruları']);
+    assert.deepEqual([...new Set(liste.map((d) => d.subject))].sort(), ['BİYOLOJİ', 'EDEBİYAT', 'FİZİK', 'KİMYA', 'MATEMATİK'].sort());
+    assert.equal(hazirIndirme('hazir~x~fizik~3', sn), null);
+    assert.equal(hazirIndirme('hazir~x~turkce~1', sn), null);
+    assert.ok(hazirIndirme('hazir~x~edebiyat~1', sn).url.endsWith(`/${s}-sinif-edebiyat-1-donem-2-yazili-konu-ozeti.pdf`));
+    assert.ok(hazirIndirme('hazir~x~fizik~2', sn).url.endsWith(`/${s}-sinif-fizik-1-donem-2-yazili-sorulari.pdf`));
+  }
+  assert.equal(hazirIndirme('hazir~x~fizik~1', sinif('x', '7')), null);
+});
+
+test('lisede ders adi programdaki yazimla gelir', () => {
+  const dersler = new Set(hazirCalismalar([sinif('x', '11')], { x: ['Türkçe', 'Edebiyat', 'Fizik'] }).map((d) => d.subject));
+  assert.ok(dersler.has('Edebiyat') && dersler.has('Fizik'));
+  assert.ok(!dersler.has('Türkçe') && !dersler.has('EDEBİYAT'));
 });
