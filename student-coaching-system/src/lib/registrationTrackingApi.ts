@@ -1,4 +1,5 @@
 import { apiFetch } from './session';
+import { readActiveInstitutionIdForRole } from './activeInstitutionScope';
 
 export type RegLead = {
   id: string;
@@ -98,6 +99,9 @@ async function rtFetch<T>(op: string, init: RequestInit & { query?: Record<strin
       if (v != null && v !== '') sp.set(k, v);
     }
   }
+  // Süper admin hangi kurumu seçtiyse pipeline da onu göstersin (bu depo yalnız süper adminde dolu)
+  const superAdminInst = readActiveInstitutionIdForRole('super_admin');
+  if (superAdminInst && !sp.get('institution_id')) sp.set('institution_id', superAdminInst);
   const res = await apiFetch(`/api/registration-tracking?${sp.toString()}`, {
     ...init,
     headers: { 'Content-Type': 'application/json', ...(init.headers || {}) }
