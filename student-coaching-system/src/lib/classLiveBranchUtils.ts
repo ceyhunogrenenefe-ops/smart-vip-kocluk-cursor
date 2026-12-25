@@ -1,5 +1,6 @@
 import type { Student } from '../types';
 import { turkishFold } from './userBulkImport';
+import { studentBranchAllowed } from './classPickerBranch';
 
 export function resolveStudentInList(students: Student[], id: string): Student | undefined {
   const needle = String(id || '').trim();
@@ -17,7 +18,7 @@ export function compactLevelKey(s: string): string {
   return turkishFold(String(s)).replace(/[\s\-_/]/g, '');
 }
 
-/** Grup sınıfı seviye + şubesi seçiliyken yalnızca eşleşen öğrenciler (students.school = şube) */
+/** Seviyesi uyan öğrenciler; şube seçiliyse o şube + şubesi atanmamışlar (students.school = şube) */
 export function studentMatchesClassLevelAndBranch(
   s: Student,
   classLevel: string | null | undefined,
@@ -32,11 +33,7 @@ export function studentMatchesClassLevelAndBranch(
     compactLevelKey(stLev).includes(compactLevelKey(lv)) ||
     compactLevelKey(lv).includes(compactLevelKey(stLev));
   if (!levelOk) return false;
-  const br = String(classBranch || '').trim();
-  if (!br) return true;
-  const sch = String(s.school ?? '').trim();
-  if (!sch) return false;
-  return compactLevelKey(sch) === compactLevelKey(br);
+  return studentBranchAllowed(s.school, classBranch, compactLevelKey);
 }
 
 /** Kullanıcı yönetimindeki öğrenci şubeleri (school) + mevcut sınıf şubeleri */

@@ -253,40 +253,47 @@ export default function ClassLiveLessons() {
   const needsInstitutionPicker =
     canManageClasses && !userHasAnyRole(effectiveUser, ['admin', 'super_admin']);
   const [pickerExtraStudents, setPickerExtraStudents] = useState<Student[]>([]);
-  useEffect(() => {
-    if (!needsInstitutionPicker) {
-      setPickerExtraStudents([]);
-      return;
+  /**
+   * Yönetici dahil herkes için form açılırken de çağrılır: öğrenci listesi oturum başında bir
+   * kez yüklendiğinden, sonradan kaydolan öğrenci sayfa yenilenmeden seçicide görünmüyordu.
+   */
+  const pickerRequestRef = useRef(0);
+  const loadPickerStudents = useCallback(async () => {
+    if (!canManageClasses) return;
+    const requestId = ++pickerRequestRef.current;
+    try {
+      const qs = new URLSearchParams({ op: 'class-student-candidates' });
+      if (programInstId) qs.set('institution_id', programInstId);
+      const res = await apiFetch(`/api/class-live-lessons?${qs.toString()}`);
+      if (!res.ok) return;
+      const j = (await res.json().catch(() => ({}))) as {
+        data?: { id: string; name: string; class_level: string | null; school: string | null; institution_id: string | null }[];
+      };
+      if (requestId !== pickerRequestRef.current) return;
+      setPickerExtraStudents(
+        (j.data || []).map(
+          (r) =>
+            ({
+              id: r.id,
+              name: r.name,
+              classLevel: r.class_level ?? '',
+              school: r.school ?? '',
+              institutionId: r.institution_id ?? undefined
+            }) as unknown as Student
+        )
+      );
+    } catch {
+      /* liste yüklenemezse mevcut kapsam kullanılır */
     }
-    let cancelled = false;
-    void (async () => {
-      try {
-        const res = await apiFetch('/api/class-live-lessons?op=class-student-candidates');
-        if (!res.ok) return;
-        const j = (await res.json().catch(() => ({}))) as {
-          data?: { id: string; name: string; class_level: string | null; school: string | null; institution_id: string | null }[];
-        };
-        if (cancelled) return;
-        setPickerExtraStudents(
-          (j.data || []).map(
-            (r) =>
-              ({
-                id: r.id,
-                name: r.name,
-                classLevel: r.class_level ?? '',
-                school: r.school ?? '',
-                institutionId: r.institution_id ?? undefined
-              }) as unknown as Student
-          )
-        );
-      } catch {
-        /* liste yüklenemezse mevcut kapsam kullanılır */
-      }
-    })();
+  }, [canManageClasses, programInstId]);
+  useEffect(() => {
+    // Kurum değişince eski kurumun adayları kalmasın
+    setPickerExtraStudents([]);
+    if (needsInstitutionPicker) void loadPickerStudents();
     return () => {
-      cancelled = true;
+      pickerRequestRef.current += 1;
     };
-  }, [needsInstitutionPicker]);
+  }, [needsInstitutionPicker, loadPickerStudents]);
   const classManagerStudents = useMemo(() => {
     if (!pickerExtraStudents.length) return safeStudents;
     const seen = new Set(safeStudents.map((s) => s.id));
@@ -2366,6 +2373,7 @@ export default function ClassLiveLessons() {
         selectedClassId={selectedClassId}
         onSelectClass={setSelectedClassId}
         students={classManagerStudents}
+        onRefreshStudents={() => void loadPickerStudents()}
         teacherOptions={teacherCandidates}
         canManageClasses={canManageClasses}
         isStudentView={isStudentView}
