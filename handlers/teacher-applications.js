@@ -1,5 +1,5 @@
 ﻿/**
- * D─▒┼ş ├Â─şretmen ba┼şvurusu (site)
+ * Dış öğretmen başvurusu (site)
  * POST /api/teacher-applications
  * POST /api/teacher-applications  body.op=upload-photo  (bilgisayardan foto)
  * GET  /api/teacher-applications  (admin, liste)
@@ -112,19 +112,19 @@ const DOC_MIME = {
 
 async function handlePhotoUpload(req, res, ip) {
   if (isRateLimited(ip, photoBuckets, PHOTO_WINDOW_MS, MAX_PHOTO_PER_WINDOW)) {
-    return res.status(429).json({ error: 'too_many_requests', hint: 'L├╝tfen bir s├╝re sonra tekrar deneyin.' });
+    return res.status(429).json({ error: 'too_many_requests', hint: 'Lütfen bir süre sonra tekrar deneyin.' });
   }
 
   const body = req.body || {};
   const contentTypeHint = String(body.contentType || body.content_type || '').toLowerCase().trim();
   const parsed = parseBase64Image(body.fileBase64 || body.file_base64 || body.dataUrl || body.data_url);
   if (!parsed?.buffer?.length) {
-    return res.status(400).json({ error: 'file_required', message: 'Foto─şraf dosyas─▒ gerekli.' });
+    return res.status(400).json({ error: 'file_required', message: 'Fotoğraf dosyası gerekli.' });
   }
   if (parsed.buffer.length > PHOTO_MAX_BYTES) {
     return res.status(400).json({
       error: 'file_too_large',
-      message: 'Foto─şraf en fazla 2.5 MB olabilir.',
+      message: 'Fotoğraf en fazla 2.5 MB olabilir.',
       max_bytes: PHOTO_MAX_BYTES
     });
   }
@@ -134,7 +134,7 @@ async function handlePhotoUpload(req, res, ip) {
   if (!ext) {
     return res.status(400).json({
       error: 'invalid_mime',
-      message: 'Sadece JPG, PNG veya WEBP y├╝kleyin.',
+      message: 'Sadece JPG, PNG veya WEBP yükleyin.',
       allowed: Object.keys(PHOTO_MIME)
     });
   }
@@ -148,7 +148,7 @@ async function handlePhotoUpload(req, res, ip) {
     console.error('[teacher-applications] photo upload', upErr.message || upErr);
     return res.status(503).json({
       error: 'storage_unavailable',
-      hint: `Supabase Storage'da "${PHOTO_BUCKET}" bucket olu┼şturun (public).`,
+      hint: `Supabase Storage'da "${PHOTO_BUCKET}" bucket oluşturun (public).`,
       detail: upErr.message
     });
   }
@@ -161,7 +161,7 @@ async function handlePhotoUpload(req, res, ip) {
     publicUrl = null;
   }
   if (!publicUrl) {
-    return res.status(503).json({ error: 'public_url_failed', message: 'Foto─şraf y├╝klendi ama URL al─▒namad─▒.' });
+    return res.status(503).json({ error: 'public_url_failed', message: 'Fotoğraf yüklendi ama URL alınamadı.' });
   }
 
   return res.status(200).json({
@@ -175,14 +175,14 @@ async function handlePhotoUpload(req, res, ip) {
 
 async function handleDocumentUpload(req, res, ip) {
   if (isRateLimited(ip, photoBuckets, PHOTO_WINDOW_MS, MAX_PHOTO_PER_WINDOW)) {
-    return res.status(429).json({ error: 'too_many_requests', hint: 'L├╝tfen bir s├╝re sonra tekrar deneyin.' });
+    return res.status(429).json({ error: 'too_many_requests', hint: 'Lütfen bir süre sonra tekrar deneyin.' });
   }
 
   const body = req.body || {};
   const contentTypeHint = String(body.contentType || body.content_type || '').toLowerCase().trim();
   const parsed = parseBase64Document(body.fileBase64 || body.file_base64 || body.dataUrl || body.data_url);
   if (!parsed?.buffer?.length) {
-    return res.status(400).json({ error: 'file_required', message: 'Belge dosyas─▒ gerekli.' });
+    return res.status(400).json({ error: 'file_required', message: 'Belge dosyası gerekli.' });
   }
   if (parsed.buffer.length > DOC_MAX_BYTES) {
     return res.status(400).json({
@@ -215,7 +215,7 @@ async function handleDocumentUpload(req, res, ip) {
   if (!ext) {
     return res.status(400).json({
       error: 'invalid_mime',
-      message: 'Sadece PDF, JPG, PNG veya WEBP y├╝kleyin.',
+      message: 'Sadece PDF, JPG, PNG veya WEBP yükleyin.',
       allowed: Object.keys(DOC_MIME)
     });
   }
@@ -229,7 +229,7 @@ async function handleDocumentUpload(req, res, ip) {
     console.error('[teacher-applications] document upload', upErr.message || upErr);
     return res.status(503).json({
       error: 'storage_unavailable',
-      hint: `Supabase Storage'da "${PHOTO_BUCKET}" bucket olu┼şturun (public).`,
+      hint: `Supabase Storage'da "${PHOTO_BUCKET}" bucket oluşturun (public).`,
       detail: upErr.message
     });
   }
@@ -242,7 +242,7 @@ async function handleDocumentUpload(req, res, ip) {
     publicUrl = null;
   }
   if (!publicUrl) {
-    return res.status(503).json({ error: 'public_url_failed', message: 'Belge y├╝klendi ama URL al─▒namad─▒.' });
+    return res.status(503).json({ error: 'public_url_failed', message: 'Belge yüklendi ama URL alınamadı.' });
   }
 
   return res.status(200).json({
@@ -289,7 +289,7 @@ export default async function handler(req, res) {
       if (/teacher_applications/i.test(em) || /42P01|PGRST/i.test(em)) {
         return res.status(503).json({
           error: 'table_missing',
-          hint: 'sql/2026-07-29-teacher-applications.sql dosyas─▒n─▒ SupabaseÔÇÖde ├ğal─▒┼şt─▒r─▒n.'
+          hint: 'sql/2026-07-29-teacher-applications.sql dosyasını Supabase’de çalıştırın.'
         });
       }
       throw error;
@@ -300,8 +300,8 @@ export default async function handler(req, res) {
   if (req.method !== 'POST') return res.status(405).json({ error: 'method_not_allowed' });
 
   const ip = currentIp(req);
-  // Vercel bazen body'yi string b─▒rak─▒r; op kaybolursa tam ba┼şvuru validasyonuna d├╝┼ş├╝p
-  // "Ad ve soyad zorunludur" hatas─▒ ├╝retir ÔÇö belge y├╝klemesini bozar.
+  // Vercel bazen body'yi string bırakır; op kaybolursa tam başvuru validasyonuna düşüp
+  // "Ad ve soyad zorunludur" hatası üretir — belge yüklemesini bozar.
   if (typeof req.body === 'string') {
     try {
       req.body = JSON.parse(req.body || '{}');
@@ -338,7 +338,7 @@ export default async function handler(req, res) {
   }
 
   if (isRateLimited(ip)) {
-    return res.status(429).json({ error: 'too_many_requests', hint: 'L├╝tfen bir s├╝re sonra tekrar deneyin.' });
+    return res.status(429).json({ error: 'too_many_requests', hint: 'Lütfen bir süre sonra tekrar deneyin.' });
   }
 
   const normalized = normalizeTeacherApplicationBody(req.body || {});
@@ -363,7 +363,7 @@ export default async function handler(req, res) {
   if (recentDup?.id) {
     return res.status(409).json({
       error: 'basvuru_zaten_var',
-      message: 'Bu e-posta ile son g├╝nlerde ba┼şvuru al─▒nm─▒┼ş.'
+      message: 'Bu e-posta ile son günlerde başvuru alınmış.'
     });
   }
 
@@ -415,7 +415,7 @@ export default async function handler(req, res) {
       } else if (/teacher_applications/i.test(em) || /42P01|PGRST/i.test(em)) {
         return res.status(503).json({
           error: 'table_missing',
-          hint: 'sql/2026-07-29-teacher-applications.sql dosyas─▒n─▒ SupabaseÔÇÖde ├ğal─▒┼şt─▒r─▒n.'
+          hint: 'sql/2026-07-29-teacher-applications.sql dosyasını Supabase’de çalıştırın.'
         });
       } else {
         throw firstTry.error;
@@ -446,7 +446,7 @@ export default async function handler(req, res) {
       ok: true,
       application_id: application.id,
       profile_id: profile.id,
-      message: 'Ba┼şvurunuz al─▒nd─▒. ─░nceleme sonras─▒ size d├Ân├╝┼ş yap─▒lacakt─▒r.'
+      message: 'Başvurunuz alındı. İnceleme sonrası size dönüş yapılacaktır.'
     });
   } catch (e) {
     const status = e.status || 500;
