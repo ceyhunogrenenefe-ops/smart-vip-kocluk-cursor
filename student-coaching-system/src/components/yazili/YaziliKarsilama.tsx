@@ -4,12 +4,15 @@ import { useNavigate } from 'react-router-dom';
 import { useAuth } from '../../context/AuthContext';
 import { apiFetch } from '../../lib/session';
 
-type Mesaj = { baslik: string; metin: string; kime?: string; git?: boolean };
+type Mesaj = { baslik: string; metin: string; kime?: string; kod?: string; git?: boolean };
 
 /** Sunucudaki KARSILAMA_BITIS (api/_lib/yazili-karsilama.js) ile aynı: 15 Ocak gün sonu */
 const KARSILAMA_BITIS = Date.parse('2027-01-16T00:00:00+03:00');
 const ROLLER = ['student', 'teacher', 'parent'];
 const anahtar = (userId: string) => `yazili_karsilama_2027_1d2y:${userId}`;
+/** Lise eklenmeden önce "Anladım" diyenlerde kayıt 'tamam'dır; onlara yalnız lise mesajı gösterilir. */
+const ESKI_TAMAM = 'tamam';
+const TAMAM = 'tamam-lise';
 const bugun = () => new Intl.DateTimeFormat('en-CA', { timeZone: 'Europe/Istanbul' }).format(new Date());
 
 function oku(userId: string): string {
@@ -28,7 +31,7 @@ function yaz(userId: string, deger: string) {
   }
 }
 
-/** 5–8. sınıf öğrenci, veli ve öğretmenine yazılı çalışmaları duyurusu: "Anladım" denene kadar günde bir kez. */
+/** 5–11. sınıf öğrenci, veli ve öğretmenine yazılı çalışmaları duyurusu: "Anladım" denene kadar günde bir kez. */
 export default function YaziliKarsilama() {
   const { effectiveUser } = useAuth();
   const navigate = useNavigate();
@@ -41,7 +44,7 @@ export default function YaziliKarsilama() {
   useEffect(() => {
     if (!userId || !uygun || Date.now() >= KARSILAMA_BITIS) return;
     const kayit = oku(userId);
-    if (kayit === 'tamam' || kayit === bugun()) return;
+    if (kayit === TAMAM || kayit === bugun()) return;
     let iptal = false;
     void (async () => {
       try {
@@ -49,8 +52,10 @@ export default function YaziliKarsilama() {
         if (!res.ok) return;
         const j = (await res.json()) as { mesajlar?: Mesaj[] };
         if (iptal) return;
-        yaz(userId, bugun());
-        if (Array.isArray(j.mesajlar) && j.mesajlar.length) setAcik({ userId, mesajlar: j.mesajlar });
+        const gelen = Array.isArray(j.mesajlar) ? j.mesajlar : [];
+        const mesajlar = kayit === ESKI_TAMAM ? gelen.filter((m) => m.kod === 'lise') : gelen;
+        yaz(userId, kayit === ESKI_TAMAM && !mesajlar.length ? TAMAM : bugun());
+        if (mesajlar.length) setAcik({ userId, mesajlar });
       } catch {
         /* duyuru açılamazsa sayfa etkilenmez */
       }
@@ -75,7 +80,7 @@ export default function YaziliKarsilama() {
   if (!goster) return null;
 
   const anladim = () => {
-    yaz(goster.userId, 'tamam');
+    yaz(goster.userId, TAMAM);
     setAcik(null);
   };
   const gidebilir = goster.mesajlar.some((m) => m.git);

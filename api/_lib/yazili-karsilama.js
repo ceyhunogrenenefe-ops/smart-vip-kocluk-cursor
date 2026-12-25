@@ -1,8 +1,8 @@
 /**
  * Yazılı çalışmaları karşılama mesajı — girişte açılan pencerenin metinleri.
  *
- * Yalnızca 5–8 / LGS sınıfları (bkz. hazirSeviye) mesaj görür. Lisenin de hazır çalışması var ama
- * metinler ortaokula göre yazıldığından lise görmez.
+ * Yalnızca hazır çalışması olan sınıflar (5–11 / LGS, bkz. hazirSeviye) mesaj görür.
+ * Lisede 100 soruluk çalışma yoktur; metni ayrıdır ve `kod: 'lise'` ile işaretlenir.
  * 8. sınıfta derste yazılı çalışması yapılmaz, öğrenci PDF'leri etüt saatlerinde çözer.
  */
 import { supabaseAdmin } from './supabase-admin.js';
@@ -19,28 +19,34 @@ const BASLIK_OGRETMEN = 'Değerli öğretmenimiz,';
 
 const OGRENCI = {
   ders: `Konu özeti, yazılı soruları ve 100 soruluk ek çalışma panele eklendi. Öğrenci Paneli > Yazılıya Hazırlık bölümünden indirebilirsin. Dersten önce ilgili PDF'i hazır bulundurmanı rica ederiz. Başarılar dileriz.`,
-  etut: `Konu özeti, yazılı soruları ve 100 soruluk ek çalışma Yazılıya Hazırlık bölümüne eklendi. PDF'leri indirip etüt saatlerinde çözebilirsin. İyi çalışmalar dileriz.`
+  etut: `Konu özeti, yazılı soruları ve 100 soruluk ek çalışma Yazılıya Hazırlık bölümüne eklendi. PDF'leri indirip etüt saatlerinde çözebilirsin. İyi çalışmalar dileriz.`,
+  lise: `Konu özeti ve yazılı soruları panele eklendi. Öğrenci Paneli > Yazılıya Hazırlık bölümünden indirebilirsin. Dersten önce ilgili PDF'i hazır bulundurmanı rica ederiz. Başarılar dileriz.`
 };
 
 const VELI = {
   ders: `Öğrencimizin 1. dönem 2. yazılı çalışmaları öğrenci paneline eklenmiştir. PDF'ler öğrenci hesabındaki Yazılıya Hazırlık bölümünden indirilebilir. Ders öncesinde hazır edilmesini rica ederiz.`,
-  etut: `Öğrencimizin 1. dönem 2. yazılı çalışmaları öğrenci panelindeki Yazılıya Hazırlık bölümüne eklenmiştir. Öğrencimiz PDF'leri indirip etüt saatlerinde çözebilir. İyi çalışmalar dileriz.`
+  etut: `Öğrencimizin 1. dönem 2. yazılı çalışmaları öğrenci panelindeki Yazılıya Hazırlık bölümüne eklenmiştir. Öğrencimiz PDF'leri indirip etüt saatlerinde çözebilir. İyi çalışmalar dileriz.`,
+  lise: `Öğrencimizin 1. dönem 2. yazılı konu özetleri ve yazılı soruları öğrenci paneline eklenmiştir. PDF'ler öğrenci hesabındaki Yazılıya Hazırlık bölümünden indirilebilir. Ders öncesinde hazır edilmesini rica ederiz.`
 };
 
 const OGRETMEN = {
   ders: `5, 6 ve 7. sınıfların 1. dönem 2. yazılı çalışmaları Yazılıya Hazırlık bölümüne eklenmiştir. Derslerinizde kullanabilirsiniz. Ayrıca PDF yüklemeniz gerekmez.`,
   etut: `8. sınıfların 1. dönem 2. yazılı çalışmaları Yazılıya Hazırlık bölümüne eklenmiştir. Öğrencilerimiz bu çalışmaları etüt saatlerinde çözecektir. Ayrıca PDF yüklemeniz gerekmez.`,
-  ikisi: `5–8. sınıfların 1. dönem 2. yazılı çalışmaları Yazılıya Hazırlık bölümüne eklenmiştir. 5, 6 ve 7. sınıflarda derslerinizde kullanabilirsiniz. 8. sınıflarda öğrencilerimiz bu çalışmaları etüt saatlerinde çözecektir. Ayrıca PDF yüklemeniz gerekmez.`
+  ikisi: `5–8. sınıfların 1. dönem 2. yazılı çalışmaları Yazılıya Hazırlık bölümüne eklenmiştir. 5, 6 ve 7. sınıflarda derslerinizde kullanabilirsiniz. 8. sınıflarda öğrencilerimiz bu çalışmaları etüt saatlerinde çözecektir. Ayrıca PDF yüklemeniz gerekmez.`,
+  lise: `9, 10 ve 11. sınıfların 1. dönem 2. yazılı konu özetleri ve yazılı soruları Yazılıya Hazırlık bölümüne eklenmiştir. PDF'leri indirip derslerinizde kullanabilirsiniz. Ayrıca PDF yüklemeniz gerekmez.`
 };
 
-/** Sınıflardan mesaj türleri: 'ders' (5–7), 'etut' (8). Lise ve başka kurum: boş. */
+/** Sınıflardan mesaj türleri: 'ders' (5–7), 'etut' (8), 'lise' (9–11). Başka kurum: boş. */
 export function mesajTurleri(siniflar) {
-  const seviyeler = (siniflar || []).map(hazirSeviye).filter((s) => s && s <= 8);
+  const seviyeler = (siniflar || []).map(hazirSeviye).filter(Boolean);
   const turler = [];
   if (seviyeler.some((s) => s < 8)) turler.push('ders');
   if (seviyeler.includes(8)) turler.push('etut');
+  if (seviyeler.some((s) => s > 8)) turler.push('lise');
   return turler;
 }
+
+const kodu = (tur) => (tur === 'lise' ? 'lise' : 'ortaokul');
 
 export function karsilamaAcik(simdi = new Date()) {
   return simdi.getTime() < new Date(KARSILAMA_BITIS).getTime();
@@ -50,13 +56,21 @@ export function ogrenciMesajlari(siniflar) {
   const turler = mesajTurleri(siniflar);
   if (!turler.length) return [];
   // Öğrenci tek mesaj görür; 5–7 grubu varsa derse hazırlık notu önceliklidir
-  return [{ baslik: BASLIK_OGRENCI, metin: OGRENCI[turler[0]], git: true }];
+  return [{ baslik: BASLIK_OGRENCI, metin: OGRENCI[turler[0]], kod: kodu(turler[0]), git: true }];
 }
 
 export function ogretmenMesajlari(siniflar) {
   const turler = mesajTurleri(siniflar);
   if (!turler.length) return [];
-  return [{ baslik: BASLIK_OGRETMEN, metin: OGRETMEN[turler.length > 1 ? 'ikisi' : turler[0]], git: true }];
+  const ortaokul = turler.filter((t) => t !== 'lise');
+  const out = [];
+  if (ortaokul.length) {
+    out.push({ baslik: BASLIK_OGRETMEN, metin: OGRETMEN[ortaokul.length > 1 ? 'ikisi' : ortaokul[0]], kod: 'ortaokul', git: true });
+  }
+  if (turler.includes('lise')) {
+    out.push({ baslik: out.length ? '9, 10 ve 11. sınıflar' : BASLIK_OGRETMEN, metin: OGRETMEN.lise, kod: 'lise', git: true });
+  }
+  return out;
 }
 
 /** @param {{name:string, siniflar:object[]}[]} cocuklar Aynı mesajı alan kardeşler tek kutuda toplanır. */
@@ -67,11 +81,12 @@ export function veliMesajlari(cocuklar) {
     if (tur) adlar.set(tur, [...(adlar.get(tur) || []), String(cocuk.name || '').trim()].filter(Boolean));
   }
   const birdenFazla = (cocuklar || []).length > 1;
-  return ['ders', 'etut']
+  return ['ders', 'etut', 'lise']
     .filter((tur) => adlar.has(tur))
     .map((tur) => ({
       baslik: BASLIK_VELI,
       metin: VELI[tur],
+      kod: kodu(tur),
       // Tek çocukta ad yazmaya gerek yok; kardeşte hangi öğrenci olduğu belli olsun
       kime: birdenFazla ? adlar.get(tur).join(', ') : '',
       git: false
