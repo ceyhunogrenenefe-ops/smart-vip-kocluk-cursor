@@ -11,6 +11,12 @@ import {
   collectInstitutionBranchOptions,
   studentMatchesClassLevelAndBranch
 } from '../../lib/classLiveBranchUtils';
+import {
+  hasNoBranch,
+  reconcileMemberSelection,
+  UNASSIGNED_BRANCH_LABEL,
+  unassignedBranchFirst
+} from '../../lib/classPickerBranch';
 import { apiFetch } from '../../lib/session';
 import { levelLabel, NO_PROGRAM, type EduProgram } from '../../lib/eduPrograms';
 import {
@@ -83,7 +89,7 @@ const CLASS_LEVEL_OPTIONS: { value: string; label: string }[] = [
 
 function formatStudentLabel(s: Student): string {
   const bits = [s.name];
-  if (s.school?.trim()) bits.push(`Şube ${s.school.trim()}`);
+  bits.push(hasNoBranch(s.school) ? UNASSIGNED_BRANCH_LABEL : `Şube ${String(s.school).trim()}`);
   if (s.classLevel != null && String(s.classLevel).trim()) bits.push(String(s.classLevel));
   return bits.join(' · ');
 }
@@ -185,6 +191,8 @@ type Props = {
   onPresenceStatClick?: (classId: string, kind: ClassLivePresenceModalKind) => void;
   /** Eğitim programları (Dönem Programı, Deneme Kulübü …). Boşsa program alanları gizlenir. */
   programs?: EduProgram[];
+  /** Form açılırken çağrılır: sayfa açıkken kaydolan öğrenciler listeye düşsün */
+  onRefreshStudents?: () => void;
 };
 
 export default function ClassLiveClassManager({
@@ -201,7 +209,8 @@ export default function ClassLiveClassManager({
   livePresenceByClassId,
   livePresenceLoading,
   onPresenceStatClick,
-  programs = []
+  programs = [],
+  onRefreshStudents
 }: Props) {
   const programsById = useMemo(() => new Map(programs.map((p) => [p.id, p])), [programs]);
   const activePrograms = useMemo(() => programs.filter((p) => p.is_active), [programs]);
@@ -236,12 +245,18 @@ export default function ClassLiveClassManager({
   );
 
   const studentsForNew = useMemo(
-    () => students.filter((s) => studentMatchesClassLevelAndBranch(s, newLevel, newBranch || null)),
+    () =>
+      unassignedBranchFirst(
+        students.filter((s) => studentMatchesClassLevelAndBranch(s, newLevel, newBranch || null))
+      ),
     [students, newLevel, newBranch]
   );
 
   const studentsForEdit = useMemo(
-    () => students.filter((s) => studentMatchesClassLevelAndBranch(s, editLevel, editBranch || null)),
+    () =>
+      unassignedBranchFirst(
+        students.filter((s) => studentMatchesClassLevelAndBranch(s, editLevel, editBranch || null))
+      ),
     [students, editLevel, editBranch]
   );
 
@@ -253,14 +268,19 @@ export default function ClassLiveClassManager({
     });
   }, [studentsForNew]);
 
+  const editAllowedRef = useRef<{ editClass: ClassLiveClassRow; allowed: Set<string> } | null>(null);
   useEffect(() => {
-    if (!editClass) return;
-    setEditStudentIds((prev) => {
-      const allowed = new Set(studentsForEdit.map((s) => s.id));
-      const keepAssigned = (editClass.student_ids || []).filter((id) => allowed.has(id));
-      const merged = [...new Set([...keepAssigned, ...prev.filter((id) => allowed.has(id))])];
-      return merged;
-    });
+    if (!editClass) {
+      editAllowedRef.current = null;
+      return;
+    }
+    const allowed = new Set(studentsForEdit.map((s) => s.id));
+    const last = editAllowedRef.current;
+    const previouslyAllowed = last?.editClass === editClass ? last.allowed : null;
+    editAllowedRef.current = { editClass, allowed };
+    setEditStudentIds((prev) =>
+      reconcileMemberSelection(prev, editClass.student_ids || [], allowed, previouslyAllowed)
+    );
   }, [studentsForEdit, editClass]);
 
   useEffect(() => {
@@ -286,6 +306,7 @@ export default function ClassLiveClassManager({
 
   const openEdit = (c: ClassLiveClassRow) => {
     onSelectClass(c.id);
+    onRefreshStudents?.();
     setEditClass(c);
     setEditName(c.name);
     setEditProgramId(String(c.program_id || ''));
@@ -434,7 +455,10 @@ export default function ClassLiveClassManager({
         {canManageClasses ? (
           <button
             type="button"
-            onClick={() => setShowNewForm((v) => !v)}
+            onClick={() => {
+              if (!showNewForm) onRefreshStudents?.();
+              setShowNewForm(!showNewForm);
+            }}
             className="inline-flex items-center gap-1.5 rounded-xl bg-indigo-600 px-3.5 py-2 text-sm font-semibold text-white shadow-sm hover:bg-indigo-700"
           >
             {showNewForm ? <ChevronDown className="h-4 w-4" /> : <Plus className="h-4 w-4" />}
@@ -521,7 +545,7 @@ export default function ClassLiveClassManager({
             />
             <MemberPicker
               title="Öğrenciler"
-              hint={`${studentsForNew.length} öğrenci uyumlu${newBranch.trim() ? ` · şube ${newBranch}` : ''}. Şube seçmezseniz seviyeye göre tümü listelenir.`}
+              hint={`${studentsForNew.length} öğrenci uyumlu${newBranch.trim() ? ` · şube ${newBranch} ve şubesi atanmamışlar` : ''}. Şube seçmezseniz seviyeye göre tümü listelenir.`}
               emptyText="Bu seviye / şubede öğrenci yok."
               searchPlaceholder="Öğrenci ara…"
               items={newStudentItems}
@@ -795,7 +819,7 @@ export default function ClassLiveClassManager({
               />
               <MemberPicker
                 title="Öğrenci atama"
-                hint={`${editStudentItems.length} öğrenci listede${editBranch.trim() ? ` · şube ${editBranch}` : ''}.`}
+                hint={`${editStudentItems.length} öğrenci listede${editBranch.trim() ? ` · şube ${editBranch} ve şubesi atanmamışlar` : ''}.`}
                 emptyText="Bu seviye / şubede öğrenci yok."
                 searchPlaceholder="Öğrenci ara…"
                 items={editStudentItems}
