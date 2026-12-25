@@ -5,6 +5,7 @@ import { ogretmenUcreti, ucretEtiketi } from './ozel-ders-ucret.js';
 import { createHash, createHmac, randomUUID } from 'crypto';
 import { supabaseAdmin } from './supabase-admin.js';
 import { canEditProfile } from './teacher-profile-edit-access.js';
+import { ilAdi } from './il-adi.js';
 
 export { canEditProfile };
 
@@ -362,7 +363,8 @@ export function publicDetailFromSnapshot(row, fiyatAyari) {
   return {
     ...publicCardFromSnapshot(row, fiyatAyari),
     full_bio: snap.full_bio || null,
-    city: snap.city || null,
+    // Herkese açık yanıt: alanda açık adres yazsa bile yalnız il çıkar.
+    city: ilAdi(snap.city),
     department: snap.department || null,
     graduation_year: snap.graduation_year ?? null,
     institutions_worked: snap.institutions_worked || null,

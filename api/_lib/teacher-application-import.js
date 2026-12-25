@@ -5,6 +5,7 @@ import { randomUUID } from 'crypto';
 import { supabaseAdmin } from './supabase-admin.js';
 import { normalizePhoneToE164 } from './phone-whatsapp.js';
 import { normalizeUuidOrGenerate } from './uuid.js';
+import { ilAdi } from './il-adi.js';
 import {
   applyPatchToWorking,
   completionPercent,
@@ -142,7 +143,7 @@ function buildFullBioWithExtras(data) {
   return lines.join('\n').trim();
 }
 
-function profilePatchFromApplication(data) {
+export function profilePatchFromApplication(data) {
   const displayName = [data.first_name, data.last_name].filter(Boolean).join(' ').trim();
   const title = `${data.branch} Öğretmeni`;
   const expYears =
@@ -158,7 +159,8 @@ function profilePatchFromApplication(data) {
     branch: data.branch,
     short_bio: data.short_bio,
     full_bio: buildFullBioWithExtras(data),
-    city: data.address_text,
+    // Adres yalnız başvuru kaydında (teacher_applications.address_text) kalır; profile il yazılır.
+    city: ilAdi(data.address_text),
     university: data.university,
     graduation_year: data.graduation_year,
     experience_years: expYears,
