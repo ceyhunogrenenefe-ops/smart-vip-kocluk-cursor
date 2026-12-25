@@ -1,14 +1,13 @@
 import { apiFetch } from './session';
 import {
-  PLATFORM_PRIMARY_INSTITUTION_ID,
   readActiveInstitutionIdForRole,
   readActiveInstitutionIdFromStorage
 } from './activeInstitutionScope';
 
 /**
- * Açık olan kurum. Platform kurumunda boş bırakılır (süper admin tüm CRM'i görsün),
- * diğer kurumlarda her CRM isteğine eklenir; böylece bir kurumun paneline geçildiğinde
- * başka kurumun konuşmaları / Meta hesabı görünmez.
+ * Açık olan kurum. Ana kurum dahil her CRM isteğine eklenir; süper admin de yalnız
+ * seçtiği kurumun konuşmalarını görür. (Ana kurumda boş bırakılınca sunucu süzgeç
+ * uygulamıyor, müşteri kurumların sohbetleri ana gelen kutusuna karışıyordu.)
  */
 let explicitCrmInstitutionId: string | null | undefined;
 
@@ -23,7 +22,7 @@ export function crmInstitutionScope(): string | null {
       ? explicitCrmInstitutionId
       : readActiveInstitutionIdForRole('super_admin') || readActiveInstitutionIdFromStorage();
   const v = String(raw || '').trim();
-  return v && v !== PLATFORM_PRIMARY_INSTITUTION_ID ? v : null;
+  return v || null;
 }
 
 export type CrmChannel = 'whatsapp' | 'instagram' | 'facebook';

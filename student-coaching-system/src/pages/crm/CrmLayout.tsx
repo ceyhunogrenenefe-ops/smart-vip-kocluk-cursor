@@ -1,11 +1,12 @@
 import { useEffect } from 'react';
 import { NavLink, Outlet, useNavigate } from 'react-router-dom';
-import { BarChart3, Bell, CalendarCheck, ClipboardList, FileBarChart, Inbox, LayoutGrid, LogOut, MessageCircle, Puzzle, Send, ShoppingBag, Users } from 'lucide-react';
+import { BarChart3, Bell, Building2, CalendarCheck, ClipboardList, FileBarChart, Inbox, LayoutGrid, LogOut, MessageCircle, Puzzle, Send, ShoppingBag, Users } from 'lucide-react';
 import CrmAlarmHost from './CrmAlarmHost';
 import CrmLiveOpsHost from './CrmLiveOpsHost';
 import CrmNotificationBell from './CrmNotificationBell';
 import { ensureCrmManifest } from '../../lib/crmPush';
 import { setCrmInstitutionScope } from '../../lib/crmInboxApi';
+import { PLATFORM_PRIMARY_INSTITUTION_ID, readActiveInstitutionIdForRole } from '../../lib/activeInstitutionScope';
 import { useApp } from '../../context/AppContext';
 import { useAuth } from '../../context/AuthContext';
 import { userRoleTags } from '../../config/rolePermissions';
@@ -18,13 +19,16 @@ export default function CrmLayout() {
     ensureCrmManifest();
   }, []);
   const { effectiveUser, logout } = useAuth();
-  const { institution } = useApp();
+  const { institution, institutions, setActiveInstitution } = useApp();
   const navigate = useNavigate();
-  // CRM istekleri açık olan kurumla sınırlansın (platformda eski davranış sürer)
-  useEffect(() => {
-    setCrmInstitutionScope(institution?.id);
-  }, [institution?.id]);
   const tags = userRoleTags(effectiveUser);
+  const isSuperAdmin = tags.includes('super_admin');
+  // CRM istekleri açık olan kurumla sınırlansın. Alt ekranların ilk isteği de doğru
+  // kuruma gitsin diye effect yerine render sırasında yazılır.
+  const crmScopeId =
+    institution?.id ||
+    (isSuperAdmin ? readActiveInstitutionIdForRole('super_admin') || PLATFORM_PRIMARY_INSTITUTION_ID : null);
+  setCrmInstitutionScope(crmScopeId);
   const isAdmin = tags.includes('super_admin') || tags.includes('admin');
   const canSeePipeline = isAdmin || tags.includes('crm_agent');
   const agentOnly =
@@ -195,6 +199,30 @@ export default function CrmLayout() {
             </nav>
           </div>
           <div className="flex items-center gap-2 text-sm sm:gap-3">
+            {isSuperAdmin && institutions.length > 1 && (
+              <label
+                className="inline-flex items-center gap-1.5 rounded-lg border border-emerald-300 bg-emerald-50 px-2 py-1.5 text-emerald-900"
+                title="CRM'de yalnız seçtiğiniz kurumun kayıtları görünür. Bu seçimi yalnız siz görürsünüz."
+              >
+                <Building2 className="h-4 w-4 shrink-0" />
+                <span className="sr-only">Kurum süzgeci</span>
+                <select
+                  value={crmScopeId || ''}
+                  onChange={(e) => {
+                    // Önceki kurumun açık sohbet / kart bağlantısı yeni kuruma taşınmasın
+                    navigate(window.location.pathname, { replace: true });
+                    setActiveInstitution(e.target.value);
+                  }}
+                  className="max-w-[190px] truncate bg-transparent text-sm font-semibold outline-none"
+                >
+                  {institutions.map((i) => (
+                    <option key={i.id} value={i.id}>
+                      {i.name}
+                    </option>
+                  ))}
+                </select>
+              </label>
+            )}
             <CrmNotificationBell />
             <span className="hidden max-w-[160px] truncate text-slate-600 sm:inline">
               {effectiveUser?.name || effectiveUser?.email}
@@ -229,11 +257,12 @@ export default function CrmLayout() {
           institutionName={institution?.name}
           isSuperAdmin={tags.includes('super_admin')}
         >
-          <Outlet />
+          {/* Kurum değişince ekran sıfırdan yüklensin, önceki kurumun listesi kalmasın */}
+          <Outlet key={crmScopeId || 'none'} />
         </CrmModuleGate>
       </main>
       <CrmAlarmHost />
-      <CrmLiveOpsHost />
+      <CrmLiveOpsHost key={`ops-${crmScopeId || 'none'}`} />
     </div>
   );
 }

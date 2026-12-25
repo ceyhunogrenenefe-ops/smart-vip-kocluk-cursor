@@ -1,4 +1,12 @@
 import { apiFetch } from './session';
+import { crmInstitutionScope } from './crmInboxApi';
+import { PLATFORM_PRIMARY_INSTITUTION_ID } from './activeInstitutionScope';
+
+/** Ana kurumda boş kalır: sitenin eski kurumsuz siparişleri de listede görünmeye devam etsin. */
+function addScope(sp: URLSearchParams) {
+  const scope = crmInstitutionScope();
+  if (scope && scope !== PLATFORM_PRIMARY_INSTITUTION_ID) sp.set('institution_id', scope);
+}
 
 export type CrmWebsiteOrderRow = {
   id: string;
@@ -43,6 +51,7 @@ function qs(params: Record<string, string | number | undefined>) {
   for (const [k, v] of Object.entries(params)) {
     if (v !== undefined && v !== '') sp.set(k, String(v));
   }
+  addScope(sp);
   return sp.toString();
 }
 
@@ -58,6 +67,7 @@ export async function crmWebsiteOrdersExport(params: CrmWebsiteOrdersListParams 
   for (const [k, v] of Object.entries(params)) {
     if (v !== undefined && v !== '') sp.set(k, String(v));
   }
+  addScope(sp);
   const res = await apiFetch(`/api/crm-website-orders?${sp.toString()}`);
   const data = await res.json();
   if (!res.ok) throw new Error(data.error || 'Dışa aktarım alınamadı');
