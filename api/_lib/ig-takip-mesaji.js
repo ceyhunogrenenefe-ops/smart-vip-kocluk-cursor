@@ -15,10 +15,12 @@
  *  - PDF'ten sonra bize yazmış kişiye gönderilmez (konuşma zaten başladı).
  *  - Aynı otomasyonun tek seferlik güncel PDF davetini (pdf_update) almış
  *    kişiye ikinci davet gitmez.
+ *  - "Mesaj istemiyor" etiketli kişiye (İPTAL yazmış) gönderilmez.
  *  - Her çalışmada en fazla `limit` gönderim (cron 2 dakikada bir).
  */
 import { supabaseAdmin } from './supabase-admin.js';
 import { errorMessage } from './error-msg.js';
+import { loadOptOutIndex } from './crm-opt-out.js';
 import { mesajdakiBagi, renderAutomationText } from './crm-comment-automation-core.js';
 import { gonderimHakkiAl, gonderimIncelemeyeAl, gonderimSonucu } from './ig-gonderim-kilidi.js';
 
@@ -92,6 +94,13 @@ export async function takipMesajlariniGonder({ limit = 15, simdi = Date.now() } 
   if (oErr) return kolonYok(oErr) ? { ...sonuc, inactive: true } : { ...sonuc, error: oErr.message };
   if (!otomasyonlar?.length) return { ...sonuc, inactive: true };
 
+  let istemeyenler;
+  try {
+    istemeyenler = await loadOptOutIndex(supabaseAdmin);
+  } catch (e) {
+    return { ...sonuc, error: errorMessage(e) };
+  }
+
   const inbox = await import('./crm-inbox.js');
   const sinir = new Date(simdi - PENCERE_MS).toISOString();
 
@@ -140,11 +149,12 @@ export async function takipMesajlariniGonder({ limit = 15, simdi = Date.now() } 
       for (const k of kilitler || []) islenmis.add(String(k.ig_user_id));
       const { data: adaylar } = await supabaseAdmin
         .from('registration_leads')
-        .select('instagram_scoped_id, last_inbound_at')
+        .select('id, instagram_scoped_id, last_inbound_at')
         .in('instagram_scoped_id', parca)
         .is('deleted_at', null);
       for (const a of adaylar || []) {
         const k = String(a.instagram_scoped_id);
+        if (istemeyenler.leadIds.has(String(a.id))) istemeyenler.igUserIds.add(k);
         const t = Date.parse(a.last_inbound_at || '') || 0;
         if (t > (Date.parse(sonGelen.get(k) || '') || 0)) sonGelen.set(k, a.last_inbound_at);
       }
@@ -154,6 +164,10 @@ export async function takipMesajlariniGonder({ limit = 15, simdi = Date.now() } 
       if (sonuc.sent + sonuc.failed >= limit) break;
       if (islenmis.has(kullanici)) continue;
       sonuc.scanned += 1;
+      if (istemeyenler.igUserIds.has(kullanici)) {
+        sonuc.skipped += 1;
+        continue;
+      }
       if (cevapVerdiMi(log, sonGelen.get(kullanici))) {
         sonuc.replied += 1;
         continue;

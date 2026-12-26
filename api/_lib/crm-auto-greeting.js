@@ -13,6 +13,7 @@
  *   gelen mesajdan sonra çağrılır ve hata verirse sessizce geçer.
  */
 import { supabaseAdmin } from './supabase-admin.js';
+import { hasOptOutTag } from './crm-opt-out.js';
 import { errorMessage } from './error-msg.js';
 import { getIstanbulDateString } from './istanbul-time.js';
 import {
@@ -860,7 +861,7 @@ export async function runAutoGreetingFollowups({ limit = 40, now = new Date() } 
         .select('*')
         .eq('id', session.conversation_id)
         .maybeSingle();
-      if (!conversation) {
+      if (!conversation || hasOptOutTag(conversation.metadata)) {
         await clearFollowup(session.conversation_id);
         out.skipped += 1;
         continue;

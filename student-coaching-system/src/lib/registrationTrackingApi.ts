@@ -403,6 +403,8 @@ export function rtSegmentLeads(query: Record<string, string> = {}) {
       facets?: { grades: Record<string, number>; columns: Record<string, number> };
       columns?: Array<{ id: string; label: string }>;
       grade_programs?: Array<{ code: string; label: string }>;
+      /** "İPTAL" yazdığı için listeye alınmayanlar */
+      opted_out?: number;
     };
   }>('segment-leads', { method: 'GET', query });
 }

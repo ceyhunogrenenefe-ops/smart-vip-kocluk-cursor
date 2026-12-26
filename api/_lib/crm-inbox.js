@@ -476,6 +476,27 @@ export async function upsertCrmMessage({
     }
   }
 
+  // "İPTAL": konuşma etiketlenir, kişi bir daha toplu mesaj almaz
+  let iptalYazdi = false;
+  if (direction === 'inbound' && !conversation.is_internal && body && messageType !== 'comment') {
+    try {
+      const { hasOptOutTag, isOptOutText, withOptOutTag } = await import('./crm-opt-out.js');
+      iptalYazdi = isOptOutText(body);
+      if (iptalYazdi && !hasOptOutTag(conversation.metadata)) {
+        const { data, error } = await supabaseAdmin
+          .from('crm_conversations')
+          .update({ metadata: withOptOutTag(conversation.metadata, now), updated_at: now })
+          .eq('id', conversation.id)
+          .select('*')
+          .maybeSingle();
+        if (error) throw error;
+        if (data) conversation = data;
+      }
+    } catch (e) {
+      console.warn('[crm-inbox] mesaj istemiyor etiketi:', e instanceof Error ? e.message : e);
+    }
+  }
+
   /**
    * Otomatik Karşılama: kurum ayarı açıksa yeni adayı karşılar, sınıf ve
    * arama saatini sorar. Modül varsayılan kapalı; kapalıyken hiçbir şey yapmaz.
@@ -515,7 +536,7 @@ export async function upsertCrmMessage({
     }
   }
 
-  if (direction === 'inbound' && !conversation.is_internal && body && !aiOwnsConversation && !botSussun) {
+  if (direction === 'inbound' && !conversation.is_internal && body && !aiOwnsConversation && !botSussun && !iptalYazdi) {
     try {
       const { runAutoGreetingFlow } = await import('./crm-auto-greeting.js');
       await runAutoGreetingFlow({ conversation, body });
