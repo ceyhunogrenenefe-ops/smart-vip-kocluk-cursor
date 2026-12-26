@@ -122,6 +122,8 @@ async function handlerInner(req, res) {
         : typeof b.data_base64 === 'string'
           ? b.data_base64.trim()
           : '';
+    const pdfUrl = typeof b.pdf_url === 'string' ? b.pdf_url.trim() : '';
+    const isPdfSend = Boolean(documentBase64 || pdfUrl);
     const filename = typeof b.filename === 'string' ? b.filename.trim() : 'document.pdf';
     const caption = typeof b.caption === 'string' ? b.caption.trim() : '';
     const mimeType = typeof b.mime_type === 'string' ? b.mime_type.trim() : 'application/pdf';
@@ -132,7 +134,7 @@ async function handlerInner(req, res) {
     if (!to) {
       return res.status(400).json({ error: 'to required' });
     }
-    if (!message && !documentBase64) {
+    if (!message && !isPdfSend) {
       return res.status(400).json({ error: 'message or document_base64 required' });
     }
     const e164 = normalizePhoneToE164(to);
@@ -149,7 +151,7 @@ async function handlerInner(req, res) {
       });
     }
 
-    if (role === 'coach' && !actor.coach_id && !documentBase64) {
+    if (role === 'coach' && !actor.coach_id && !isPdfSend) {
       return res.status(403).json({
         error: 'coach_id_required',
         hint: 'Koç hesabı veritabanıyla eşleşmedi. Çıkış yapıp tekrar giriş yapın veya yöneticinizin coaches kaydınızı e-postanızla eşlemesini isteyin.'
@@ -157,13 +159,14 @@ async function handlerInner(req, res) {
     }
 
     try {
-      if (documentBase64) {
+      if (isPdfSend) {
         const institutionName =
           (typeof b.institution_name === 'string' && b.institution_name.trim()) ||
           (await institutionNameForStudentId(studentId));
         const sent = await sendParentPdfToWhatsapp({
           toE164: e164,
           documentBase64,
+          pdfUrl,
           filename,
           caption,
           mimeType,
@@ -227,8 +230,8 @@ async function handlerInner(req, res) {
       await insertWhatsAppAutomationLog({
         studentId: studentId || null,
         relatedId: null,
-        kind: documentBase64 ? 'parent_pdf_meta' : 'manual_whatsapp',
-        message: documentBase64 ? caption || filename : message,
+        kind: isPdfSend ? 'parent_pdf_meta' : 'manual_whatsapp',
+        message: isPdfSend ? caption || filename : message,
         status: 'failed',
         logDate: getIstanbulDateString(),
         phone: e164,

@@ -230,6 +230,25 @@ async function tryTemplateSend(toE164, templateRow, templateVars) {
   return sent;
 }
 
+const PUBLIC_PDF_HOSTS = new Set(['onlinevipdershane.com', 'www.onlinevipdershane.com']);
+
+/**
+ * Sitemizde duran, süresi dolmayan PDF adresi mi? Değilse '' döner.
+ * Yalnız kendi alan adımız kabul edilir; veliye yabancı bağlantı gitmesin.
+ */
+export function normalizePublicPdfUrl(value) {
+  const raw = String(value || '').trim();
+  if (!raw) return '';
+  try {
+    const u = new URL(raw);
+    if (u.protocol !== 'https:' || u.port || u.username || u.password) return '';
+    if (!PUBLIC_PDF_HOSTS.has(u.hostname) || !/\.pdf$/i.test(u.pathname)) return '';
+    return u.href;
+  } catch {
+    return '';
+  }
+}
+
 /**
  * Veliye PDF — önce Meta onaylı şablon + indirme linki (24 saat kuralı dışında),
  * sonra belge bağlantısı, sonra düz metin; son çare download_url (wa.me).
@@ -237,6 +256,8 @@ async function tryTemplateSend(toE164, templateRow, templateVars) {
 export async function sendParentPdfToWhatsapp({
   toE164,
   documentBase64,
+  /** Sitede duran PDF; verilirse dosya yüklenmez, bağlantı 7 günde kapanmaz */
+  pdfUrl = '',
   filename = 'document.pdf',
   caption = '',
   mimeType = 'application/pdf',
@@ -244,35 +265,41 @@ export async function sendParentPdfToWhatsapp({
   title = '',
   institutionName = ''
 }) {
-  const b64 = String(documentBase64 || '').trim();
-  if (!b64) {
-    return { ok: false, error: 'document_base64_required', channel: 'parent_pdf' };
-  }
-
-  const buf = Buffer.from(b64, 'base64');
-  if (!buf.length) {
-    return { ok: false, error: 'invalid_document_base64', channel: 'parent_pdf' };
-  }
-  if (buf.subarray(0, 4).toString('ascii') !== '%PDF') {
-    return { ok: false, error: 'invalid_pdf_content', channel: 'parent_pdf' };
-  }
-
   let hosted;
-  try {
-    hosted = await uploadParentPdfForMeta({
-      buffer: buf,
-      filename,
-      mimeType,
-      expiresSec: 7 * 24 * 3600
-    });
-  } catch (e) {
-    const msg = e instanceof Error ? e.message : String(e);
-    return {
-      ok: false,
-      error: 'pdf_storage_upload_failed',
-      channel: 'parent_pdf',
-      hint: `PDF depolamaya yüklenemedi: ${msg}. Supabase storage bucket (${process.env.META_DOCUMENT_BUCKET || 'question-help'}) erişimini kontrol edin.`
-    };
+  if (String(pdfUrl || '').trim()) {
+    const publicUrl = normalizePublicPdfUrl(pdfUrl);
+    if (!publicUrl) return { ok: false, error: 'invalid_pdf_url', channel: 'parent_pdf' };
+    hosted = { signedUrl: publicUrl, filename };
+  } else {
+    const b64 = String(documentBase64 || '').trim();
+    if (!b64) {
+      return { ok: false, error: 'document_base64_required', channel: 'parent_pdf' };
+    }
+
+    const buf = Buffer.from(b64, 'base64');
+    if (!buf.length) {
+      return { ok: false, error: 'invalid_document_base64', channel: 'parent_pdf' };
+    }
+    if (buf.subarray(0, 4).toString('ascii') !== '%PDF') {
+      return { ok: false, error: 'invalid_pdf_content', channel: 'parent_pdf' };
+    }
+
+    try {
+      hosted = await uploadParentPdfForMeta({
+        buffer: buf,
+        filename,
+        mimeType,
+        expiresSec: 7 * 24 * 3600
+      });
+    } catch (e) {
+      const msg = e instanceof Error ? e.message : String(e);
+      return {
+        ok: false,
+        error: 'pdf_storage_upload_failed',
+        channel: 'parent_pdf',
+        hint: `PDF depolamaya yüklenemedi: ${msg}. Supabase storage bucket (${process.env.META_DOCUMENT_BUCKET || 'question-help'}) erişimini kontrol edin.`
+      };
+    }
   }
 
   const baslik = String(title || caption || 'PDF raporu')
