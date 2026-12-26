@@ -9,26 +9,52 @@ import {
 /** Öğretmen uyarısı ekranda okunabilsin diye bekleme süresi (sn) */
 export const TRIAL_ALERT_SECONDS = 15;
 
+/** Derse girerken öğretmene gösterilecekler */
+export type ClassJoinNotices = {
+  /** Derse katılacak deneme dersi öğrencileri */
+  trialNames: string[];
+  /** Hemen ardından aynı sınıfla ders varsa başlangıç saati («oturumu kapatmayın» uyarısı); yoksa boş */
+  nextLessonTime: string;
+};
+
+const NO_NOTICES: ClassJoinNotices = { trialNames: [], nextLessonTime: '' };
+
+/** Kayıt uyarısı aynı ders için günde bir kez gösterilir (bağlantısı kopan öğretmen tekrar görmez). */
+function takeRecordNotice(lessonId: string): boolean {
+  const key = `kayit_uyarisi:${lessonId}`;
+  const today = todayYmd();
+  try {
+    if (localStorage.getItem(key) === today) return false;
+    localStorage.setItem(key, today);
+  } catch {
+    /* depolama kapalıysa uyarı yine gösterilir */
+  }
+  return true;
+}
+
 /**
- * Grup dersine katılacak deneme dersi öğrencilerinin adları (öğretmen/yönetici için).
- * Hata ya da gecikmede boş liste döner; derse katılımı asla engellemez.
+ * Grup dersine girerken öğretmen/yönetici uyarıları.
+ * Hata ya da gecikmede boş döner; derse katılımı asla engellemez.
  */
-export async function fetchClassTrialStudentNames(
+export async function fetchClassJoinNotices(
   id: string,
   kind: 'session' | 'slot' = 'session',
   timeoutMs = 4000
-): Promise<string[]> {
+): Promise<ClassJoinNotices> {
   const qs = new URLSearchParams({ scope: 'trial-students', id, kind });
   const req = apiFetch(`/api/class-live-lessons?${qs}`)
     .then((r) => (r.ok ? r.json() : null))
-    .then((j) =>
-      (Array.isArray(j?.data) ? j.data : [])
+    .then((j) => ({
+      trialNames: (Array.isArray(j?.data) ? j.data : [])
         .map((x: { student_name?: string }) => String(x?.student_name || '').trim())
-        .filter(Boolean)
-    )
-    .catch(() => [] as string[]);
-  const timeout = new Promise<string[]>((resolve) => setTimeout(() => resolve([]), timeoutMs));
-  return Promise.race([req, timeout]);
+        .filter(Boolean) as string[],
+      nextLessonTime: String(j?.next_lesson?.start_time || '').trim()
+    }))
+    .catch(() => NO_NOTICES);
+  const timeout = new Promise<ClassJoinNotices>((resolve) => setTimeout(() => resolve(NO_NOTICES), timeoutMs));
+  const notices = await Promise.race([req, timeout]);
+  if (notices.nextLessonTime && !takeRecordNotice(id)) return { ...notices, nextLessonTime: '' };
+  return notices;
 }
 import { isMobileOrTabletViewport } from './viewportUtils';
 import { startEtutSession, todayYmd, type EtutSessionSource } from './etutSession';
@@ -70,7 +96,7 @@ export async function openBbbJoin(
   options?: {
     kind?: 'session' | 'slot';
     sameTab?: boolean;
-    /** Öğretmen/yönetici: deneme dersi öğrencisi varsa bekleme ekranında uyar */
+    /** Öğretmen/yönetici: deneme öğrencisi ya da ardından ikinci ders varsa bekleme ekranında uyar */
     teacherTrialAlert?: boolean;
     etut?: {
       studentId: string;
@@ -107,19 +133,20 @@ export async function openBbbJoin(
   const popup = openBbbWaitingPopup(waitingCopy);
   try {
     const wantTrial = api === 'class-live-lessons' && Boolean(options?.teacherTrialAlert);
-    const [url, trialNames] = await Promise.all([
+    const [url, notices] = await Promise.all([
       fetchBbbJoinUrl(api, id, options),
-      wantTrial ? fetchClassTrialStudentNames(id, options?.kind === 'slot' ? 'slot' : 'session') : Promise.resolve([] as string[])
+      wantTrial ? fetchClassJoinNotices(id, options?.kind === 'slot' ? 'slot' : 'session') : Promise.resolve(NO_NOTICES)
     ]);
     if (options?.sameTab) {
       window.location.assign(url);
       return;
     }
-    // Deneme öğrencisi varsa: büyük uyarı + «Derse gir» / geri sayım, sonra derse geç
+    // Deneme öğrencisi ya da ardından ikinci ders varsa: tek pencerede büyük uyarı + «Derse gir» / geri sayım, sonra derse geç
     if (
-      trialNames.length &&
+      (notices.trialNames.length || notices.nextLessonTime) &&
       paintTrialAlertPopup(popup, {
-        names: trialNames,
+        names: notices.trialNames,
+        nextLessonTime: notices.nextLessonTime || undefined,
         url,
         seconds: TRIAL_ALERT_SECONDS,
         note: waitingCopy.subtitle || undefined
