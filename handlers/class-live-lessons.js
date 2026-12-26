@@ -97,6 +97,7 @@ import {
   syncConsecutivePeerMeetingLinks,
   backfillScheduledConsecutiveBbbAlignment
 } from '../api/_lib/consecutive-class-bbb-reuse.js';
+import { nextConsecutiveLesson, shouldShowRecordNotice } from '../api/_lib/lesson-record-notice.js';
 import {
   resolveClassSessionBbbReuse,
   backfillCombinedClassBbbAlignment
@@ -935,6 +936,28 @@ async function findTodaySessionForSlot(slot) {
   return data?.[0] || null;
 }
 
+/**
+ * Öğretmen ilk derse girerken: hemen ardından aynı sınıfla dersi varsa onu döndürür
+ * («oturumu kapatmayın» uyarısı). Hata olursa null; derse katılımı asla engellemez.
+ */
+async function resolveNextLessonNotice(actor, row, isSlot) {
+  try {
+    const todayYmd = istanbulTodayYmdForJoin();
+    const session = isSlot ? await findTodaySessionForSlot(row) : row;
+    if (!session || !shouldShowRecordNotice({ actorId: actor?.sub, session, todayYmd })) return null;
+    const { data, error } = await supabaseAdmin
+      .from('class_sessions')
+      .select('id,class_id,teacher_id,subject,lesson_date,start_time,end_time,status')
+      .eq('class_id', session.class_id)
+      .eq('teacher_id', session.teacher_id)
+      .eq('lesson_date', todayYmd);
+    if (error) return null;
+    return nextConsecutiveLesson(data, session);
+  } catch {
+    return null;
+  }
+}
+
 async function handleClassLiveBbbJoin(req, res, actor, role) {
   // Mobil öğrenci takvimi şablon satırlarını "slot-<uuid>" kimliğiyle gönderebiliyor
   const rawId = String(req.query?.id || '').trim();
@@ -1719,13 +1742,15 @@ export default async function handler(req, res) {
       }
       let classId = String(req.query.class_id || '').trim();
       let subject = String(req.query.subject || '').trim();
+      let lessonRow = null;
       if (sessionId && UUID_RE.test(sessionId)) {
         const { data: srow } = await supabaseAdmin
           .from(slotLookup ? 'class_weekly_slots' : 'class_sessions')
-          .select('id,class_id,subject')
+          .select(slotLookup ? 'id,class_id,subject,start_time' : 'id,class_id,subject,teacher_id,lesson_date')
           .eq('id', sessionId)
           .maybeSingle();
         if (srow) {
+          lessonRow = srow;
           classId = String(srow.class_id || classId);
           subject = String(srow.subject || subject);
         }
@@ -1735,11 +1760,15 @@ export default async function handler(req, res) {
         const allowed = await getManagedClassIds(actor);
         if (!allowed || !allowed.includes(classId)) return res.status(403).json({ error: 'forbidden' });
       }
-      const roster = await buildClassSessionAttendanceRoster({ classId, subject });
+      const [roster, nextLesson] = await Promise.all([
+        buildClassSessionAttendanceRoster({ classId, subject }),
+        lessonRow ? resolveNextLessonNotice(actor, lessonRow, slotLookup) : Promise.resolve(null)
+      ]);
       return res.status(200).json({
         data: roster
           .filter((r) => r.is_trial)
-          .map((r) => ({ student_id: r.student_id, student_name: r.student_name }))
+          .map((r) => ({ student_id: r.student_id, student_name: r.student_name })),
+        next_lesson: nextLesson
       });
     }
 

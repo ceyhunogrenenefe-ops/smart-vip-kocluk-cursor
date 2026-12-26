@@ -14,6 +14,15 @@ export type TrialAlertCopy = {
   seconds: number;
   /** «Nerede Kaldım?» hatırlatması gibi ek not */
   note?: string;
+  /** Ardından aynı sınıfla ders varsa saati: «oturumu kapatmayın» kutusu gösterilir */
+  nextLessonTime?: string;
+};
+
+/** Arka arkaya ders uyarısının metni (masaüstü penceresi ve mobil sayfa ortak kullanır) */
+export const RECORD_NOTICE_TEXT = {
+  lead: 'Oturumu kapatmayın, sistemden çıkmayın.',
+  body: (time: string) =>
+    `Bu dersten sonra aynı sınıfla bir dersiniz daha var (${time.replace(':', '.')}). İkinci derse buradan devam edin; böylece iki ders tek kayıt olur.`
 };
 
 function esc(v: string): string {
@@ -29,15 +38,24 @@ function esc(v: string): string {
  * Deneme dersi uyarısı — büyük punto, dikkat çeken renkler.
  * Öğretmen «Derse gir»e basar ya da geri sayım bitince derse geçilir.
  */
-export function trialAlertHtml({ names, url, seconds, note }: TrialAlertCopy): string {
+export function trialAlertHtml({ names, url, seconds, note, nextLessonTime }: TrialAlertCopy): string {
   const safeUrl = JSON.stringify(String(url || ''));
   const items = names.map((n) => `<li>${esc(n)}</li>`).join('');
+  const trialHeading = `⚠️ DENEME DERSİ ÖĞRENCİSİ VAR<small>${names.length} öğrenci bu derse deneme amaçlı katılıyor</small>`;
+  const recordBox = nextLessonTime
+    ? `<div class="rec"><b>🔴 ${esc(RECORD_NOTICE_TEXT.lead)}</b><span>${esc(RECORD_NOTICE_TEXT.body(nextLessonTime))}</span></div>`
+    : '';
+  const trialBox = names.length
+    ? `<p class="lead">Derse katılacak deneme öğrencileri:</p>
+      <ul>${items}</ul>
+      <p class="info">Lütfen bu öğrencileri derste <b>karşılayın ve ilgilenin</b>. Yoklamada <b>«Deneme dersi»</b> olarak görünürler; katılım durumu <b>koça ve yöneticilere</b> rapor edilir.</p>`
+    : '';
   return `<!DOCTYPE html>
 <html lang="tr">
 <head>
   <meta charset="utf-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover" />
-  <title>Deneme dersi öğrencisi var</title>
+  <title>${nextLessonTime ? 'Derse başlamadan' : 'Deneme dersi öğrencisi var'}</title>
   <style>
     * { box-sizing: border-box; }
     body {
@@ -69,6 +87,12 @@ export function trialAlertHtml({ names, url, seconds, note }: TrialAlertCopy): s
     li::before { content: "🧪 "; }
     .info { margin: 0 0 18px; font-size: clamp(.98rem, 3.8vw, 1.08rem); line-height: 1.55; color: #334155; }
     .info b { color: #b91c1c; }
+    .rec {
+      margin: 0 0 18px; padding: 16px; border-radius: 14px; background: #eef2ff;
+      border: 2px solid #818cf8; text-align: left; color: #1e1b4b;
+    }
+    .rec b { display: block; margin-bottom: 6px; font-size: clamp(1.15rem, 5vw, 1.4rem); line-height: 1.3; }
+    .rec span { font-size: clamp(1rem, 4vw, 1.12rem); line-height: 1.5; }
     .note {
       margin: 0 0 18px; padding: 10px 12px; border-radius: 12px; background: #f1f5f9;
       font-size: .95rem; line-height: 1.5; color: #475569; text-align: left;
@@ -84,13 +108,12 @@ export function trialAlertHtml({ names, url, seconds, note }: TrialAlertCopy): s
 </head>
 <body>
   <div class="card" role="alertdialog" aria-labelledby="t">
-    <div class="head" id="t">⚠️ DENEME DERSİ ÖĞRENCİSİ VAR<small>${names.length} öğrenci bu derse deneme amaçlı katılıyor</small></div>
+    <div class="head" id="t">${nextLessonTime ? 'DERSE BAŞLAMADAN' : trialHeading}</div>
     <div class="body">
-      <p class="lead">Derse katılacak deneme öğrencileri:</p>
-      <ul>${items}</ul>
-      <p class="info">Lütfen bu öğrencileri derste <b>karşılayın ve ilgilenin</b>. Yoklamada <b>«Deneme dersi»</b> olarak görünürler; katılım durumu <b>koça ve yöneticilere</b> rapor edilir.</p>
+      ${recordBox}
+      ${trialBox}
       ${note ? `<p class="note">${esc(note)}</p>` : ''}
-      <a class="go" id="go" href="#">Derse gir</a>
+      <a class="go" id="go" href="#">${nextLessonTime ? 'Anladım, derse gir' : 'Derse gir'}</a>
       <div class="count" id="count">${seconds} sn sonra derse otomatik geçilecek</div>
     </div>
   </div>
