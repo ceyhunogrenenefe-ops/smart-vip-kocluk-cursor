@@ -8,6 +8,7 @@ import { parseOriginFilter, LEAD_ORIGINS } from '../api/_lib/crm-origin.js';
 import { errorMessage } from '../api/_lib/error-msg.js';
 import { isMissingTableError } from '../api/_lib/supabase-schema.js';
 import { isUuid } from '../api/_lib/uuid.js';
+import { isLeadOptedOut, loadOptOutIndex, OPT_OUT_ERROR } from '../api/_lib/crm-opt-out.js';
 import {
   loadCrmInboxMessagesForLead,
   loadCrmInboxNotesForLead,
@@ -1981,11 +1982,23 @@ async function handleBulkTemplateSend(body, institutionId, actor) {
 
   const results = [];
   const MAX_PER_REQUEST = 80;
+  // Liste açıkken "İPTAL" yazmış olabilir: gönderim anında yeniden bakılır
+  const batchIds = leadIds.slice(0, MAX_PER_REQUEST);
+  const [optOut, { data: batchLeads, error: batchErr }] = await Promise.all([
+    loadOptOutIndex(supabaseAdmin, institutionId),
+    supabaseAdmin.from('registration_leads').select('id, phone, normalized_phone').in('id', batchIds)
+  ]);
+  if (batchErr) throw batchErr;
+  const blocked = new Set((batchLeads || []).filter((l) => isLeadOptedOut(l, optOut)).map((l) => String(l.id)));
   for (const leadId of leadIds.slice(MAX_PER_REQUEST)) {
     // Kuyrukta sessizce kalmasın: istemci parça parça gönderir, taşan kayıt açıkça hatalı döner
     results.push({ lead_id: leadId, ok: false, status: 'error', error: 'İstek başına en fazla 80 kişi' });
   }
-  for (const leadId of leadIds.slice(0, MAX_PER_REQUEST)) {
+  for (const leadId of batchIds) {
+    if (blocked.has(leadId)) {
+      results.push({ lead_id: leadId, ok: false, status: 'opted_out', error: OPT_OUT_ERROR });
+      continue;
+    }
     try {
       const send = await handleSendChannelMessage(
         {

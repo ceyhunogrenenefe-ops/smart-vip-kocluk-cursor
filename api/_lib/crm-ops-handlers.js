@@ -2,6 +2,7 @@
  * CRM Dashboard / görev / toplu şablon — registration-tracking ops
  */
 import { supabaseAdmin } from './supabase-admin.js';
+import { isLeadOptedOut, loadOptOutIndex } from './crm-opt-out.js';
 import { GRADE_PROGRAMS, istanbulDayBounds } from './registration-tracking-utils.js';
 import {
   computeFirstResponseAvgMs,
@@ -516,12 +517,21 @@ export async function handleListSegmentLeads(institutionId, filters = {}) {
     .order('created_at', { ascending: false })
     .limit(5000);
   if (assignee) q = q.eq('assigned_user_id', assignee);
-  const { data, error } = await q;
+  const [{ data, error }, optOut] = await Promise.all([q, loadOptOutIndex(supabaseAdmin, institutionId)]);
   if (error) throw error;
-  const { items, facets } = filterBulkAudience(data || [], {
+  // "İPTAL" yazanlar listeye hiç girmez
+  const leads = (data || []).filter((l) => !isLeadOptedOut(l, optOut));
+  const { items, facets } = filterBulkAudience(leads, {
     grades: filters.grades,
     columns: filters.columns,
     segment: filters.columns ? '' : filters.segment
   });
-  return { items, facets, segment, columns: CRM_BULK_PIPELINE_COLUMNS, grade_programs: GRADE_PROGRAMS };
+  return {
+    items,
+    facets,
+    segment,
+    columns: CRM_BULK_PIPELINE_COLUMNS,
+    grade_programs: GRADE_PROGRAMS,
+    opted_out: (data || []).length - leads.length
+  };
 }

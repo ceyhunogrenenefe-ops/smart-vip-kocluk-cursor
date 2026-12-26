@@ -105,6 +105,7 @@ export default function CrmBulkMessagePage() {
   const [selected, setSelected] = useState<CrmMetaTemplate | null>(null);
   const [previewOpen, setPreviewOpen] = useState(false);
   const [tplParams, setTplParams] = useState<string[]>([]);
+  const [optedOut, setOptedOut] = useState(0);
   const [loading, setLoading] = useState(true);
   const [loadError, setLoadError] = useState<string | null>(null);
   const [sending, setSending] = useState(false);
@@ -147,6 +148,7 @@ export default function CrmBulkMessagePage() {
       if (seq !== requestSeq.current) return;
       const items = res.data?.items || [];
       setFacets(res.data?.facets || { grades: {}, columns: {} });
+      setOptedOut(res.data?.opted_out || 0);
       setExcluded(new Set());
       setQueue(
         items.map((l) => ({
@@ -374,6 +376,7 @@ export default function CrmBulkMessagePage() {
             <p className="text-[11px] text-slate-500">
               {audienceSummary}
               {noPhoneCount > 0 ? ` · ${noPhoneCount} kişinin telefonu yok, gönderilmez` : ''}
+              {optedOut > 0 ? ` · ${optedOut} kişi mesaj istemediği için listede yok` : ''}
             </p>
           </div>
           <button
