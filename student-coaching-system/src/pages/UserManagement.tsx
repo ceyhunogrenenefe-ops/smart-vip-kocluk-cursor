@@ -51,6 +51,7 @@ import {
   type UserRow
 } from '../lib/userRowToSystemUser';
 import { studentRowToStudent } from '../lib/mapStudentRow';
+import { edesisRestoreNote } from '../lib/edesis/edesisRestoreNote';
 import {
   CopyableLoginCredentialsModal,
   type LoginCredentialsData
@@ -2132,12 +2133,19 @@ export default function UserManagement() {
             try {
               if (st) {
                 // Düzenleme: boş koç / şube = boşalt (undefined olursa eski değer kalıyordu)
-                await updateStudent(st.id, {
+                const savedStudent = await updateStudent(st.id, {
                   ...studentPayload,
                   coachId: studentPayload.coachId ?? null,
                   school: studentPayload.school ?? null
                 });
-                mergePageStudent({ ...st, ...studentPayload, id: st.id });
+                studentCardNote += edesisRestoreNote(savedStudent.edesis);
+                mergePageStudent({
+                  ...st,
+                  ...studentPayload,
+                  id: st.id,
+                  // Geri alınan öğrencide eski arşiv tarihi kalırsa liste "Kayıt sildirdi" göstermeye devam eder
+                  ...(studentPayload.enrollmentStatus !== 'withdrawn' ? { deletedAt: null } : {})
+                });
               } else {
                 const created = await addStudent(studentPayload);
                 mergePageStudent(created.student);
@@ -2205,7 +2213,8 @@ export default function UserManagement() {
             !result.success
               ? 'error'
               : studentCardNote.includes('kaydedilemedi') ||
-                  studentCardNote.includes('güncellenemedi')
+                  studentCardNote.includes('güncellenemedi') ||
+                  studentCardNote.includes('açılamadı')
                 ? 'error'
                 : 'success',
           text: result.message + quotaNote + (result.success ? studentCardNote : '')
@@ -4234,12 +4243,15 @@ export default function UserManagement() {
                       <label className="block text-sm font-medium text-gray-700 mb-1">Kayıt durumu</label>
                       <select
                         value={formData.enrollmentStatus}
-                        onChange={(e) =>
+                        onChange={(e) => {
+                          // Sunucu giriş hesabını kayıt durumuna göre açıp kapatır; alttaki düğme de aynısını göstersin
+                          const enrollmentStatus = e.target.value as typeof formData.enrollmentStatus;
                           setFormData({
                             ...formData,
-                            enrollmentStatus: e.target.value as typeof formData.enrollmentStatus
-                          })
-                        }
+                            enrollmentStatus,
+                            isActive: enrollmentStatus !== 'withdrawn'
+                          });
+                        }}
                         className="w-full px-4 py-2 border border-gray-200 rounded-lg focus:outline-none focus:ring-2 focus:ring-red-500 bg-white"
                       >
                         <option value="confirmed">Kesin kayıt</option>
@@ -4764,7 +4776,17 @@ export default function UserManagement() {
               <div className="flex items-center gap-3">
                 <button
                   type="button"
-                  onClick={() => setFormData({ ...formData, isActive: !formData.isActive })}
+                  onClick={() => {
+                    const isActive = !formData.isActive;
+                    setFormData({
+                      ...formData,
+                      isActive,
+                      // "Kayıt sildirdi" kalırsa kaydetme öğrenciyi yeniden arşive düşürür
+                      ...(isActive && formData.role === 'student' && formData.enrollmentStatus === 'withdrawn'
+                        ? { enrollmentStatus: 'confirmed' as const }
+                        : {})
+                    });
+                  }}
                   className={`w-12 h-6 rounded-full transition-colors ${
                     formData.isActive ? 'bg-green-500' : 'bg-gray-300'
                   }`}

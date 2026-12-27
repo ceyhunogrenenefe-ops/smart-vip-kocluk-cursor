@@ -862,6 +862,17 @@ export default async function handler(req, res) {
         const { removeStudentFromEdesis } = await import('../api/_lib/edesis-student-remove.js');
         edesis = await removeStudentFromEdesis(existing);
       }
+      // Arşivden geri alındı → Edesis kaydı yoksa yeniden açılsın (deneme tanımlanabilsin)
+      const restoredNow =
+        wasArchived &&
+        (patchBody.enrollment_status === 'confirmed' || patchBody.enrollment_status === 'trial');
+      if (restoredNow) {
+        const { restoreStudentInEdesis } = await import('../api/_lib/edesis-student-restore.js');
+        edesis = await restoreStudentInEdesis(data);
+        // Panel yalnız `data` alanını okur; sonuç ve yeni numara orada da bulunsun
+        if (edesis.restored) data.edesis_ogrenci_id = edesis.edesisStudentId;
+        data.edesis = edesis;
+      }
 
       return res.status(200).json({ data, ...(edesis ? { edesis } : {}) });
     }

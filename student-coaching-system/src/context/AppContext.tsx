@@ -23,6 +23,7 @@ import {
 } from '../types';
 import { db } from '../lib/database';
 import { getAuthToken } from '../lib/session';
+import type { EdesisRestoreResult } from '../lib/edesis/edesisRestoreNote';
 import { bookRowPatchFromBook, bookStatusFromRow, mergeBookStatusPatch } from '../lib/bookReadingStatus';
 import { resolveCoachRecordId, resolveStudentRecordId } from '../lib/coachResolve';
 import { isSupabaseReady, supabase, supabaseBaseUrl, verifySupabaseReachable } from '../lib/supabase';
@@ -185,7 +186,8 @@ interface AppState {
   /** Kurum kapsamındaki tüm öğrenciler (sınıf atama, kullanıcı yönetimi ile uyumlu) */
   institutionStudents: Student[];
   addStudent: (student: Student) => Promise<{ student: Student; persisted: boolean }>;
-  updateStudent: (id: string, student: StudentProfileUpdate) => Promise<void>;
+  /** `edesis` yalnız öğrenci arşivden geri alındığında dolu gelir */
+  updateStudent: (id: string, student: StudentProfileUpdate) => Promise<{ edesis?: EdesisRestoreResult }>;
   deleteStudent: (id: string) => void;
   /** Sunucuda zaten arşivlenen/silinen öğrenciyi yalnızca ekrandaki listeden çıkarır (API çağırmaz). */
   forgetStudentLocally: (id: string) => void;
@@ -1201,6 +1203,7 @@ export function AppProvider({ children }: { children: ReactNode }) {
     } catch (userSyncError) {
       console.error('Öğrenci kullanıcı güncelleme senkronizasyon hatası:', userSyncError);
     }
+    return { edesis: (saved as { edesis?: EdesisRestoreResult }).edesis };
   };
 
   const deleteStudent = async (id: string) => {
