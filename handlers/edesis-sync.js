@@ -2546,8 +2546,8 @@ export default async function handler(req, res) {
           ok: false,
           error: 'booklet_pdf_missing',
           hint: kitapcikTuru
-            ? `${String(kitapcikTuru).toUpperCase()} kitapçığı PDF’si Edesis’te bulunamadı — optiği yine doldurabilirsiniz`
-            : 'Bu sınav için kitapçık PDF’si Edesis’te bulunamadı',
+            ? `Bu denemenin soruları ekranda açılmıyor, basılı kitapçığınızdan çözebilirsiniz. ${String(kitapcikTuru).toUpperCase()} kitapçığı seçili: cevaplarınızı optik forma işaretleyip “Bitir” ile gönderin.`
+            : 'Bu denemenin soruları ekranda açılmıyor, basılı kitapçığınızdan çözebilirsiniz. Cevaplarınızı optik forma işaretleyip “Bitir” ile gönderin.',
           files,
           denemeId: pdf.denemeId || null,
           attempts: Array.isArray(pdf.attempts) ? pdf.attempts.slice(0, 25) : []
@@ -2558,8 +2558,8 @@ export default async function handler(req, res) {
           ok: false,
           error: 'booklet_pdf_missing',
           hint: kitapcikTuru
-            ? `${String(kitapcikTuru).toUpperCase()} kitapçığı PDF’si Edesis’te bulunamadı — optiği yine doldurabilirsiniz`
-            : 'Bu sınav için kitapçık PDF’si Edesis’te bulunamadı',
+            ? `Bu denemenin soruları ekranda açılmıyor, basılı kitapçığınızdan çözebilirsiniz. ${String(kitapcikTuru).toUpperCase()} kitapçığı seçili: cevaplarınızı optik forma işaretleyip “Bitir” ile gönderin.`
+            : 'Bu denemenin soruları ekranda açılmıyor, basılı kitapçığınızdan çözebilirsiniz. Cevaplarınızı optik forma işaretleyip “Bitir” ile gönderin.',
           files,
           denemeId: pdf.denemeId || null,
           attempts: Array.isArray(pdf.attempts) ? pdf.attempts.slice(0, 25) : []
