@@ -14,6 +14,8 @@ export const CRM_MEDIA_BUCKET = 'crm-media';
 const STORED_PREFIX = 'crm-media:';
 /** Meta "bu kimlik artık yok" dedi: tekrar tekrar denenmesin. */
 const EXPIRED_PREFIX = 'meta-media-expired:';
+/** Depo sınırından büyük dosya: her turda yeniden indirilmesin. */
+const TOO_LARGE_PREFIX = 'meta-media-toolarge:';
 /** WhatsApp belge üst sınırı 100 MB; diğer türler daha küçük. */
 const MAX_BYTES = 100 * 1024 * 1024;
 const LINK_TTL_SEC = 10 * 60;
@@ -66,8 +68,11 @@ export function storedMediaPath(mediaUrl) {
   return s.startsWith(STORED_PREFIX) ? s.slice(STORED_PREFIX.length) : null;
 }
 
-export function mediaExpired(mediaUrl) {
-  return String(mediaUrl || '').startsWith(EXPIRED_PREFIX);
+/** Kalıcı olarak alınamayan dosyanın nedeni: 'expired' | 'too_large' | null */
+export function mediaUnavailableReason(mediaUrl) {
+  const s = String(mediaUrl || '');
+  if (s.startsWith(EXPIRED_PREFIX)) return 'expired';
+  return s.startsWith(TOO_LARGE_PREFIX) ? 'too_large' : null;
 }
 
 export function mediaStoragePath(row, info) {
@@ -122,10 +127,8 @@ export async function downloadMetaMedia(mediaId, token) {
 let bucketReady = null;
 function ensureBucket() {
   bucketReady ||= (async () => {
-    const { error } = await supabaseAdmin.storage.createBucket(CRM_MEDIA_BUCKET, {
-      public: false,
-      fileSizeLimit: MAX_BYTES
-    });
+    // fileSizeLimit verilmez: projenin genel sınırını aşan değerle depo hiç açılmıyor
+    const { error } = await supabaseAdmin.storage.createBucket(CRM_MEDIA_BUCKET, { public: false });
     if (error && !/exist/i.test(error.message || '')) {
       bucketReady = null;
       throw new Error(`Medya deposu açılamadı: ${error.message}`);
@@ -144,7 +147,10 @@ export async function archiveMessageMedia(row) {
   if (stored) return stored;
   const info = messageMediaInfo(row);
   if (!info) return null;
-  if (mediaExpired(row.media_url)) throw mediaError('expired', 'Meta dosyayı artık vermiyor');
+  const reason = mediaUnavailableReason(row.media_url);
+  if (reason) throw mediaError(reason, 'Dosya kalıcı olarak alınamıyor');
+  const markUnavailable = (prefix) =>
+    supabaseAdmin.from('crm_messages').update({ media_url: `${prefix}${info.id}` }).eq('id', row.id);
 
   const conn = await resolveMetaConnection(row.institution_id);
   const token = String(conn?.whatsapp?.token || '').trim();
@@ -156,9 +162,8 @@ export async function archiveMessageMedia(row) {
   } catch (e) {
     // Yeni mesajda "yok" cevabı geçici olabilir; yalnız Meta'nın süresi dolduysa kalıcı işaretle
     const ageMs = Date.now() - Date.parse(row.created_at || '');
-    if (e.code === 'expired' && ageMs > 7 * 86_400_000) {
-      await supabaseAdmin.from('crm_messages').update({ media_url: `${EXPIRED_PREFIX}${info.id}` }).eq('id', row.id);
-    }
+    if (e.code === 'expired' && ageMs > 7 * 86_400_000) await markUnavailable(EXPIRED_PREFIX);
+    if (e.code === 'too_large') await markUnavailable(TOO_LARGE_PREFIX);
     throw e;
   }
 
@@ -169,6 +174,10 @@ export async function archiveMessageMedia(row) {
     cacheControl: '3600',
     upsert: true
   });
+  if (upErr && /exceeded the maximum allowed size/i.test(upErr.message || '')) {
+    await markUnavailable(TOO_LARGE_PREFIX);
+    throw mediaError('too_large', 'Dosya depo sınırından büyük');
+  }
   if (upErr) throw new Error(`Dosya depoya yazılamadı: ${upErr.message}`);
 
   const { data: updated, error } = await supabaseAdmin
@@ -240,7 +249,7 @@ export async function listConversationStoredMedia(conversationId) {
  * Cron: kaçan ve önceden gelmiş medyayı alır. En eski önce (süresi ilk dolacak olan).
  * Anahtarı reddedilen kurum o turda atlanır ki diğerlerinin süresini yemesin.
  */
-export async function runMediaArchiveJob({ budgetMs = 80_000, now = Date.now() } = {}) {
+export async function runMediaArchiveJob({ budgetMs = 80_000, now = Date.now(), concurrency = 4 } = {}) {
   const started = Date.now();
   const { data, error } = await supabaseAdmin
     .from('crm_messages')
@@ -254,13 +263,13 @@ export async function runMediaArchiveJob({ budgetMs = 80_000, now = Date.now() }
 
   const out = { candidates: 0, archived: 0, failed: 0, left: 0, errors: {} };
   const blocked = new Set();
-  for (const row of data || []) {
-    if (!messageMediaInfo(row) || mediaExpired(row.media_url)) continue;
-    out.candidates += 1;
+  const queue = (data || []).filter((row) => messageMediaInfo(row) && !mediaUnavailableReason(row.media_url));
+  out.candidates = queue.length;
+  const archiveOne = async (row) => {
     const inst = String(row.institution_id || '');
     if (blocked.has(inst) || Date.now() - started > budgetMs) {
       out.left += 1;
-      continue;
+      return;
     }
     try {
       await archiveMessageMedia(row);
@@ -272,6 +281,10 @@ export async function runMediaArchiveJob({ budgetMs = 80_000, now = Date.now() }
       if (code === 'auth') blocked.add(inst);
       console.warn('[crm-media] cron:', row.id, code, errorMessage(e));
     }
-  }
+  };
+  const worker = async () => {
+    for (let row = queue.shift(); row; row = queue.shift()) await archiveOne(row);
+  };
+  await Promise.all(Array.from({ length: concurrency }, worker));
   return out;
 }
