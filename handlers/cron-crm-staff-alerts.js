@@ -10,6 +10,11 @@ export default async function handler(req, res) {
   const auth = authorizeVercelOrCronSecret(req);
   if (rejectUnauthorizedCron(res, auth)) return;
 
+  // Süper admin WhatsApp hattı koptuysa ACİL e-posta. Aşağıdaki işlerden bağımsızdır, onları durdurmaz.
+  const lineAlert = import('../api/_lib/admin-line-alert.js')
+    .then((m) => m.runAdminLineAlertJob())
+    .catch((e) => ({ error: e instanceof Error ? e.message : String(e) }));
+
   try {
     const result = await runStaffAlertsJob();
     // Reklam → öğretmen yedeği (gece bekleyenler, kaçan / başarısız gönderimler). Personel bildirimi
@@ -20,11 +25,13 @@ export default async function handler(req, res) {
     } catch (e) {
       result.ad_teacher = { error: e instanceof Error ? e.message : String(e) };
     }
+    result.line_alert = await lineAlert;
     await recordCronRun({ jobKey: 'crm_staff_alerts', ok: true, detail: result }).catch(() => {});
     return res.status(200).json(result);
   } catch (e) {
     const msg = e instanceof Error ? e.message : String(e);
     console.error('[cron-crm-staff-alerts] fatal', msg);
+    await lineAlert;
     await recordCronRun({ jobKey: 'crm_staff_alerts', ok: false, detail: { error: msg } }).catch(() => {});
     return res.status(500).json({ ok: false, error: msg });
   }
