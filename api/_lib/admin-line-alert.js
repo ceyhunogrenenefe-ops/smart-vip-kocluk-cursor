@@ -2,8 +2,8 @@
  * Süper admin WhatsApp hattı (panelin QR oturumu) koparsa kuruma ACİL e-posta.
  *
  * 5 dakikada bir çalışır. Hat kısa süreli kopup kendi kendine bağlanabildiği için ilk kopuk
- * okumada yalnız not alınır; ikinci okumada da kopuksa TEK e-posta gider. Hat bağlanınca
- * durum sıfırlanır, sonraki kopuşta yeniden e-posta gider.
+ * okumada yalnız not alınır; ikinci okumada da kopuksa e-posta gider. Hat bağlanınca
+ * durum sıfırlanır, sonraki kopuşta yeniden e-posta gider. Kopuk kaldıkça günde bir hatırlatılır.
  *
  * Durum `cron_run_log` tablosunda (job_key = admin_line_alert) yalnız DEĞİŞİNCE yazılır:
  *   up → suspect → sending → notified   (e-posta gitmezse: failed → sonraki turda yeniden)
@@ -18,6 +18,9 @@ export const JOB_KEY = 'admin_line_alert';
 const DEFAULT_TO = 'info@onlinevipdershane.com';
 /** Gönderirken süreç yarıda kesilirse bu süreden sonra yeniden denenir */
 const SENDING_STALE_MS = 4 * 60 * 1000;
+const DAY_MS = 24 * 60 * 60 * 1000;
+/** Hat kopuk kaldıkça son e-postadan bu kadar sonra yeniden hatırlatılır */
+const REMIND_MS = DAY_MS;
 
 const alertRecipient = () => process.env.ADMIN_LINE_ALERT_EMAIL?.trim() || DEFAULT_TO;
 
@@ -31,7 +34,7 @@ export function nextStep(last, connected, now = Date.now()) {
   if (phase === 'test') return 'send_test';
   if (connected) return phase === 'up' ? 'none' : 'mark_up';
   if (phase === 'suspect' || phase === 'failed') return 'send';
-  if (phase === 'notified') return 'none';
+  if (phase === 'notified') return now - new Date(last.at).getTime() >= REMIND_MS ? 'send' : 'none';
   if (phase === 'sending') return now - new Date(last.at).getTime() >= SENDING_STALE_MS ? 'send' : 'none';
   return 'mark_suspect';
 }
@@ -54,16 +57,19 @@ export function reasonText(status) {
 }
 
 /** Saf: e-posta içeriği */
-export function buildLineAlertEmail({ status, since, backup = false, test = false, origin }) {
+export function buildLineAlertEmail({ status, since, backup = false, test = false, origin, now = Date.now() }) {
   const when = new Date(since || Date.now()).toLocaleString('tr-TR', {
     timeZone: 'Europe/Istanbul',
     dateStyle: 'long',
     timeStyle: 'short'
   });
+  const days = since ? Math.floor((now - new Date(since).getTime()) / DAY_MS) : 0;
   const url = `${origin}/coach-whatsapp-settings`;
   const subject = test
     ? 'DENEME: ACİL WhatsApp uyarısı çalışıyor'
-    : 'ACİL: Süper admin WhatsApp hattı koptu';
+    : days >= 1
+      ? `ACİL: Süper admin WhatsApp hattı ${days} gündür kopuk`
+      : 'ACİL: Süper admin WhatsApp hattı koptu';
   const lines = test
     ? [
         'Bu bir denemedir, hatta bir sorun yok.',
