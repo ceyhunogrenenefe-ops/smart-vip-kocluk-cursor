@@ -137,3 +137,43 @@ test('geçmiş liste yardımcıları', () => {
   assert.equal(backlogName('...'), 'İsimsiz');
   assert.equal(backlogName('Sevgi'), 'Sevgi');
 });
+
+import { parseAdTeacherKey } from './crm-ad-teacher-routes.js';
+import { phoneKey, sameNumberCandidates } from './crm-gateway-send.js';
+
+test('kaçanlar listesi: gizli numara CRM bağlantısıyla yazılır, olumsuz çıkarılır', () => {
+  const rows = [
+    { created_at: '2026-12-22T03:15:00Z', name: '𝐸𝒹𝒶 𝒶𝓈𝓁𝒶𝓃', phone_raw: '905320649783', stage: 'new_lead', conversation_id: 'c1' },
+    { created_at: '2026-12-25T20:49:00Z', name: 'Fatma', phone_raw: 'TR.1210607144753090', conversation_id: 'c2' },
+    { created_at: '2026-12-26T14:52:00Z', name: 'Olcan', phone_raw: '905373365821', stage: 'lost', conversation_id: 'c3' }
+  ];
+  const m = buildBacklogMessage({ teacherName: 'Merve Yurdakul', adLabel: 'Matematik reklamı', rows, missed: true });
+  assert.equal(m.count, 2);
+  assert.equal(m.skipped_closed, 1);
+  assert.equal(m.skipped_no_phone, 0);
+  assert.match(m.text, /22\.12 – 25\.12 arasında yazan şu veliler size zamanında bildirilemedi/);
+  assert.match(m.text, /1\. Eda aslan – 0532 064 97 83/);
+  assert.match(m.text, /• Fatma \(25\.12\): https:\/\/www\.dersonlinevipkocluk\.com\/crm\/inbox\?c=c2/);
+  assert.doesNotMatch(m.text, /Olcan/);
+});
+
+test('başarısız kayıt anahtarı çözülür', () => {
+  assert.deepEqual(parseAdTeacherKey('ad_teacher:conv:abc-1:t1'), { kind: 'conv', id: 'abc-1' });
+  assert.deepEqual(parseAdTeacherKey('ad_teacher:lead:l9:t1'), { kind: 'lead', id: 'l9' });
+  assert.equal(parseAdTeacherKey('ad_teacher_assign:conv:abc'), null);
+});
+
+test('yedek oturum: yalnız aynı numara ve şu an bağlı olan', () => {
+  const users = [
+    { id: 'super', phone: '0501 371 53 02' },
+    { id: 'tayyibe', phone: '+905013715302' },
+    { id: 'kopuk', phone: '5013715302' },
+    { id: 'baska', phone: '905060273509' },
+    { id: 'bos', phone: null }
+  ];
+  const connectedIds = ['tayyibe', 'baska', 'bos'];
+  assert.deepEqual(sameNumberCandidates({ primaryIds: ['super'], connectedIds, users }), [{ id: 'tayyibe', phone: '5013715302' }]);
+  // Süper adminin numarası boşsa hiçbir hatta geçilmez
+  assert.deepEqual(sameNumberCandidates({ primaryIds: ['bos'], connectedIds: ['baska', 'tayyibe'], users }), []);
+  assert.equal(phoneKey('123'), '');
+});

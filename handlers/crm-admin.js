@@ -255,6 +255,16 @@ export default async function handler(req, res) {
               : await lib.sendRouteBacklog(inst, id);
           if (r?.error) return res.status(400).json({ error: 'backlog_failed', message: r.error });
           return res.status(200).json({ data: { backlog: r } });
+        } else if (action === 'missed_preview' || action === 'missed_send') {
+          // Hat kopukken öğretmene bildirilemeyen adaylar
+          const id = String(body.id || '').trim();
+          if (!id) return res.status(400).json({ error: 'id_required' });
+          const r =
+            action === 'missed_preview'
+              ? await lib.previewRouteMissed(inst, id)
+              : await lib.sendRouteMissed(inst, id);
+          if (r?.error) return res.status(400).json({ error: 'missed_failed', message: r.error });
+          return res.status(200).json({ data: { backlog: r } });
         } else {
           return res.status(400).json({ error: 'unknown_action' });
         }
@@ -277,6 +287,7 @@ export default async function handler(req, res) {
         data: {
           gateway_connected: Boolean(gateway.connected),
           gateway_status: gateway.status || null,
+          gateway_backup: Boolean(gateway.backup),
           routes: routes.map((r) => ({ ...r, teacher_name: teacherById[String(r.teacher_user_id)]?.name || '' })),
           teachers,
           ads,

@@ -579,7 +579,8 @@ const BACKLOG_GRADE_TR = {
 
 /** Yalnız gerçek bir ad (harf içeren, e-posta olmayan); yoksa "İsimsiz" */
 export function backlogName(raw) {
-  const s = String(raw || '').replace(/\s+/g, ' ').trim();
+  // NFKC: süslü harfler (𝐸𝒹𝒶) düz harfe döner
+  const s = String(raw || '').normalize('NFKC').replace(/\s+/g, ' ').trim();
   if (!/[A-Za-zÇĞİÖŞÜçğıöşü]{2}/.test(s) || s.includes('@')) return 'İsimsiz';
   return s.slice(0, 40);
 }
@@ -600,16 +601,19 @@ export function ddmm(iso) {
 
 /**
  * Saf: aday satırlarından öğretmene giden liste mesajı.
- * rows: [{ created_at, name, phone_raw, grade_program, stage }]
+ * rows: [{ created_at, name, phone_raw, grade_program, stage, conversation_id }]
+ * missed: hat kopukken bildirilemeyenler. Numarası gizli olanlar CRM bağlantısıyla ayrıca yazılır.
  */
-export function buildBacklogMessage({ teacherName, adLabel, rows }) {
+export function buildBacklogMessage({ teacherName, adLabel, rows, missed = false }) {
   const kept = [];
+  const hidden = [];
   let noPhone = 0;
   let closed = 0;
   for (const r of rows || []) {
     const phone = backlogPhone(r.phone_raw);
     if (!phone) {
-      noPhone += 1;
+      if (missed && r.conversation_id && !BACKLOG_CLOSED_STAGES.has(String(r.stage || ''))) hidden.push(r);
+      else noPhone += 1;
       continue;
     }
     if (BACKLOG_CLOSED_STAGES.has(String(r.stage || ''))) {
@@ -619,11 +623,17 @@ export function buildBacklogMessage({ teacherName, adLabel, rows }) {
     kept.push({ ...r, phone });
   }
   kept.sort((a, b) => new Date(a.created_at) - new Date(b.created_at));
-  const first = kept[0] ? ddmm(kept[0].created_at) : '';
-  const last = kept.length ? ddmm(kept[kept.length - 1].created_at) : '';
+  hidden.sort((a, b) => new Date(a.created_at) - new Date(b.created_at));
+  const dates = [...kept, ...hidden].map((r) => r.created_at).sort((a, b) => new Date(a) - new Date(b));
+  const first = dates.length ? ddmm(dates[0]) : '';
+  const last = dates.length ? ddmm(dates[dates.length - 1]) : '';
+  const range = first && last ? `${first} – ${last} arasında ` : '';
+  const ad = oneLine(adLabel, 80) || 'Reklamınız';
   const lines = [
     `${teacherSalutation(teacherName)}, merhaba.`,
-    `${oneLine(adLabel, 80) || 'Reklamınızdan'} üzerinden ${first && last ? `${first} – ${last} arasında ` : ''}bize yazan velilerin listesi aşağıdadır. Lütfen sırayla arayıp görüşme sonucunu CRM'e giriniz.`,
+    missed
+      ? `Bildirim hattımızdaki bir kopukluk nedeniyle ${ad} üzerinden ${range}yazan şu veliler size zamanında bildirilemedi. Durumu yazanlarla görüşülmüş olabilir; aramadan önce CRM'deki yazışmaya bakınız. Lütfen sırayla arayıp görüşme sonucunu CRM'e giriniz.`
+      : `${ad} üzerinden ${range}bize yazan velilerin listesi aşağıdadır. Lütfen sırayla arayıp görüşme sonucunu CRM'e giriniz.`,
     ''
   ];
   kept.forEach((r, i) => {
@@ -633,8 +643,14 @@ export function buildBacklogMessage({ teacherName, adLabel, rows }) {
       `${i + 1}. ${backlogName(r.name)} – ${r.phone}${grade ? ` – ${grade}` : ''}${stage ? ` – ${stage}` : ''} (${ddmm(r.created_at)})`
     );
   });
+  if (hidden.length) {
+    lines.push('', 'Telefon numarası görünmeyenler (CRM üzerinden yazınız):');
+    for (const r of hidden) {
+      lines.push(`• ${backlogName(r.name)} (${ddmm(r.created_at)}): ${CRM_BASE}/crm/inbox?c=${encodeURIComponent(r.conversation_id)}`);
+    }
+  }
   lines.push('', 'Bundan sonra bu reklamdan gelen her yeni veli size otomatik olarak WhatsApp\'tan bildirilecek.');
-  return { text: lines.join('\n'), count: kept.length, skipped_no_phone: noPhone, skipped_closed: closed };
+  return { text: lines.join('\n'), count: kept.length + hidden.length, skipped_no_phone: noPhone, skipped_closed: closed };
 }
 
 /** Kurala uyan, kural tanımlanmadan ÖNCE gelmiş adaylar (son 90 gün) */
@@ -703,6 +719,140 @@ async function backlogRows(route) {
     });
   }
   return out;
+}
+
+export const MISSED_LOOKBACK_MS = 30 * 24 * 60 * 60 * 1000;
+
+/** Saf: başarısız bildirim anahtarı → { kind: 'conv' | 'lead', id } */
+export function parseAdTeacherKey(dedupeKey) {
+  const m = /^ad_teacher:(conv|lead):([^:]+):/.exec(String(dedupeKey || ''));
+  return m ? { kind: m[1], id: m[2] } : null;
+}
+
+/** Bu kuralın öğretmenine gönderilemeyen (failed) bildirimlerin adayları; log_id ile */
+async function missedRows(route) {
+  const { data: logs, error } = await supabaseAdmin
+    .from('crm_staff_alert_log')
+    .select('id, dedupe_key, created_at')
+    .eq('institution_id', String(route.institution_id))
+    .eq('user_id', String(route.teacher_user_id))
+    .eq('event_type', AD_TEACHER_EVENT)
+    .eq('status', 'failed')
+    .gte('created_at', new Date(Date.now() - MISSED_LOOKBACK_MS).toISOString())
+    .order('created_at', { ascending: true })
+    .limit(150);
+  if (error) throw error;
+  const keys = (logs || []).map((l) => ({ log: l, key: parseAdTeacherKey(l.dedupe_key) })).filter((x) => x.key);
+  const idsOf = (kind) => [...new Set(keys.filter((x) => x.key.kind === kind).map((x) => x.key.id))];
+  const convIds = idsOf('conv');
+  const { data: convs } = convIds.length
+    ? await supabaseAdmin
+        .from('crm_conversations')
+        .select('id, created_at, contact_name, contact_identifier, channel, lead_id, ad_source_data, is_internal, assigned_user_id')
+        .in('id', convIds)
+    : { data: [] };
+  const convById = new Map((convs || []).map((c) => [String(c.id), c]));
+  const leadIds = [...new Set([...idsOf('lead'), ...(convs || []).map((c) => c.lead_id).filter(Boolean).map(String)])];
+  const { data: leads } = leadIds.length
+    ? await supabaseAdmin
+        .from('registration_leads')
+        .select(
+          'id, created_at, full_name, parent_full_name, phone, normalized_phone, grade_program, stage, source, notes, interested_package, deleted_at, is_internal, assigned_user_id'
+        )
+        .in('id', leadIds)
+    : { data: [] };
+  const leadById = new Map((leads || []).map((l) => [String(l.id), l]));
+  const rows = [];
+  let takenOver = 0;
+  for (const { log, key } of keys) {
+    const c = key.kind === 'conv' ? convById.get(key.id) : null;
+    const l = key.kind === 'lead' ? leadById.get(key.id) : c?.lead_id ? leadById.get(String(c.lead_id)) : null;
+    if (!c && !l) continue;
+    if (c?.is_internal || l?.deleted_at || l?.is_internal) continue;
+    const info = c ? adInfoFromConversation(c) : { webText: webTextOfLead(l) };
+    if (!routeMatches({ ...route, is_active: true, created_at: null }, info)) continue;
+    // Öğretmene atanan aday sonradan başkasına geçtiyse iki kişi aynı veliyi aramasın
+    const owner = c ? c.assigned_user_id : l?.assigned_user_id;
+    if (route.assign_to_teacher && owner && String(owner) !== String(route.teacher_user_id)) {
+      takenOver += 1;
+      continue;
+    }
+    rows.push({
+      log_id: log.id,
+      conversation_id: c?.id || null,
+      created_at: c?.created_at || l.created_at,
+      name: l?.parent_full_name || c?.contact_name || l?.full_name,
+      phone_raw: l?.phone || l?.normalized_phone || (c?.channel === 'whatsapp' ? c.contact_identifier : ''),
+      grade_program: l?.grade_program,
+      stage: l?.stage
+    });
+  }
+  return { rows, takenOver };
+}
+
+/** Önizleme: hat kopukken bildirilemeyenler (hiçbir şey göndermez) */
+export async function previewRouteMissed(institutionId, routeId) {
+  const route = await loadRoute(institutionId, routeId);
+  if (!route) return { error: 'Kural bulunamadı' };
+  const teacher = await loadTeacher(route.teacher_user_id);
+  if (!teacher) return { error: 'Öğretmen bulunamadı ya da pasif' };
+  const { rows, takenOver } = await missedRows(route);
+  const built = buildBacklogMessage({ teacherName: teacher.name, adLabel: route.label || route.match_value, rows, missed: true });
+  return {
+    ...built,
+    skipped_taken_over: takenOver,
+    teacher_name: teacher.name,
+    teacher_has_phone: Boolean(teacher.phone),
+    total: rows.length
+  };
+}
+
+/**
+ * Gönder: tek mesaj. Önce başarısız kayıtlar üstlenilir (failed → pending); böylece 5 dakikalık görev
+ * ya da ikinci bir tıklama aynı veliyi tekrar göndermez. Gönderim olmazsa kayıtlar eski haline döner.
+ */
+export async function sendRouteMissed(institutionId, routeId) {
+  const route = await loadRoute(institutionId, routeId);
+  if (!route) return { error: 'Kural bulunamadı' };
+  const teacher = await loadTeacher(route.teacher_user_id);
+  if (!teacher) return { error: 'Öğretmen bulunamadı ya da pasif' };
+  if (!teacher.phone) return { error: 'Öğretmenin telefonu kayıtlı değil' };
+  const { rows } = await missedRows(route);
+  if (!rows.length) return { error: 'Bildirilmemiş aday yok' };
+  const { data: claimed, error: claimErr } = await supabaseAdmin
+    .from('crm_staff_alert_log')
+    .update({ status: 'pending' })
+    .in('id', rows.map((r) => r.log_id))
+    .eq('status', 'failed')
+    .select('id');
+  if (claimErr) throw claimErr;
+  const mine = new Set((claimed || []).map((r) => String(r.id)));
+  const ids = [...mine];
+  const release = (patch) => supabaseAdmin.from('crm_staff_alert_log').update(patch).in('id', ids);
+  const built = buildBacklogMessage({
+    teacherName: teacher.name,
+    adLabel: route.label || route.match_value,
+    rows: rows.filter((r) => mine.has(String(r.log_id))),
+    missed: true
+  });
+  if (!built.count) {
+    if (ids.length) await release({ status: 'failed' });
+    return { error: 'Gönderilecek aday yok' };
+  }
+  let sent;
+  try {
+    const { sendCrmGatewayText } = await import('./crm-gateway-send.js');
+    sent = await sendCrmGatewayText({ phone: teacher.phone, message: built.text });
+  } catch (e) {
+    sent = { ok: false, error: e instanceof Error ? e.message : String(e) };
+  }
+  if (!sent.ok) {
+    const msg = String(sent.error || 'gateway_send_failed');
+    await release({ status: 'failed', error: msg.slice(0, 500) });
+    return { error: `WhatsApp mesajı gönderilemedi: ${msg}` };
+  }
+  await release({ status: 'sent', meta_message_id: sent.sid || null, error: null });
+  return { ok: true, count: built.count, teacher_name: teacher.name };
 }
 
 async function loadRoute(institutionId, routeId) {

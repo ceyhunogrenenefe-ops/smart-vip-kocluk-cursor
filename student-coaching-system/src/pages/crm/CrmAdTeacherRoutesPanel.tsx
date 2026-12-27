@@ -1,10 +1,11 @@
 import { useEffect, useMemo, useState } from 'react';
-import { ListChecks, Loader2, Megaphone, Plus, Send, Trash2, X } from 'lucide-react';
+import { BellOff, ListChecks, Loader2, Megaphone, Plus, Send, Trash2, X } from 'lucide-react';
 import { toast } from 'sonner';
 import {
   crmAdminAdTeacherBacklog,
   crmAdminAdTeacherRoutes,
   type CrmAdTeacherBacklog,
+  type CrmAdTeacherListKind,
   type CrmAdTeacherRoute,
   type CrmAdTeacherRoutesData
 } from '../../lib/crmInboxApi';
@@ -46,7 +47,11 @@ export default function CrmAdTeacherRoutesPanel() {
   const [data, setData] = useState<CrmAdTeacherRoutesData | null>(null);
   const [busy, setBusy] = useState<string | null>(null);
   const [draft, setDraft] = useState<Draft>(EMPTY);
-  const [backlog, setBacklog] = useState<{ route: CrmAdTeacherRoute; data: CrmAdTeacherBacklog } | null>(null);
+  const [backlog, setBacklog] = useState<{
+    route: CrmAdTeacherRoute;
+    data: CrmAdTeacherBacklog;
+    kind: CrmAdTeacherListKind;
+  } | null>(null);
 
   const run = async (key: string, body?: Record<string, unknown>, okMsg?: string) => {
     setBusy(key);
@@ -108,11 +113,15 @@ export default function CrmAdTeacherRoutesPanel() {
     void run(`d-${r.id}`, { action: 'delete', id: r.id }, 'Kural silindi');
   };
 
-  const openBacklog = async (r: CrmAdTeacherRoute) => {
-    setBusy(`b-${r.id}`);
+  const openBacklog = async (r: CrmAdTeacherRoute, kind: CrmAdTeacherListKind) => {
+    setBusy(`${kind}-${r.id}`);
     try {
-      const res = await crmAdminAdTeacherBacklog(r.id, false);
-      setBacklog({ route: r, data: res.data.backlog });
+      const res = await crmAdminAdTeacherBacklog(r.id, false, kind);
+      if (kind === 'missed' && !res.data.backlog.count) {
+        toast.success('Bildirilmemiş aday yok');
+        return;
+      }
+      setBacklog({ route: r, data: res.data.backlog, kind });
     } catch (e) {
       toast.error(e instanceof Error ? e.message : 'Liste hazırlanamadı');
     } finally {
@@ -124,7 +133,7 @@ export default function CrmAdTeacherRoutesPanel() {
     if (!backlog) return;
     setBusy('backlog-send');
     try {
-      const res = await crmAdminAdTeacherBacklog(backlog.route.id, true);
+      const res = await crmAdminAdTeacherBacklog(backlog.route.id, true, backlog.kind);
       toast.success(`${res.data.backlog.count} kişilik liste ${res.data.backlog.teacher_name || 'öğretmene'} gönderildi`);
       setBacklog(null);
       await run('load');
@@ -166,7 +175,11 @@ export default function CrmAdTeacherRoutesPanel() {
               : 'border-rose-200 bg-rose-50 text-rose-700'
           }`}
         >
-          WhatsApp hattı: {data.gateway_connected ? 'bağlı' : 'bağlı değil — mesaj gitmez'}
+          WhatsApp hattı: {!data.gateway_connected
+            ? 'bağlı değil — mesaj gitmez'
+            : data.gateway_backup
+              ? 'bağlı (aynı numaranın yedek oturumu)'
+              : 'bağlı'}
         </span>
       </div>
 
@@ -312,12 +325,22 @@ export default function CrmAdTeacherRoutesPanel() {
                       <button
                         type="button"
                         disabled={busy != null}
-                        onClick={() => void openBacklog(r)}
+                        onClick={() => void openBacklog(r, 'backlog')}
                         className="inline-flex items-center gap-1 rounded-lg border border-indigo-200 px-2 py-0.5 text-xs text-indigo-700 hover:bg-indigo-50 disabled:opacity-50"
                         title="Bu kural kurulmadan önce bu reklamdan gelen adayların listesini öğretmene gönderir"
                       >
-                        {busy === `b-${r.id}` ? <Loader2 className="h-3.5 w-3.5 animate-spin" /> : <ListChecks className="h-3.5 w-3.5" />}
+                        {busy === `backlog-${r.id}` ? <Loader2 className="h-3.5 w-3.5 animate-spin" /> : <ListChecks className="h-3.5 w-3.5" />}
                         Geçmiş adayları gönder
+                      </button>
+                      <button
+                        type="button"
+                        disabled={busy != null}
+                        onClick={() => void openBacklog(r, 'missed')}
+                        className="inline-flex items-center gap-1 rounded-lg border border-amber-200 px-2 py-0.5 text-xs text-amber-700 hover:bg-amber-50 disabled:opacity-50"
+                        title="WhatsApp hattı kopukken öğretmene bildirilemeyen adayları tek mesajda gönderir"
+                      >
+                        {busy === `missed-${r.id}` ? <Loader2 className="h-3.5 w-3.5 animate-spin" /> : <BellOff className="h-3.5 w-3.5" />}
+                        Kaçanları gönder
                       </button>
                       <label className="flex items-center gap-1 text-xs text-slate-600">
                         <input
@@ -375,12 +398,15 @@ export default function CrmAdTeacherRoutesPanel() {
             <div className="flex items-start justify-between gap-3 border-b border-slate-100 p-4">
               <div>
                 <h4 className="font-semibold text-slate-900">
-                  {backlog.data.teacher_name || 'Öğretmen'} — geçmiş aday listesi
+                  {backlog.data.teacher_name || 'Öğretmen'} — {backlog.kind === 'missed' ? 'bildirilemeyen adaylar' : 'geçmiş aday listesi'}
                 </h4>
                 <p className="mt-1 text-xs text-slate-500">
                   Listede {backlog.data.count} kişi var.
                   {backlog.data.skipped_closed ? ` Kesin kayıt / olumsuz ${backlog.data.skipped_closed} kişi çıkarıldı.` : ''}
-                  {backlog.data.skipped_no_phone ? ` Numarası gizli ${backlog.data.skipped_no_phone} kişi listeye girmedi.` : ''}{' '}
+                  {backlog.data.skipped_no_phone ? ` Numarası gizli ${backlog.data.skipped_no_phone} kişi listeye girmedi.` : ''}
+                  {backlog.data.skipped_taken_over
+                    ? ` Başka temsilciye geçmiş ${backlog.data.skipped_taken_over} kişi listeye girmedi.`
+                    : ''}{' '}
                   Tek bir WhatsApp mesajı olarak gider; CRM'deki atamalar değişmez.
                 </p>
               </div>
