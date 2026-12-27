@@ -33,7 +33,7 @@ function sim({ failMail = 0, failWrite = false } = {}) {
   };
 }
 
-test('kopuk hat: ikinci okumada tek e-posta gider, kopuk kaldıkça tekrarlanmaz', async () => {
+test('kopuk hat: ikinci okumada tek e-posta gider, aynı gün tekrarlanmaz', async () => {
   const s = sim();
   await s.tur(true);
   await s.tur(false);
@@ -89,4 +89,21 @@ test('e-posta metni nedeni ve yedek hattı söyler', () => {
   assert.match(m.text, /QR kod/);
   assert.match(m.text, /19:55/);
   assert.match(m.text, /yedek oturum/);
+});
+
+test('kopuk kaldıkça günde bir hatırlatır, başlıkta kaç gündür kopuk olduğu yazar', async () => {
+  const s = sim();
+  const ago = (h) => new Date(Date.now() - h * 3600_000).toISOString();
+  s.set({ phase: 'notified', since: ago(23), at: ago(23) });
+  await s.tur(false);
+  assert.equal(s.mails.length, 0);
+  s.set({ phase: 'notified', since: ago(49), at: ago(24.1) });
+  await s.tur(false);
+  await s.tur(false);
+  assert.equal(s.mails.length, 1);
+  assert.match(s.mails[0].subject, /^ACİL: .* 2 gündür kopuk$/);
+  // Hat dönünce hatırlatma durur
+  s.set({ phase: 'notified', since: ago(49), at: ago(30) });
+  await s.tur(true);
+  assert.equal(s.mails.length, 1);
 });
