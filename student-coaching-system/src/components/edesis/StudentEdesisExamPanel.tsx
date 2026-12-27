@@ -344,8 +344,8 @@ export default function StudentEdesisExamPanel({ onActiveExamChange }: Props) {
         }
         setPdfError(
           kitapcik
-            ? `${String(kitapcik).toUpperCase()} kitapçığı PDF’si Edesis’te bulunamadı — optiği yine doldurabilirsiniz`
-            : 'Bu sınav için kitapçık PDF’si bulunamadı — optiği yine doldurabilirsiniz'
+            ? `Bu denemenin soruları ekranda açılmıyor, basılı kitapçığınızdan çözebilirsiniz. ${String(kitapcik).toUpperCase()} kitapçığı seçili: cevaplarınızı optik forma işaretleyip “Bitir” ile gönderin.`
+            : 'Bu denemenin soruları ekranda açılmıyor, basılı kitapçığınızdan çözebilirsiniz. Cevaplarınızı optik forma işaretleyip “Bitir” ile gönderin.'
         );
       } catch (e) {
         if (cancelled) return;

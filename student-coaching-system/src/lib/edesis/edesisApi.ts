@@ -583,7 +583,9 @@ export async function fetchEdesisExamBookletPdf(params: {
   ]
     .filter(Boolean)
     .join(', ');
-  const err = new Error(extra ? `${base} (${extra})` : base) as Error & {
+  // PDF yüklenmemişse öğrenciye teknik ayrıntı (denemeId, deneme sayısı) gösterilmez
+  const pdfMissing = j.error === 'booklet_pdf_missing';
+  const err = new Error(extra && !pdfMissing ? `${base} (${extra})` : base) as Error & {
     denemeId?: string | null;
     attempts?: unknown[];
     files?: EdesisBookletPdf[];
