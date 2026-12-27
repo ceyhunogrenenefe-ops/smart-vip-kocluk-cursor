@@ -1259,6 +1259,43 @@ async function handlerInner(req, res) {
       }
     }
 
+    // Öğretmenin gönderdiği tanıtım videosu: önce kime ait olduğu gösterilir (GET), onayla yayımlanır (POST)
+    if (op === 'teacher_video') {
+      if (!isAdmin) return res.status(403).json({ error: 'forbidden' });
+      const messageId = String(req.query?.message_id || body.message_id || '').trim();
+      if (!messageId) return res.status(400).json({ error: 'message_id_required' });
+      const { data: msg, error: mErr } = await supabaseAdmin
+        .from('crm_messages')
+        .select('id, conversation_id, institution_id, sender_type, message_type, media_url, payload, created_at')
+        .eq('id', messageId)
+        .maybeSingle();
+      if (mErr) throw mErr;
+      if (!msg) return res.status(404).json({ error: 'message_not_found' });
+      const { data: conv } = await supabaseAdmin
+        .from('crm_conversations')
+        .select('id, institution_id, channel, contact_identifier')
+        .eq('id', msg.conversation_id)
+        .maybeSingle();
+      if (!(await assertConversationAccess(conv, actor, roleSet, institutionId))) {
+        return res.status(403).json({ error: 'forbidden' });
+      }
+      const { teacherVideoTarget, publishTeacherVideo } = await import('../api/_lib/crm-teacher-video.js');
+      try {
+        if (req.method === 'POST') {
+          const data = await publishTeacherVideo({ msg, conv, profileId: body.profile_id, actorId: actor.sub });
+          return res.status(200).json({ data });
+        }
+        const p = await teacherVideoTarget(msg, conv);
+        return res.status(200).json({ data: { profile_id: p.id, name: p.display_name, slug: p.slug } });
+      } catch (e) {
+        if (!e?.status) console.warn('[crm-inbox] teacher_video:', msg.id, e instanceof Error ? e.message : e);
+        return res.status(e?.status || 502).json({
+          error: e?.code || 'teacher_video_failed',
+          message: e?.status ? e.message : 'Video profile konamadı, biraz sonra yeniden deneyin.'
+        });
+      }
+    }
+
     if (op === 'mark_read' && req.method === 'POST') {
       const conversationId = String(body.conversation_id || '').trim();
       if (!conversationId) return res.status(400).json({ error: 'conversation_id_required' });

@@ -190,7 +190,7 @@ function isImageMessage(m: CrmMessage) {
   return /\.(png|jpe?g|gif|webp)(\?|$)/i.test(String(m.media_url || ''));
 }
 
-function MessageBody({ m, mine }: { m: CrmMessage; mine: boolean }) {
+function MessageBody({ m, mine, teacherVideo }: { m: CrmMessage; mine: boolean; teacherVideo: boolean }) {
   const url = m.media_url && /^https?:\/\//i.test(m.media_url) ? m.media_url : '';
   const [broken, setBroken] = useState(false);
   const showImage = Boolean(url) && !broken && isImageMessage(m);
@@ -201,7 +201,7 @@ function MessageBody({ m, mine }: { m: CrmMessage; mine: boolean }) {
   }`;
   return (
     <>
-      {waMedia ? <CrmMediaAttachment m={m} type={waMedia} mine={mine} /> : null}
+      {waMedia ? <CrmMediaAttachment m={m} type={waMedia} mine={mine} teacherVideo={teacherVideo} /> : null}
       {showImage ? (
         <a href={url} target="_blank" rel="noopener noreferrer" className="mb-1 block">
           <img
@@ -1222,7 +1222,7 @@ export default function CrmInboxPage() {
                             : 'rounded-bl-md bg-white text-slate-800 ring-1 ring-slate-200'
                         }`}
                       >
-                        <MessageBody m={m} mine={mine} />
+                        <MessageBody m={m} mine={mine} teacherVideo={isAdmin && Boolean(selected?.is_internal)} />
                         <p className={`mt-1 text-[10px] ${mine ? 'text-emerald-100' : 'text-slate-400'}`}>
                           {formatTime(m.created_at)}
                           {m.delivery_status ? ` · ${m.delivery_status}` : ''}
