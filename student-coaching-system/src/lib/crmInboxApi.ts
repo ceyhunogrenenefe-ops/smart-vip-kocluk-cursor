@@ -114,6 +114,18 @@ async function inboxPost<T>(op: string, body: Record<string, unknown> = {}) {
   return json as T;
 }
 
+/** Öğretmenin gönderdiği tanıtım videosu: hangi profile konacak? */
+export function crmTeacherVideoTarget(messageId: string) {
+  return inboxGet<{ data: { profile_id: string; name: string; slug: string } }>('teacher_video', { message_id: messageId });
+}
+
+export function crmPublishTeacherVideo(messageId: string, profileId: string) {
+  return inboxPost<{ data: { name: string; slug: string; video_url: string } }>('teacher_video', {
+    message_id: messageId,
+    profile_id: profileId
+  });
+}
+
 async function adminGet<T>(op: string, params: Record<string, string | undefined> = {}) {
   const sp = new URLSearchParams({ op });
   for (const [k, v] of Object.entries(params)) {

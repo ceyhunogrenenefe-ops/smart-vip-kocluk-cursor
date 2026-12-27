@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useState } from 'react';
 import { Download, Loader2, Play } from 'lucide-react';
+import CrmTeacherVideoButton from './CrmTeacherVideoButton';
 import { crmMediaLink, type CrmMediaLink, type CrmMessage } from '../../lib/crmInboxApi';
 
 const LABELS: Record<string, string> = {
@@ -28,7 +29,18 @@ export function isMediaPlaceholder(m: CrmMessage, type: string) {
  * WhatsApp'tan gelen dosya. Adres mesajla birlikte gelmez: açılınca sunucudan
  * yetki denetimli, 10 dakikalık bağlantı istenir.
  */
-export default function CrmMediaAttachment({ m, type, mine }: { m: CrmMessage; type: string; mine: boolean }) {
+export default function CrmMediaAttachment({
+  m,
+  type,
+  mine,
+  teacherVideo = false
+}: {
+  m: CrmMessage;
+  type: string;
+  mine: boolean;
+  /** Kurum içi sohbette yönetici: video öğretmenin profil sayfasına konabilir */
+  teacherVideo?: boolean;
+}) {
   const isPicture = type === 'image' || type === 'sticker';
   const [link, setLink] = useState<CrmMediaLink | null>(null);
   const [busy, setBusy] = useState<'open' | 'download' | null>(null);
@@ -142,6 +154,7 @@ export default function CrmMediaAttachment({ m, type, mine }: { m: CrmMessage; t
           İndir
         </button>
       </div>
+      {teacherVideo && type === 'video' && !mine ? <CrmTeacherVideoButton messageId={m.id} btn={btn} /> : null}
       {error ? <p className={`text-[11px] ${mine ? 'text-emerald-50' : 'text-rose-600'}`}>{error}</p> : null}
     </div>
   );
