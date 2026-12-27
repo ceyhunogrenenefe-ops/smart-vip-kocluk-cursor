@@ -706,6 +706,8 @@ export type CrmAdTeacherRoute = {
 export type CrmAdTeacherRoutesData = {
   gateway_connected: boolean;
   gateway_status: string | null;
+  /** Asıl hat kopuk; aynı numaranın başka hesaptaki oturumu kullanılıyor */
+  gateway_backup?: boolean;
   routes: CrmAdTeacherRoute[];
   teachers: Array<{ id: string; name: string; has_phone: boolean; has_crm: boolean }>;
   ads: Array<{ ad_id: string; headline: string; channels: string[]; count: number; last_at: string }>;
@@ -731,16 +733,21 @@ export type CrmAdTeacherBacklog = {
   count: number;
   skipped_no_phone?: number;
   skipped_closed?: number;
+  /** Sonradan başka temsilciye geçmiş, listeye alınmayanlar */
+  skipped_taken_over?: number;
   total?: number;
   teacher_name?: string;
   teacher_has_phone?: boolean;
   ok?: boolean;
 };
 
-/** Kurala uyan geçmiş adayların listesi: önizle ya da öğretmene gönder */
-export function crmAdminAdTeacherBacklog(id: string, send: boolean) {
+/** backlog: kuraldan önceki adaylar · missed: hat kopukken bildirilemeyenler */
+export type CrmAdTeacherListKind = 'backlog' | 'missed';
+
+/** Aday listesi: önizle ya da öğretmene gönder */
+export function crmAdminAdTeacherBacklog(id: string, send: boolean, kind: CrmAdTeacherListKind = 'backlog') {
   return adminPost<{ data: { backlog: CrmAdTeacherBacklog } }>('ad_teacher_routes', {
-    action: send ? 'backlog_send' : 'backlog_preview',
+    action: `${kind}_${send ? 'send' : 'preview'}`,
     id
   });
 }
