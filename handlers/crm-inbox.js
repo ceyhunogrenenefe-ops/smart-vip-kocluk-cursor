@@ -1249,6 +1249,12 @@ async function handlerInner(req, res) {
             message: 'WhatsApp bu dosyayı artık vermiyor (7 gün tutuyor). Kişiden yeniden göndermesini isteyin.'
           });
         }
+        if (e?.code === 'too_large') {
+          return res.status(413).json({
+            error: 'media_too_large',
+            message: 'Dosya depo sınırından büyük olduğu için saklanamadı. Kişiden daha küçük göndermesini isteyin.'
+          });
+        }
         return res.status(502).json({ error: 'media_unavailable', message: 'Dosya şu an alınamadı, biraz sonra yeniden deneyin.' });
       }
     }

@@ -23,6 +23,8 @@ let graph;
 let dosyaAdresi;
 let adaylar;
 let guncellenen;
+let yuklemeHatasi;
+let depoIstegi;
 const json = (v, status = 200) =>
   new Response(JSON.stringify(v), { status, headers: { 'content-type': 'application/json' } });
 const gercekFetch = globalThis.fetch;
@@ -35,6 +37,8 @@ globalThis.fetch = async (input, init = {}) => {
   if (url.hostname !== 'supabase.test') return new Response(Buffer.from('VIDEO'));
   if (url.pathname.startsWith('/storage/')) {
     if (url.pathname.includes('/object/sign/')) return json({ signedURL: '/object/sign/crm-media/x?token=t' });
+    if (method === 'POST' && url.pathname.endsWith('/bucket')) depoIstegi = JSON.parse(init.body);
+    if (yuklemeHatasi && url.pathname.includes('/object/crm-media/')) return json({ message: yuklemeHatasi }, 413);
     return json({ name: 'crm-media', Key: 'x', Id: '1' });
   }
   if (url.pathname.endsWith('/crm_messages')) return json(method === 'PATCH' ? guncellenen : adaylar);
@@ -47,6 +51,7 @@ beforeEach(() => {
   istekler = [];
   adaylar = [];
   guncellenen = [{ id: 'msg-1' }];
+  yuklemeHatasi = null;
   dosyaAdresi = 'https://lookaside.fbsbx.com/whatsapp/x';
   graph = () => json({ url: dosyaAdresi, mime_type: 'video/mp4', file_size: 5 });
 });
@@ -62,13 +67,18 @@ test('gelen video indirilir, depoya yazılır ve mesaja yolu işlenir', async ()
   assert.deepEqual(yama(), [{ media_url: `crm-media:${path}` }]);
 });
 
-test('depo kapalı (public: false) açılır', () => {
-  // ensureBucket ilk testte çalıştı; ayar kodda sabit
-  return import('node:fs').then(({ readFileSync }) => {
-    const src = readFileSync(new URL('./crm-inbound-media.js', import.meta.url), 'utf8');
-    assert.match(src, /createBucket\(CRM_MEDIA_BUCKET, \{\s*public: false/);
-    assert.doesNotMatch(src, /getPublicUrl/);
-  });
+test('depo kapalı açılır; projenin genel sınırına takılan boyut sınırı istenmez', () => {
+  // İlk testte açılan deponun isteği
+  assert.equal(depoIstegi.public, false);
+  assert.equal(depoIstegi.file_size_limit ?? null, null);
+});
+
+test('depo sınırından büyük dosya bir kez denenir, sonra atlanır', async () => {
+  yuklemeHatasi = 'The object exceeded the maximum allowed size';
+  await assert.rejects(M.archiveMessageMedia(satir()), { code: 'too_large' });
+  assert.deepEqual(yama(), [{ media_url: 'meta-media-toolarge:111' }]);
+  adaylar = [satir({ media_url: 'meta-media-toolarge:111' })];
+  assert.equal((await M.runMediaArchiveJob()).candidates, 0);
 });
 
 test('erişim anahtarı Meta dışı adrese gönderilmez', async () => {
@@ -131,7 +141,7 @@ test('cron: biri başarısız olsa da diğerleri alınır, süresi dolmuşlar de
 test('cron: anahtarı reddedilen kurum o turda bir kez denenir', async () => {
   adaylar = [satir({ id: 'a' }), satir({ id: 'b' })];
   graph = () => json({ error: { code: 190 } }, 401);
-  const r = await M.runMediaArchiveJob();
+  const r = await M.runMediaArchiveJob({ concurrency: 1 });
   assert.deepEqual([r.failed, r.left], [1, 1]);
 });
 
