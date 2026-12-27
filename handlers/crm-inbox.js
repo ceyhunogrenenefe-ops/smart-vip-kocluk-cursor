@@ -1216,6 +1216,43 @@ async function handlerInner(req, res) {
       return res.status(200).json({ data: rows, conversation: conv });
     }
 
+    // WhatsApp'tan gelen dosya: yetki denetiminden sonra kısa ömürlü bağlantı
+    if (op === 'media_link') {
+      const messageId = String(req.query?.message_id || body.message_id || '').trim();
+      if (!messageId) return res.status(400).json({ error: 'message_id_required' });
+      const { data: msg, error: mErr } = await supabaseAdmin
+        .from('crm_messages')
+        .select('id, conversation_id, institution_id, message_type, media_url, payload, created_at')
+        .eq('id', messageId)
+        .maybeSingle();
+      if (mErr) throw mErr;
+      if (!msg) return res.status(404).json({ error: 'message_not_found' });
+      const { data: conv } = await supabaseAdmin
+        .from('crm_conversations')
+        .select('id, institution_id')
+        .eq('id', msg.conversation_id)
+        .maybeSingle();
+      if (!(await assertConversationAccess(conv, actor, roleSet, institutionId))) {
+        return res.status(403).json({ error: 'forbidden' });
+      }
+      const { createMediaLink } = await import('../api/_lib/crm-inbound-media.js');
+      res.setHeader('Cache-Control', 'no-store');
+      try {
+        const link = await createMediaLink(msg, { download: String(req.query?.download || '') === '1' });
+        if (!link) return res.status(404).json({ error: 'no_media', message: 'Bu mesajda dosya yok.' });
+        return res.status(200).json({ data: link });
+      } catch (e) {
+        console.warn('[crm-inbox] media_link:', msg.id, e?.code || '', e instanceof Error ? e.message : e);
+        if (e?.code === 'expired') {
+          return res.status(410).json({
+            error: 'media_expired',
+            message: 'WhatsApp bu dosyayı artık vermiyor (7 gün tutuyor). Kişiden yeniden göndermesini isteyin.'
+          });
+        }
+        return res.status(502).json({ error: 'media_unavailable', message: 'Dosya şu an alınamadı, biraz sonra yeniden deneyin.' });
+      }
+    }
+
     if (op === 'mark_read' && req.method === 'POST') {
       const conversationId = String(body.conversation_id || '').trim();
       if (!conversationId) return res.status(400).json({ error: 'conversation_id_required' });
@@ -1723,8 +1760,11 @@ async function handlerInner(req, res) {
       }
       // Rapor kayıtları ayrı tabloda; sohbet silinmeden önce işaretlenir
       const purged = await markConversationMessagesDeleted(conversationId);
+      const { listConversationStoredMedia, removeStoredMedia } = await import('../api/_lib/crm-inbound-media.js');
+      const storedMedia = await listConversationStoredMedia(conversationId);
       const { error: delErr } = await supabaseAdmin.from('crm_conversations').delete().eq('id', conversationId);
       if (delErr) throw delErr;
+      await removeStoredMedia(storedMedia);
       return res
         .status(200)
         .json({ ok: true, data: { deleted_id: conversationId, report_rows_removed: purged.marked } });
@@ -1735,7 +1775,7 @@ async function handlerInner(req, res) {
       if (!messageId) return res.status(400).json({ error: 'message_id_required' });
       const { data: msg, error: mErr } = await supabaseAdmin
         .from('crm_messages')
-        .select('id, conversation_id, body, created_at, message_id')
+        .select('id, conversation_id, body, created_at, message_id, media_url')
         .eq('id', messageId)
         .maybeSingle();
       if (mErr) throw mErr;
@@ -1752,6 +1792,8 @@ async function handlerInner(req, res) {
       await markSingleMessageDeleted(msg);
       const { error: delErr } = await supabaseAdmin.from('crm_messages').delete().eq('id', messageId);
       if (delErr) throw delErr;
+      const { removeStoredMedia } = await import('../api/_lib/crm-inbound-media.js');
+      await removeStoredMedia([msg]);
 
       const { data: last } = await supabaseAdmin
         .from('crm_messages')

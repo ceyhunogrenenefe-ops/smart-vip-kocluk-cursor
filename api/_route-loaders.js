@@ -155,6 +155,7 @@ export const routeLoaders = {
   'cron/crm-ai-assistant': () => import('../handlers/cron-crm-ai-assistant.js'),
   'cron/crm-daily-report': () => import('../handlers/cron-crm-daily-report.js'),
   'cron/crm-staff-alerts': () => import('../handlers/cron-crm-staff-alerts.js'),
+  'cron/crm-media-archive': () => import('../handlers/cron-crm-media-archive.js'),
   'cron/crm-instagram-sync': () => import('../handlers/cron-crm-instagram-sync.js'),
   'ozel-ders-talepleri': () => import('../handlers/ozel-ders-talepleri.js'),
   'site-leads': () => import('../handlers/site-leads.js'),

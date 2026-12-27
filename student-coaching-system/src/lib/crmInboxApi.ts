@@ -71,6 +71,8 @@ export type CrmMessage = {
   body?: string | null;
   media_url?: string | null;
   message_type?: string;
+  /** Meta'dan gelen ham mesaj; medya kimliği payload[message_type].id */
+  payload?: Record<string, unknown> | null;
   message_id?: string | null;
   delivery_status?: string | null;
   created_at: string;
@@ -87,6 +89,16 @@ async function inboxGet<T>(op: string, params: Record<string, string | undefined
   const json = await res.json().catch(() => ({}));
   if (!res.ok) throw new Error(json?.message || json?.error || `crm_${op}_failed`);
   return json as T;
+}
+
+export type CrmMediaLink = { url: string; filename: string; mime: string; type: string; expires_in: number };
+
+/** WhatsApp'tan gelen dosya için kısa ömürlü bağlantı (10 dk). */
+export function crmMediaLink(messageId: string, download = false) {
+  return inboxGet<{ data: CrmMediaLink }>('media_link', {
+    message_id: messageId,
+    download: download ? '1' : undefined
+  });
 }
 
 async function inboxPost<T>(op: string, body: Record<string, unknown> = {}) {
