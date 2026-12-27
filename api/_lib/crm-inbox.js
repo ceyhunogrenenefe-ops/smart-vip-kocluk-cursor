@@ -659,6 +659,16 @@ export async function upsertCrmMessage({
     throw msgErr;
   }
 
+  // Meta gelen dosyayı 7 gün tutar: kopyası kapalı depoya alınır (mesaj kaydını bekletmez)
+  if (channel === 'whatsapp' && saved?.id) {
+    try {
+      const { archiveInBackground } = await import('./crm-inbound-media.js');
+      await archiveInBackground(saved);
+    } catch (e) {
+      console.warn('[crm-inbox] medya arşivi:', e instanceof Error ? e.message : e);
+    }
+  }
+
   return { ok: true, conversation_id: conversation.id, message: saved, conversation };
 }
 

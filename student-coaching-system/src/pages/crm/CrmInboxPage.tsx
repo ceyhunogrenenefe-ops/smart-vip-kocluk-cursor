@@ -25,6 +25,7 @@ import CrmTeacherApplicationBar from '../../components/crm/CrmTeacherApplication
 import CrmAiConversationBar from '../../components/crm/CrmAiConversationBar';
 import CrmAiMasterSwitch from '../../components/crm/CrmAiMasterSwitch';
 import CrmAdSourceCard, { CrmAdChip } from '../../components/crm/CrmAdSourceCard';
+import CrmMediaAttachment, { isMediaPlaceholder, whatsappMediaType } from '../../components/crm/CrmMediaAttachment';
 import { CrmCommentOriginChip, CrmOriginTabs, type CrmOrigin } from '../../components/crm/CrmOriginFilter';
 import {
   crmAddNote,
@@ -193,12 +194,14 @@ function MessageBody({ m, mine }: { m: CrmMessage; mine: boolean }) {
   const url = m.media_url && /^https?:\/\//i.test(m.media_url) ? m.media_url : '';
   const [broken, setBroken] = useState(false);
   const showImage = Boolean(url) && !broken && isImageMessage(m);
-  const hidePlaceholder = showImage && m.body === 'Fotoğraf';
+  const waMedia = whatsappMediaType(m);
+  const hidePlaceholder = (showImage && m.body === 'Fotoğraf') || (waMedia !== null && isMediaPlaceholder(m, waMedia));
   const linkCls = `mt-1 inline-flex items-center gap-1 text-[11px] font-medium underline ${
     mine ? 'text-emerald-50' : 'text-emerald-700'
   }`;
   return (
     <>
+      {waMedia ? <CrmMediaAttachment m={m} type={waMedia} mine={mine} /> : null}
       {showImage ? (
         <a href={url} target="_blank" rel="noopener noreferrer" className="mb-1 block">
           <img
@@ -210,7 +213,7 @@ function MessageBody({ m, mine }: { m: CrmMessage; mine: boolean }) {
         </a>
       ) : null}
       {m.body && !hidePlaceholder ? <p className="whitespace-pre-wrap break-words">{m.body}</p> : null}
-      {!m.body && !showImage && m.media_url ? <p className="whitespace-pre-wrap break-words">[medya]</p> : null}
+      {!m.body && !showImage && !waMedia && m.media_url ? <p className="whitespace-pre-wrap break-words">[medya]</p> : null}
       {url && !showImage ? (
         <a href={url} target="_blank" rel="noopener noreferrer" className={linkCls}>
           Dosyayı aç
