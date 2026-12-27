@@ -215,10 +215,12 @@ export default function LiveLessons({ hideCalendar = false }: { hideCalendar?: b
   const showMobileLessonCalendar = canManage && (mobileAppShell || isCompactMobile);
   const showAdminExtras = role === 'super_admin' || role === 'admin';
   const showTeacherPicker = role === 'super_admin' || role === 'admin';
+  /** Yeni derste öğretmen seçimi: yönetici + Kullanıcı Yönetimi yetkili personel (sunucu da denetler) */
+  const showCreateTeacherPicker = showTeacherPicker || roleTags.includes('user_manager');
   /** Düzenleme formunda öğretmen seçimi (koç dahil) */
   const showEditTeacherPicker =
     role === 'super_admin' || role === 'admin' || role === 'coach';
-  const loadStaffDirectory = showTeacherPicker || role === 'coach';
+  const loadStaffDirectory = showCreateTeacherPicker || role === 'coach';
   /** Liste / PDF / öğrenci filtresi: tüm yetkili roller */
   const showScopeFilters = canManage;
 
@@ -710,7 +712,7 @@ export default function LiveLessons({ hideCalendar = false }: { hideCalendar?: b
         body.meeting_link = trimmedLink;
         body.platform = platformDraft;
       }
-      if (showTeacherPicker && adminTeacherId.trim()) {
+      if (showCreateTeacherPicker && adminTeacherId.trim()) {
         body.teacher_id = adminTeacherId.trim();
       }
       if (lessonRecurrence) {
@@ -1277,7 +1279,7 @@ export default function LiveLessons({ hideCalendar = false }: { hideCalendar?: b
           className="bg-white rounded-xl border border-slate-200 p-6 space-y-4 shadow-sm"
         >
           <h2 className="text-lg font-semibold text-slate-800">Yeni canlı özel ders</h2>
-          {showTeacherPicker && (
+          {showCreateTeacherPicker && (
             <label className="block text-sm">
               <span className="text-slate-600">Öğretmen (platform kullanıcısı)</span>
               <select

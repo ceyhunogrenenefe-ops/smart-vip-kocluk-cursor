@@ -22,6 +22,7 @@ import {
 import { resolveStudentRowForUser } from '../api/_lib/resolve-student-id.js';
 import { getTeacherPanelStudentScope, isStudentAllowedForTeacherPanel } from '../api/_lib/teacher-class-scope.js';
 import { normalizedUserRolesFromDb } from '../api/_lib/user-roles-fetch.js';
+import { resolveLessonTeacherId } from '../api/_lib/lesson-teacher-choice.js';
 
 const jsonError = (res, status, error, extra) => res.status(status).json({ error, ...extra });
 
@@ -30,6 +31,38 @@ async function actorRoleTagSet(actor) {
   const set = new Set((tags || []).map((r) => String(r || '').trim().toLowerCase()));
   if (actor?.role) set.add(String(actor.role).trim().toLowerCase());
   return set;
+}
+
+/** Dersi verecek öğretmen: yönetici ve `user_manager` etiketli koç başkasını seçebilir. */
+function chooseLessonTeacher(actor, requestedId) {
+  return resolveLessonTeacherId({
+    actor,
+    requestedId,
+    loadTags: normalizedUserRolesFromDb,
+    loadUser: async (id) => {
+      const { data, error } = await supabaseAdmin
+        .from('users')
+        .select('id, institution_id, role, roles, is_active')
+        .eq('id', id)
+        .maybeSingle();
+      if (error) throw error;
+      return data;
+    }
+  });
+}
+
+/** Koç kaydı `coaches` tablosundadır; `users` içinde coach_id sütunu yoktur. */
+async function coachIdForUser(user) {
+  const email = String(user?.email || '').trim().toLowerCase();
+  if (!email) return null;
+  const { data, error } = await supabaseAdmin
+    .from('coaches')
+    .select('id')
+    .eq('email', email)
+    .limit(1)
+    .maybeSingle();
+  if (error) throw error;
+  return data?.id || null;
 }
 
 function respondSupabaseError(res, err) {
@@ -542,11 +575,9 @@ async function handleCreate(req, res) {
       }
     }
 
-    let teacherId = actor.sub;
-    if (actor.role === 'super_admin' || actor.role === 'admin') {
-      const forced = String(body.teacher_id || '').trim();
-      if (forced) teacherId = forced;
-    }
+    const choice = await chooseLessonTeacher(actor, body.teacher_id);
+    if (choice.error) return jsonError(res, choice.status, choice.error);
+    const teacherId = choice.teacherId;
     if (!teacherId) return jsonError(res, 400, 'teacher_id çözülemedi.');
 
     if (actor.role === 'admin' && !hasInstitutionAccess(actor, student.institution_id)) {
@@ -713,11 +744,9 @@ async function handleCreateLessonSeries(req, res) {
       }
     }
 
-    let teacherId = actor.sub;
-    if (actor.role === 'super_admin' || actor.role === 'admin') {
-      const forced = String(body.teacher_id || '').trim();
-      if (forced) teacherId = forced;
-    }
+    const choice = await chooseLessonTeacher(actor, body.teacher_id);
+    if (choice.error) return jsonError(res, choice.status, choice.error);
+    const teacherId = choice.teacherId;
     if (!teacherId) return jsonError(res, 400, 'teacher_id çözülemedi.');
 
     if (actor.role === 'admin' && !hasInstitutionAccess(actor, student.institution_id)) {
@@ -1002,7 +1031,7 @@ async function handlePatch(req, res) {
       }
       const { data: ntUser, error: ntErr } = await supabaseAdmin
         .from('users')
-        .select('id, institution_id, role, coach_id')
+        .select('id, institution_id, role, email')
         .eq('id', rawNewTeacher)
         .maybeSingle();
       if (ntErr) throw ntErr;
@@ -1022,7 +1051,7 @@ async function handlePatch(req, res) {
         sub: ntUser.id,
         role: ntRole,
         institution_id: ntUser.institution_id ?? null,
-        coach_id: ntUser.coach_id ?? null
+        coach_id: await coachIdForUser(ntUser)
       };
       if (!(await canPlanLessonForStudent(subActor, studentForTeacher))) {
         return jsonError(res, 400, 'Seçilen kullanıcı bu öğrenciye özel ders atanamaz.');
