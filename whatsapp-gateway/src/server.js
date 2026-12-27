@@ -9,6 +9,7 @@ import { fileURLToPath } from 'url';
 import crypto from 'crypto';
 import pino from 'pino';
 import qrcode from 'qrcode';
+import libsignal from 'libsignal';
 import makeWASocket, {
   DisconnectReason,
   useMultiFileAuthState,
@@ -19,6 +20,9 @@ import makeWASocket, {
 import { createMessageStore, createMsgRetryCounterCache } from './message-store.js';
 import { isSelfRecipient, SELF_RECIPIENT_GATEWAY_HINT } from './self-recipient.js';
 import { createSendAckTracker, rejectedSendError } from './send-ack.js';
+import { attachOfflineBacklog } from './offline-backlog.js';
+import { pickRecipientJid } from './recipient-jid.js';
+import { repairDeviceSignature } from './device-signature.js';
 import { forwardInboundToRegistration } from './registration-inbound-forward.js';
 
 const SILENCE_SIGNAL_SESSION_LOGS = String(process.env.SILENCE_SIGNAL_SESSION_LOGS || '1') !== '0';
@@ -160,6 +164,11 @@ const dataRoot = process.env.WHATSAPP_DATA_DIR || path.resolve(__dirname, '../da
 const port = Number(process.env.PORT || 4010);
 
 const messageStore = createMessageStore({ dataRoot, logger });
+/** libsignal curve: verify başarısızsa false döner (Baileys Curve.verify her zaman true). */
+const signalCurve = {
+  sign: (key, msg) => libsignal.curve.calculateSignature(key, msg),
+  verify: (key, msg, sig) => libsignal.curve.verifySignature(Buffer.concat([Buffer.from([5]), key]), msg, sig),
+};
 /** Session başına retry sayacı — sonsuz retry döngüsünü keser */
 const msgRetryCaches = new Map();
 
@@ -676,7 +685,7 @@ async function resolveRecipientJid(sock, digits) {
     return (await resolveLidForPn(sock, fallbackPn)) || fallbackPn;
   }
 
-  let jid = String(hit.jid || hit.lid || '').trim() || fallbackPn;
+  let jid = pickRecipientJid(hit, fallbackPn);
   if (!String(jid).includes('@lid')) {
     const lid = await resolveLidForPn(sock, fallbackPn);
     if (lid) jid = lid;
@@ -1161,6 +1170,10 @@ async function setupSession(coachId, { allowDiskAuth = true } = {}) {
 
     await fs.mkdir(authDir, { recursive: true });
     const { state, saveCreds } = await useMultiFileAuthState(authDir);
+    if (repairDeviceSignature(state.creds, signalCurve)) {
+      await saveCreds();
+      logger.info({ coachId }, 'device signature repaired');
+    }
     const { version } = await resolveWaVersion();
     if ((sessionEpoch.get(coachId) || 0) !== epoch) {
       return sessions.get(coachId) || parkSessionWaitingForQr(coachId);
@@ -1243,6 +1256,7 @@ async function setupSession(coachId, { allowDiskAuth = true } = {}) {
     });
     sessionState.sock = sock;
     sendAcks.attach(sock, coachId);
+    attachOfflineBacklog(sock, { coachId, logger });
 
     sock.ev.on('creds.update', saveCreds);
     sock.ev.on('messages.upsert', async ({ messages, type }) => {
