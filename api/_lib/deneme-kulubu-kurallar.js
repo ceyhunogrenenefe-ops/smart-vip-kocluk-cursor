@@ -5,10 +5,10 @@ const YANKI = 'Yankı Kitapevi';
 const SILA = 'Sıla Kitapevi';
 const YANKI_567 = 'e004f3a4-2323-4087-b248-e95ca4d2647b';
 
-/** Site ürünü → sınıf + satıcı ürünü. offerId yoksa sipariş elle girilir (3-4. sınıfın satıcı paketi yok). */
+/** Site ürünü → sınıf + satıcı ürünü. offerId yoksa sipariş elle girilir (3. sınıfın satıcı paketi yok). */
 export const CLUB_PRODUCTS = Object.freeze({
   deneme3: { grade: '3', offerId: null, vendor: null },
-  deneme4: { grade: '4', offerId: null, vendor: null },
+  deneme4: { grade: '4', offerId: 'e73d7fe0-c22e-403d-a787-3885fdb06c01', vendor: YANKI },
   deneme5: { grade: '5', offerId: YANKI_567, vendor: YANKI },
   deneme6: { grade: '6', offerId: YANKI_567, vendor: YANKI },
   deneme7: { grade: '7', offerId: YANKI_567, vendor: YANKI },
@@ -26,6 +26,10 @@ export const CLUB_STAFF_IDS = Object.freeze([
   'b39225b7-5705-4d38-956f-ab1cc55dc5af',
   'ce3438d0-d2b2-4844-8786-e9f837552dbd'
 ]);
+
+/** Yeni açılan öğrenci hesabının geçici şifresi (kurum kararı); veliye değiştirmesi yazılır. */
+export const CLUB_TEMP_PASSWORD = '123456';
+const LOGIN_URL = 'https://www.dersonlinevipkocluk.com';
 
 const str = (v, max = 160) =>
   String(v ?? '')
@@ -149,6 +153,86 @@ export function resultIsClean(result) {
   return Boolean(list.length) && !result.problem && list.every((s) => s.order_ok && s.class_ok && !(s.warnings || []).length);
 }
 
+function parentStatusLine(s) {
+  if (!s.class_ok) return '📵 Veliye giriş ve takvim mesajı gönderilmedi (sınıf ataması yapılamadı)';
+  if (!s.parent) return '';
+  return parentPending(s).length
+    ? '⚠️ Veliye mesaj henüz gitmedi, sistem tekrar deneyecek'
+    : '💬 Veliye giriş bilgisi ve deneme takvimi gönderildi';
+}
+
+export const PARENT_MESSAGES = Object.freeze(['giris', 'takvim']);
+
+/** Bu öğrenci için veliye henüz gitmemiş mesajlar. Sınıfa atanamayana mesaj gitmez. */
+export function parentPending(s) {
+  return s?.class_ok ? PARENT_MESSAGES.filter((k) => s.parent?.[k] !== 'gitti') : [];
+}
+
+export function buildParentLoginMessage(row, s) {
+  const lines = [
+    row.parent_name ? `Sayın ${row.parent_name},` : 'Sayın Veli,',
+    '',
+    `${s.name} için Deneme Kulübü kaydınız alınmıştır. ${gradeLabel(s.grade)} deneme kulübü sınıf ataması gerçekleşmiştir.`,
+    '',
+    'Online VIP Ders ve Koçluk giriş adresi:',
+    LOGIN_URL,
+    ''
+  ];
+  if (s.login_email) {
+    lines.push(
+      `E-posta: ${s.login_email}`,
+      `Geçici şifre: ${CLUB_TEMP_PASSWORD}`,
+      '',
+      'Yukarıdaki bağlantıya tıklayarak e-postanız ve geçici şifrenizle giriş yapabilirsiniz.',
+      '⚠️ Güvenliğiniz için giriş yaptıktan sonra *Profilim* bölümünden şifrenizi lütfen güncelleyiniz.'
+    );
+  } else {
+    lines.push('Öğrencimiz sistemde zaten kayıtlıdır. Mevcut e-postanız ve şifrenizle giriş yapabilirsiniz.');
+  }
+  lines.push('', 'Deneme gün ve saatleri bir sonraki mesajda gönderilecektir.');
+  return lines.join('\n');
+}
+
+/**
+ * Deneme takvimi (tarih + yayın) ile sınıfın ders programı (saat) birleşir.
+ * O günün bütün dersleri iptalse deneme listeye girmez; saat bulunamazsa null kalır, tahmin edilmez.
+ */
+export function mergeClubCalendar(exams, sessions) {
+  const byDate = new Map();
+  for (const x of sessions || []) {
+    if (!/deneme/i.test(String(x.subject || '')) || /telaf/i.test(String(x.subject || ''))) continue;
+    const d = String(x.lesson_date).slice(0, 10);
+    byDate.set(d, [...(byDate.get(d) || []), x]);
+  }
+  const out = [];
+  for (const e of exams || []) {
+    const date = String(e.exam_date).slice(0, 10);
+    const day = byDate.get(date) || [];
+    const live = day.filter((x) => String(x.status) !== 'cancelled');
+    if (day.length && !live.length) continue;
+    const time = String(e.exam_time || live.map((x) => String(x.start_time)).sort()[0] || '').slice(0, 5);
+    out.push({
+      date,
+      time: /^\d{2}:\d{2}$/.test(time) ? time : null,
+      publisher: str(String(e.publisher || '').replace(/\(\d+\)/g, ''), 80)
+    });
+  }
+  return out.sort((a, b) => a.date.localeCompare(b.date));
+}
+
+export function buildParentCalendarMessage(s, calendar) {
+  const head = `📅 ${s.name} – ${gradeLabel(s.grade)} Deneme Takvimi`;
+  if (!calendar.length) return `${head}\n\nDeneme gün ve saatleri size ayrıca bildirilecektir.`;
+  const fmt = new Intl.DateTimeFormat('tr-TR', { timeZone: 'UTC', day: 'numeric', month: 'long', year: 'numeric', weekday: 'long' });
+  const lines = [head, ''];
+  for (const c of calendar) {
+    lines.push(`• ${fmt.format(new Date(`${c.date}T00:00:00Z`))}${c.time ? `, *${c.time}*` : ''} – ${c.publisher}`);
+  }
+  if (calendar.some((c) => !c.time)) lines.push('', 'Saati yazmayan denemelerin saati ayrıca bildirilecektir.');
+  lines.push('', 'Başarılar dileriz.', 'Online VIP Dershane');
+  return lines.join('\n');
+}
+
 export function buildStaffMessage(row, result) {
   const clean = resultIsClean(result);
   const lines = [clean ? '✅ Deneme kulübü kaydı yapıldı' : '⚠️ Deneme kulübü kaydı geldi, eksik kalan işlem var', ''];
@@ -165,6 +249,8 @@ export function buildStaffMessage(row, result) {
         : `❌ Sınıfa atanamadı: ${s.class_error || 'bilinmeyen hata'}`
     );
     for (const w of s.warnings || []) lines.push(`⚠️ ${w}`);
+    const parent = parentStatusLine(s);
+    if (parent) lines.push(parent);
     lines.push('');
   }
   if (result?.problem) lines.push(`❌ ${result.problem}`, '');

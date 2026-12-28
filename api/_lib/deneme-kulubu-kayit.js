@@ -1,23 +1,29 @@
 /**
- * Sitede ödenen deneme kulübü → öğrenci kaydı + kitap siparişi + deneme sınıfı + personel mesajı.
+ * Sitede ödenen deneme kulübü → öğrenci kaydı + kitap siparişi + deneme sınıfı + veli ve personel mesajları.
  * Ödeme bildirimi birden çok kez gelebilir: kayıt önce atomik olarak sahiplenilir, ikinci gelen iş yapmaz.
  * Yarım kalan kayıt kendiliğinden tekrar denenmez (çift kargo riski); personele uyarı gider.
  */
-import { randomBytes, randomUUID } from 'crypto';
+import { randomUUID } from 'crypto';
 import { supabaseAdmin } from './supabase-admin.js';
 import { errorMessage } from './error-msg.js';
 import { PLATFORM_PRIMARY_INSTITUTION_ID, enforceStudentInsertQuotas } from './quota-enforce.js';
 import { normalizePhoneToE164 } from './phone-whatsapp.js';
+import { examCalendarLevelForClassLevel } from './exam-calendar.js';
 import {
+  buildParentCalendarMessage,
+  buildParentLoginMessage,
   buildStaffMessage,
   CLUB_PRODUCTS,
   CLUB_STAFF_IDS,
+  CLUB_TEMP_PASSWORD,
   emailCandidates,
   gradeKey,
   gradeLabel,
   isClubPackage,
   isStaffQuietHour,
   matchStudent,
+  mergeClubCalendar,
+  parentPending,
   resultIsClean,
   shippingLine
 } from './deneme-kulubu-kurallar.js';
@@ -72,7 +78,7 @@ async function createStudent({ name, grade, phone, row, address }) {
   }
   const now = nowIso();
   const userId = randomUUID();
-  const password = `${randomBytes(8).toString('base64url')}A1`;
+  const password = CLUB_TEMP_PASSWORD;
   const user = {
     id: userId,
     email,
@@ -124,7 +130,7 @@ async function createStudent({ name, grade, phone, row, address }) {
   }
   const edesis = await autoEnrollStudentRow(student);
   if (!edesis?.ok) warnings.push('Edesis kaydı otomatik açılamadı, elle açılmalı');
-  return { id: student.id, warnings };
+  return { id: student.id, email, warnings };
 }
 
 /** Kurumun aktif «Deneme Kulübü» programındaki, bu seviyenin tek sınıfı. */
@@ -196,6 +202,7 @@ export async function runClubRegistration(row, deps = realDeps, onProgress = asy
         const created = await deps.createStudent({ name: st.name, grade, phone: st.phone, row, address });
         out.student_id = created.id;
         out.created = true;
+        out.login_email = created.email;
         out.warnings.push(...(created.warnings || []));
       }
       usedIds.push(out.student_id);
@@ -233,6 +240,7 @@ export async function runClubRegistration(row, deps = realDeps, onProgress = asy
         await deps.addToClass(cls.id, out.student_id);
         out.class_ok = true;
         out.class_name = cls.name;
+        out.class_id = cls.id;
       } catch (e) {
         out.class_error = errorMessage(e);
       }
@@ -296,7 +304,71 @@ export async function processClubRow(row) {
   return { ok: true, result };
 }
 
-/** Dört kişiye WhatsApp (panelin QR hattı). Kişi bazında kaydedilir; giden kişiye ikinci kez gitmez. */
+async function loadCalendar(s) {
+  const level = examCalendarLevelForClassLevel(s.grade);
+  const today = new Intl.DateTimeFormat('en-CA', { timeZone: 'Europe/Istanbul' }).format(new Date());
+  const [exams, sessions] = await Promise.all([
+    supabaseAdmin
+      .from('exam_calendar')
+      .select('publisher, exam_date, exam_time')
+      .eq('institution_id', INSTITUTION)
+      .eq('level', level)
+      .gte('exam_date', today)
+      .order('exam_date'),
+    supabaseAdmin
+      .from('class_sessions')
+      .select('lesson_date, start_time, subject, status')
+      .eq('class_id', s.class_id)
+      .gte('lesson_date', today)
+      .limit(1000)
+  ]);
+  if (exams.error || sessions.error) throw exams.error || sessions.error;
+  return mergeClubCalendar(exams.data, sessions.data);
+}
+
+/** Veliye sırayla giriş bilgisi ve takvim. Giriş mesajı gitmeden takvim gönderilmez; giden tekrar gitmez. */
+export async function sendParentMessages(row, result, { send, calendar = loadCalendar, persist, gap }) {
+  let sent = 0;
+  for (const s of result.students || []) {
+    for (const kind of parentPending(s)) {
+      let r;
+      try {
+        const message = kind === 'giris' ? buildParentLoginMessage(row, s) : buildParentCalendarMessage(s, await calendar(s));
+        r = await send(row.phone, message);
+      } catch (e) {
+        r = { ok: false, error: errorMessage(e) };
+      }
+      s.parent = { ...(s.parent || {}), [kind]: r.ok ? 'gitti' : String(r.error || 'gitmedi').slice(0, 120) };
+      await persist();
+      if (!r.ok) break;
+      sent += 1;
+      await gap();
+    }
+  }
+  return sent;
+}
+
+async function warnParentFailed(row, result) {
+  const names = result.students.filter((s) => parentPending(s).length).map((s) => s.name);
+  if (!names.length) return;
+  const { error } = await supabaseAdmin.from('platform_notifications').insert(
+    CLUB_STAFF_IDS.map((id) => ({
+      sender_user_id: id,
+      sender_role: 'admin',
+      sender_name: 'Sistem',
+      institution_id: INSTITUTION,
+      title: 'Deneme kulübü: veliye mesaj gitmedi',
+      body: `${names.join(', ')} için veliye (${row.phone || '-'}) giriş bilgisi veya deneme takvimi gönderilemedi. Lütfen elle iletiniz.`,
+      target_type: 'user',
+      target_user_id: id,
+      priority: 'high',
+      link_url: PANEL_LINK
+    }))
+  );
+  if (error) console.warn('[deneme-kulubu] veli uyarısı', errorMessage(error));
+}
+
+/** Önce veliye, sonra dört kişiye WhatsApp (panelin QR hattı). Kişi bazında kaydedilir; giden kişiye ikinci kez gitmez. */
 export async function sendStaffWhatsApp(rowId) {
   if (isStaffQuietHour()) return { sent: 0, waiting: true };
   const { data, error } = await supabaseAdmin
@@ -313,29 +385,37 @@ export async function sendStaffWhatsApp(rowId) {
   const { waitAutoSendGap } = await import('./whatsapp-gateway-send.js');
   const { data: users, error: uErr } = await supabaseAdmin.from('users').select('id, phone').in('id', [...CLUB_STAFF_IDS]);
   if (uErr) throw uErr;
-  const result = { ...(row.club_result || { students: [] }) };
-  const notify = { ...(result.notify || {}) };
-  const tries = Number(result.notify_tries || 0) + 1;
+  const result = { ...(row.club_result || {}) };
+  result.students ||= [];
+  result.notify ||= {};
+  result.notify_tries = Number(result.notify_tries || 0) + 1;
+  const notify = result.notify;
+  const persist = () => save(rowId, { club_result: result });
+  const send = async (rawPhone, message) => {
+    const phone = normalizePhoneToE164(rawPhone);
+    if (!phone) return { ok: false, error: 'telefon yok' };
+    try {
+      return await sendCrmGatewayText({ phone, message });
+    } catch (e) {
+      return { ok: false, error: errorMessage(e) };
+    }
+  };
+
+  let sent = await sendParentMessages(row, result, { send, persist, gap: waitAutoSendGap });
   const message = buildStaffMessage(row, result);
-  let sent = 0;
   for (const id of CLUB_STAFF_IDS) {
     if (notify[id] === 'gitti') continue;
-    const phone = normalizePhoneToE164((users || []).find((u) => u.id === id)?.phone);
-    let r = { ok: false, error: 'telefon yok' };
-    if (phone) {
-      try {
-        r = await sendCrmGatewayText({ phone, message });
-      } catch (e) {
-        r = { ok: false, error: errorMessage(e) };
-      }
-    }
+    const r = await send((users || []).find((u) => u.id === id)?.phone, message);
     notify[id] = r.ok ? 'gitti' : String(r.error || 'gitmedi').slice(0, 120);
     if (r.ok) sent += 1;
-    await save(rowId, { club_result: { ...result, notify, notify_tries: tries } });
+    await persist();
     if (r.ok) await waitAutoSendGap();
   }
-  const all = CLUB_STAFF_IDS.every((id) => notify[id] === 'gitti');
-  await save(rowId, { club_notify: all ? 'gonderildi' : tries >= MAX_NOTIFY_TRIES ? 'hata' : 'bekliyor' });
+  await persist();
+  const all = CLUB_STAFF_IDS.every((id) => notify[id] === 'gitti') && result.students.every((s) => !parentPending(s).length);
+  const gaveUp = !all && result.notify_tries >= MAX_NOTIFY_TRIES;
+  await save(rowId, { club_notify: all ? 'gonderildi' : gaveUp ? 'hata' : 'bekliyor' });
+  if (gaveUp) await warnParentFailed(row, result);
   return { sent };
 }
 
