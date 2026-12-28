@@ -10,7 +10,16 @@ export default async function handler(req, res) {
 
   try {
     const result = await runTeacherLessonReminderJob({ triggeredBy: 'teacher-lesson-reminders' });
-    return res.status(200).json(result);
+    // Tek seferlik öğretmen duyurusu; hatası ders hatırlatmasını etkilemez
+    let duyuru = null;
+    try {
+      const { tekDuyurulariGonder } = await import('../api/_lib/ogretmen-tek-duyuru.js');
+      duyuru = await tekDuyurulariGonder();
+    } catch (e) {
+      duyuru = { error: e instanceof Error ? e.message : String(e) };
+      console.warn('[ogretmen-tek-duyuru]', duyuru.error);
+    }
+    return res.status(200).json({ ...result, duyuru });
   } catch (e) {
     const msg = e instanceof Error ? e.message : String(e);
     console.error('[cron-teacher-lesson-reminders] fatal', msg);
