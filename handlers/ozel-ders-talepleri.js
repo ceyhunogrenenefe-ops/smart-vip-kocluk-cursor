@@ -15,6 +15,8 @@ import { supabaseAdmin } from '../api/_lib/supabase-admin.js';
 import { errorMessage } from '../api/_lib/error-msg.js';
 import { authorizeVercelOrCronSecret } from '../api/_lib/cron-auth.js';
 import { syncOzelDersTalepById } from '../api/_lib/crm-website-orders.js';
+import { normalizeClubDetails } from '../api/_lib/deneme-kulubu-kurallar.js';
+import { clubColumnsMissing, queueClubRegistration } from '../api/_lib/deneme-kulubu-kayit.js';
 
 const TABLE = 'ozel_ders_talepleri';
 const STATUSES = new Set(['pending', 'paid', 'contacted', 'enrolled', 'cancelled']);
@@ -144,9 +146,11 @@ async function handleWebhook(req, res) {
           .single();
         if (insErr) throw insErr;
         await syncCrmSafe(data.id);
+        await queueClubRegistration(data);
         return res.status(200).json({ ok: true, created: true, data });
       }
       await syncCrmSafe(updated[0].id);
+      await queueClubRegistration(updated[0]);
       return res.status(200).json({ ok: true, updated: true, data: updated[0] });
     }
 
@@ -169,13 +173,19 @@ async function handleWebhook(req, res) {
       return res.status(400).json({ error: 'contact_info_required' });
     }
 
+    const clubDetails = normalizeClubDetails(body.club_details);
+    if (clubDetails) row.club_details = clubDetails;
+
     let result;
     if (merchantOid) {
-      result = await supabaseAdmin
-        .from(TABLE)
-        .upsert(row, { onConflict: 'merchant_oid' })
-        .select()
-        .single();
+      const save = () =>
+        supabaseAdmin.from(TABLE).upsert(row, { onConflict: 'merchant_oid' }).select().single();
+      result = await save();
+      // Kolon henüz eklenmediyse ödeme kaydı yine de kaybolmasın.
+      if (result.error && row.club_details && clubColumnsMissing(result.error)) {
+        delete row.club_details;
+        result = await save();
+      }
     } else {
       result = await supabaseAdmin.from(TABLE).insert(row).select().single();
     }
