@@ -4,6 +4,7 @@
 import { supabaseAdmin } from './supabase-admin.js';
 import { formatShippingOneLine } from './commerce-shipping-address.js';
 import { PLATFORM_PRIMARY_INSTITUTION_ID } from './quota-enforce.js';
+import { isSiteClubOrder } from './commerce-site-deneme.js';
 
 export const CRM_WEBSITE_ORDERS_TABLE = 'crm_website_orders';
 
@@ -197,12 +198,14 @@ export async function syncCommerceOrderById(orderId) {
   const { data: order, error: oErr } = await supabaseAdmin
     .from('commerce_orders')
     .select(
-      'id, institution_id, order_number, status, payment_status, total_kurus, currency, customer_name, customer_email, customer_phone, paid_at, created_at, notes'
+      'id, institution_id, order_number, status, payment_status, total_kurus, currency, customer_name, customer_email, customer_phone, paid_at, created_at, notes, coupon_code'
     )
     .eq('id', id)
     .maybeSingle();
   if (oErr) throw oErr;
   if (!order) return null;
+  // Sitede ödenen deneme kulübü listede zaten «ozel_ders» satırıyla var; kargo siparişi ikinci satır açmaz.
+  if (isSiteClubOrder(order)) return null;
 
   const [{ data: items }, { data: addr }, { data: pay }] = await Promise.all([
     supabaseAdmin

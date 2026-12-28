@@ -78,6 +78,10 @@
   ],
   "crons": [
     {
+      "path": "/api/cron/deneme-kulubu",
+      "schedule": "*/10 * * * *"
+    },
+    {
       "path": "/api/cron/meeting-reminders",
       "schedule": "*/5 * * * *"
     },

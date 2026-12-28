@@ -118,6 +118,13 @@ import {
   giftLineFromBody,
   giftOrderNotes,
 } from '../api/_lib/commerce-gift.js';
+import {
+  isSiteClubOrder,
+  SITE_CLUB_COUPON_CODE,
+  SITE_CLUB_PROVIDER,
+  siteClubOrderNotes,
+  siteClubRef,
+} from '../api/_lib/commerce-site-deneme.js';
 import { computeCouponDiscount } from '../api/_lib/commerce-coupon-discount.js';
 import { applyCors, handleCorsPreflight } from '../api/_lib/cors-mobile.js';
 
@@ -1787,7 +1794,7 @@ async function handleStaff(op, body, actor) {
         ...decorated,
         // Kayıtsız öğrenciye hediyede ad sipariş notundadır.
         student_name:
-          nameById.get(row.student_id) || (isGiftOrder(row) ? giftStudentNameFromNotes(row.notes) : null) || null,
+          nameById.get(row.student_id) || (isGiftOrder(row) || isSiteClubOrder(row) ? giftStudentNameFromNotes(row.notes) : null) || null,
         student_class_level: levelById.get(row.student_id) || null,
         class_id: cid,
         class_name: cid ? classNameById.get(cid) || null : null,
@@ -2201,6 +2208,84 @@ async function handleAssignment(op, body, actor) {
 // ─────────────────────────────────────────────
 // Ana handler
 // ─────────────────────────────────────────────
+/**
+ * Sitede kartla ödenen deneme kulübü → satıcıya düşen kitap siparişi.
+ * Veli parayı sitede ödedi: tahsilat 0 yazılır (ciro iki kez sayılmaz), satıcı hakedişi gerçek fiyatta kalır.
+ * Aynı ödeme için ikinci sipariş açılmaz (nottaki «Site: …» referansı).
+ */
+export async function createSiteClubOrder({
+  offerId,
+  grade,
+  studentId = null,
+  studentName,
+  customer,
+  address,
+  altPhone,
+  cargoNote,
+  merchantOid,
+  index = 0,
+  institutionId,
+}) {
+  const ref = siteClubRef(merchantOid, index);
+  const { data: existing, error: exErr } = await supabaseAdmin
+    .from('commerce_orders')
+    .select('id, order_number, payment_status, notes')
+    .eq('coupon_code', SITE_CLUB_COUPON_CODE)
+    .like('notes', `%${ref}%`)
+    .limit(1);
+  if (exErr) throw exErr;
+  if (existing?.[0]) {
+    if (existing[0].payment_status !== 'paid') throw new Error(`Sipariş ${existing[0].order_number} yarım kalmış`);
+    return { ok: true, already: true, order_id: existing[0].id, order_number: existing[0].order_number };
+  }
+
+  const notes = siteClubOrderNotes({ studentName, altPhone, cargoNote, ref });
+  const prepared = await prepareCheckout(
+    {
+      student_id: studentId,
+      student_class: grade,
+      customer_name: customer.name,
+      customer_phone: customer.phone,
+      customer_email: customer.email,
+      address,
+      notes,
+    },
+    { sub: null, institution_id: institutionId || null },
+    {
+      guestItems: [{ vendor_offer_id: offerId, package_id: null, quantity: 1, title_snapshot: 'Deneme Kulübü' }],
+      provider: SITE_CLUB_PROVIDER,
+      requireShipping: true,
+      requireEmail: false,
+      skipRedirect: true,
+      orderPatch: { notes, coupon_code: SITE_CLUB_COUPON_CODE },
+    }
+  );
+  const { error: upErr } = await supabaseAdmin
+    .from('commerce_orders')
+    .update({
+      discount_kurus: Number(prepared.subtotal_kurus || 0) + Number(prepared.shipping_kurus || 0),
+      total_kurus: 0,
+      updated_at: new Date().toISOString(),
+    })
+    .eq('id', prepared.order_id);
+  if (upErr) throw upErr;
+
+  const paid = await fulfillPaidOrder(
+    { id: prepared.order_id, user_id: null, payment_status: 'pending', order_number: prepared.order_number },
+    {
+      provider: SITE_CLUB_PROVIDER,
+      ref: prepared.payment_ref,
+      raw: { method: SITE_CLUB_PROVIDER, merchant_oid: merchantOid, student_id: studentId, student_name: studentName },
+    }
+  );
+  return {
+    ok: true,
+    order_id: prepared.order_id,
+    order_number: prepared.order_number,
+    vendor_whatsapp: paid.vendor_whatsapp || null,
+  };
+}
+
 export default async function handler(req, res) {
   applyCors(req, res);
   if (handleCorsPreflight(req, res)) return;

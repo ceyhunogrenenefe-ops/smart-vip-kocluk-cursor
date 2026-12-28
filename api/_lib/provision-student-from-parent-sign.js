@@ -34,7 +34,7 @@ function missingColumnName(err) {
   return plain ? plain[1] : null;
 }
 
-async function writeRow(table, payload, { id, mode }) {
+export async function writeRow(table, payload, { id, mode }) {
   let current = { ...payload };
   for (let attempt = 0; attempt < 8; attempt++) {
     const result =
@@ -52,7 +52,7 @@ async function writeRow(table, payload, { id, mode }) {
   return { error: new Error('write_failed') };
 }
 
-async function provisionSupabaseAuthUser(userRow, passwordPlain) {
+export async function provisionSupabaseAuthUser(userRow, passwordPlain) {
   if (!hasSupabaseServiceRoleKey()) return;
   const sb = getSupabaseAdmin();
   const { data: existing } = await sb.auth.admin.getUserById(String(userRow.id));
