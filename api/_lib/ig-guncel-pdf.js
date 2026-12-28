@@ -17,6 +17,7 @@
  */
 import { supabaseAdmin } from './supabase-admin.js';
 import { errorMessage } from './error-msg.js';
+import { loadOptOutIndex } from './crm-opt-out.js';
 import { mesajdakiBagi, renderAutomationText } from './crm-comment-automation-core.js';
 import { gonderimHakkiAl, gonderimIncelemeyeAl, gonderimSonucu } from './ig-gonderim-kilidi.js';
 
@@ -25,6 +26,25 @@ const AUTO_TABLE = 'crm_comment_automations';
 export const GUNCEL_PDF_ADIM = 'pdf_update';
 const PENCERE_MS = 23 * 60 * 60 * 1000;
 
+const KITAP_KOKU = 'https://onlinevipdershane.com/assets/kitap/2026-2027';
+
+/** Yazılıya Hazırlık Kitapları: yalnız site adresi almış kişilere 7 kitabın bağlantısı. */
+const YAZILI_KITAP_MESAJI = [
+  'Merhaba! 👋 Yazılıya Hazırlık Kitaplarımızı artık doğrudan PDF olarak da gönderiyoruz, tamamı ücretsiz. Sınıfınızın kitabına dokunun:',
+  '',
+  ...[5, 6, 7, 8, 9, 10, 11].map((s) => `${s}. sınıf: ${KITAP_KOKU}/${s}-sinif-yaziliya-hazirlik-kitabi.pdf`),
+  '',
+  'Yazılılarda başarılar!'
+].join('\n');
+
+/**
+ * Ek kampanya alanları (isteğe bağlı; yoksa davranış eskisi gibi):
+ *  - yalnizPdfAlanlar: takip kapısında bekleyenler (invite_sent) alıcı değildir.
+ *  - kapaliOtomasyon: yerine yenisi kurulduğu için kapatılmış otomasyon da işlenir.
+ *  - degisiklikAni: otomasyon mesajı bu anda yenilendi; sonra butona basan
+ *    yeni bağlantıyı zaten aldı (kayıttaki sent_link yorum anından kalır).
+ *  - yeniBagParcasi: bu bağlantıyı başka bir otomasyondan almış kişiye tekrar gitmez.
+ */
 /** Tek seferlik güncelleme kampanyaları. `bitis` sonrası hiçbir şey yapılmaz. */
 export const GUNCEL_PDF_KAMPANYALARI = [
   {
@@ -49,7 +69,20 @@ export const GUNCEL_PDF_KAMPANYALARI = [
       '',
       '📄 Güncellenmiş PDF\'in: {{pdf}}'
     ].join('\n')
-  }
+  },
+  ...[
+    ['4a3d8d52-3225-47cb-a7c0-de84a157e567', '2026-12-28T16:07:22Z'], // Yazılı PDF (Doğan Hoca)
+    ['eb237a8d-a783-4570-b091-16dc772c96b7', '2026-12-28T16:12:55Z'] // Yazılı PDF veli (pencereli)
+  ].map(([automationId, degisiklikAni]) => ({
+    automationId,
+    degisiklikAni,
+    eskiBagParcasi: 'onlinevipdershane.com/yazili-sorulari',
+    yeniBagParcasi: '/assets/kitap/2026-2027/',
+    yalnizPdfAlanlar: true,
+    kapaliOtomasyon: true,
+    bitis: '2026-12-29T17:00:00Z',
+    mesaj: YAZILI_KITAP_MESAJI
+  }))
 ];
 
 export function guncellemeAnahtari(automationId, igUserId, yeniBag) {
@@ -77,6 +110,7 @@ export function adayMi(log, kampanya, yeniBag, simdi = Date.now()) {
   if (String(log.automation_id) !== String(kampanya.automationId)) return false;
   if (log.dm_status !== 'sent') return false;
   if (!String(log.ig_user_id || '').trim()) return false;
+  if (kampanya.yalnizPdfAlanlar && log.follow_state !== 'pdf_sent') return false;
   const eski = String(log.sent_link || '');
   if (!eski || !eski.includes(kampanya.eskiBagParcasi)) return false;
   if (yeniBag && eski === yeniBag) return false;
@@ -84,6 +118,7 @@ export function adayMi(log, kampanya, yeniBag, simdi = Date.now()) {
     Date.parse(log.follow_checked_at || '') || 0,
     Date.parse(log.created_at || '') || 0
   );
+  if (kampanya.degisiklikAni && son >= Date.parse(kampanya.degisiklikAni)) return false;
   return son > 0 && simdi - son < PENCERE_MS;
 }
 
@@ -91,6 +126,14 @@ export async function guncelPdfleriGonder({ limit = 15, simdi = Date.now() } = {
   const sonuc = { scanned: 0, sent: 0, skipped: 0, failed: 0, expired: 0 };
   const aktif = GUNCEL_PDF_KAMPANYALARI.filter((k) => Date.parse(k.bitis) > simdi);
   if (!aktif.length) return { ...sonuc, inactive: true };
+
+  // "Mesaj istemiyor" etiketliler; liste okunamazsa toplu gönderim yapılmaz
+  let istemeyenler;
+  try {
+    istemeyenler = await loadOptOutIndex(supabaseAdmin);
+  } catch (e) {
+    return { ...sonuc, error: errorMessage(e) };
+  }
 
   const inbox = await import('./crm-inbox.js');
   for (const kampanya of aktif) {
@@ -100,7 +143,7 @@ export async function guncelPdfleriGonder({ limit = 15, simdi = Date.now() } = {
       .select('*')
       .eq('id', kampanya.automationId)
       .maybeSingle();
-    if (!automation || automation.is_active === false) continue;
+    if (!automation || (automation.is_active === false && !kampanya.kapaliOtomasyon)) continue;
     const yeniBag = mesajdakiBagi(automation.dm_text);
     // Mesaj hâlâ eski PDF'i gösteriyorsa gönderilecek yeni bir şey yok
     if (!yeniBag || yeniBag.includes(kampanya.eskiBagParcasi)) continue;
@@ -112,7 +155,7 @@ export async function guncelPdfleriGonder({ limit = 15, simdi = Date.now() } = {
     const sinir = new Date(simdi - PENCERE_MS).toISOString();
     const { data: loglar, error } = await supabaseAdmin
       .from(LOG_TABLE)
-      .select('id, automation_id, ig_user_id, username, matched_keyword, dm_status, sent_link, created_at, follow_checked_at, institution_id')
+      .select('id, automation_id, ig_user_id, username, matched_keyword, dm_status, sent_link, follow_state, created_at, follow_checked_at, institution_id')
       .eq('automation_id', kampanya.automationId)
       .eq('dm_status', 'sent')
       .ilike('sent_link', `%${kampanya.eskiBagParcasi}%`)
@@ -132,6 +175,18 @@ export async function guncelPdfleriGonder({ limit = 15, simdi = Date.now() } = {
         .in('dedup_key', anahtarlar.slice(i, i + 200));
       for (const k of kilitler || []) islenmis.add(k.dedup_key);
     }
+    // Yeni bağlantıyı bu arada başka bir otomasyondan almış olanlar
+    const yenisiniAlan = new Set();
+    if (kampanya.yeniBagParcasi && adaylar.length) {
+      const { data: alanlar, error: aErr } = await supabaseAdmin
+        .from(LOG_TABLE)
+        .select('ig_user_id')
+        .eq('follow_state', 'pdf_sent')
+        .ilike('sent_link', `%${kampanya.yeniBagParcasi}%`)
+        .in('ig_user_id', [...new Set(adaylar.map((l) => String(l.ig_user_id)))].slice(0, 200));
+      if (aErr) return { ...sonuc, error: aErr.message };
+      for (const a of alanlar || []) yenisiniAlan.add(String(a.ig_user_id));
+    }
     const gorulen = new Set();
     for (const log of adaylar) {
       if (sonuc.sent + sonuc.failed >= limit) break;
@@ -140,6 +195,10 @@ export async function guncelPdfleriGonder({ limit = 15, simdi = Date.now() } = {
       if (islenmis.has(anahtar) || gorulen.has(anahtar)) continue;
       gorulen.add(anahtar);
       sonuc.scanned += 1;
+      if (istemeyenler.igUserIds.has(kullanici) || yenisiniAlan.has(kullanici)) {
+        sonuc.skipped += 1;
+        continue;
+      }
 
       const metin = guncellemeMetni(kampanya, automation.dm_text, log);
       if (!metin) {
