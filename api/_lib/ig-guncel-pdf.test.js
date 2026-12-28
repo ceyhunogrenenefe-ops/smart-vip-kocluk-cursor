@@ -1,6 +1,6 @@
 import { describe, it } from 'node:test';
 import assert from 'node:assert/strict';
-import { adayMi, guncellemeAnahtari, guncellemeMetni } from './ig-guncel-pdf.js';
+import { GUNCEL_PDF_KAMPANYALARI, adayMi, guncellemeAnahtari, guncellemeMetni } from './ig-guncel-pdf.js';
 
 const K = {
   automationId: 'a1',
@@ -60,5 +60,37 @@ describe('ig-guncel-pdf — metin ve tekillik', () => {
   it('anahtar kişi + yeni dosya başına tekil', () => {
     assert.equal(guncellemeAnahtari('a1', 'u1', YENI), 'pdf_update:a1:u1:YENI456');
     assert.notEqual(guncellemeAnahtari('a1', 'u1', YENI), guncellemeAnahtari('a1', 'u2', YENI));
+  });
+});
+
+describe('ig-guncel-pdf — yazılı kitap kampanyası', () => {
+  const kitap = GUNCEL_PDF_KAMPANYALARI.filter((k) => k.yalnizPdfAlanlar);
+  const YENI_KITAP = 'https://onlinevipdershane.com/assets/kitap/2026-2027/5-sinif-yaziliya-hazirlik-kitabi.pdf';
+  it('yalnız site adresi gerçekten gitmiş kişi aday; takip davetinde bekleyen değil', () => {
+    assert.equal(kitap.length, 2);
+    for (const k of kitap) {
+      const l = (follow_state) =>
+        log({ automation_id: k.automationId, sent_link: 'https://onlinevipdershane.com/yazili-sorulari', follow_state });
+      assert.equal(adayMi(l('pdf_sent'), k, YENI_KITAP, SIMDI), true);
+      assert.equal(adayMi(l('invite_sent'), k, YENI_KITAP, SIMDI), false);
+      assert.equal(adayMi(l('unverified'), k, YENI_KITAP, SIMDI), false);
+      assert.equal(adayMi(l(null), k, YENI_KITAP, SIMDI), false);
+    }
+  });
+  it('mesaj yenilendikten sonra butona basan kişi listeyi zaten almıştır, aday değil', () => {
+    for (const k of kitap) {
+      const l = log({
+        automation_id: k.automationId,
+        sent_link: 'https://onlinevipdershane.com/yazili-sorulari',
+        follow_state: 'pdf_sent',
+        follow_checked_at: '2026-12-28T16:30:00Z'
+      });
+      assert.equal(adayMi(l, k, YENI_KITAP, Date.parse('2026-12-28T17:00:00Z')), false);
+    }
+  });
+  it('mesaj 1000 karakteri aşmaz ve yedi kitabın bağlantısı eksiksizdir', () => {
+    const m = guncellemeMetni(kitap[0], YENI_KITAP, log());
+    assert.ok(m && Buffer.byteLength(m) <= 1000);
+    assert.equal((m.match(/-sinif-yaziliya-hazirlik-kitabi\.pdf/g) || []).length, 7);
   });
 });
