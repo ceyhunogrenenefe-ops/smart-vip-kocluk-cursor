@@ -443,6 +443,8 @@ export default async function handler(req, res) {
           String(body.follow_retry_button_text || '').trim().slice(0, 20) || null,
         updated_at: new Date().toISOString()
       };
+      // Düzenlemede kanal değişmez (Facebook kaydı Instagram'a dönmesin)
+      if (id) delete row.platform;
 
       /**
        * Hangi Instagram hesabında çalışacak? Boş / ana hesap → null (eski

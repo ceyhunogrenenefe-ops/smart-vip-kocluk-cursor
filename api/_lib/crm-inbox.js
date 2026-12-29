@@ -1051,6 +1051,13 @@ export async function syncFacebookCommentsToCrm(changes, { institutionId } = {})
       },
       payload: change
     });
+    // Yorum otomasyonu (PDF); hata verirse yorumun CRM'e düşmesini etkilemez
+    try {
+      const { fbYorumOtomasyonu } = await import('./fb-yorum-otomasyonu.js');
+      await fbYorumOtomasyonu(change);
+    } catch (e) {
+      console.warn('[crm-inbox] fb yorum otomasyonu:', e?.message || e);
+    }
     if (r?.skipped) skipped += 1;
     else processed += 1;
   }

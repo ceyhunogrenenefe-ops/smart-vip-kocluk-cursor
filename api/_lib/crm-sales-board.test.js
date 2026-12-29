@@ -1,6 +1,6 @@
 /** FAZ 6 — SLA seviyesi ve cevap bekleme dönemleri */
 import assert from 'node:assert/strict';
-import { slaLevel, responseEpisodes, istanbulDayStart, isAdConversation } from './crm-sales-board.js';
+import { slaLevel, responseEpisodes, istanbulDayStart, isAdConversation, yorumBeklemesiMi } from './crm-sales-board.js';
 
 assert.equal(slaLevel(0), 'green');
 assert.equal(slaLevel(4.9), 'green');
@@ -52,3 +52,13 @@ assert.equal(isAdConversation({ ad_source_data: { username: 'x' } }), false);
 assert.equal(isAdConversation({ ad_source_data: null }), false);
 
 console.log('crm-sales-board: ok');
+
+// Yorumdan gelene temsilci uyarısı gitmez; kendisi yazınca gider
+{
+  const t = Date.parse('2026-12-29T10:00:00Z');
+  const m = (message_type) => ({ sender_type: 'lead', message_type, created_at: '2026-12-29T10:00:00Z' });
+  assert.equal(yorumBeklemesiMi({ origin: 'comment' }, [m('text')], t), true);
+  assert.equal(yorumBeklemesiMi({ origin: 'organic' }, [m('comment')], t), true);
+  assert.equal(yorumBeklemesiMi({ origin: 'organic' }, [m('comment'), m('text')], t), false);
+  assert.equal(yorumBeklemesiMi({ origin: 'ad' }, [m('text')], t), false);
+}
