@@ -4,6 +4,7 @@ import { juniorVipChatTurn } from '../api/_lib/junior-vip-chat.js';
 import { juniorVipTranscribeFromBase64 } from '../api/_lib/junior-vip-transcribe.js';
 import { resolveJuniorVipScope } from '../api/_lib/junior-vip-access.js';
 import { juniorVipStudentTurn } from '../api/_lib/junior-vip-assistant.js';
+import { juniorVipParentTurn } from '../api/_lib/junior-vip-parent.js';
 import { juniorVipOpenAiKey } from '../api/_lib/junior-vip-openai.js';
 import { JuniorVipBudgetError, budgetOverview } from '../api/_lib/junior-vip-budget.js';
 import { eventsOverview, logJuniorVipEvent } from '../api/_lib/junior-vip-events.js';
@@ -134,6 +135,11 @@ export default async function handler(req, res) {
           buildContext: () => buildJuniorVipContext(scope)
         });
         return res.status(200).json({ panel: scope.panel, ...out });
+      }
+
+      if (scope.panel === 'parent') {
+        const out = await juniorVipParentTurn({ scope, message, history, buildContext: () => buildJuniorVipContext(scope) });
+        return res.status(200).json({ panel: scope.panel, ...out, proposed_study_log: null });
       }
 
       const ctx = await buildJuniorVipContext(scope);

@@ -1,5 +1,6 @@
 import { supabaseAdmin } from './supabase-admin.js';
 import { JUNIOR_VIP_STUDENT_NAV } from './junior-vip-student-nav.js';
+import { JUNIOR_VIP_PARENT_NAV } from './junior-vip-guide.js';
 import { JUNIOR_VIP_COACH_NAV, JUNIOR_VIP_TEACHER_NAV } from './junior-vip-nav.js';
 import { getTeacherPanelClassIds, getTeacherPanelStudentScope } from './teacher-class-scope.js';
 import { istanbulToday, weekRangeYmd } from './junior-vip-dates.js';
@@ -212,6 +213,10 @@ export async function buildJuniorVipTeacherContext({ userId, institutionId = nul
 
 /** Panel kapsamına göre bağlam. */
 export async function buildJuniorVipContext(scope) {
+  if (scope.panel === 'parent') {
+    // Çocuk adları modele gitmez; yalnız sayfa listesi ve sınıf düzeyleri
+    return { panel: 'parent', today: istanbulToday(), nav: JUNIOR_VIP_PARENT_NAV, class_levels: scope.children.map((c) => c.class_level) };
+  }
   if (scope.panel === 'coach') return buildJuniorVipCoachContext(scope);
   if (scope.panel === 'teacher') return buildJuniorVipTeacherContext(scope);
   return buildJuniorVipStudentContext(scope.studentId);

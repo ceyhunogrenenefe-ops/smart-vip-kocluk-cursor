@@ -1,4 +1,5 @@
 import { JUNIOR_VIP_STUDENT_NAV } from './junior-vip-student-nav.js';
+import { JUNIOR_VIP_PARENT_NAV } from './junior-vip-guide.js';
 
 /** Koç paneli menü kataloğu — Sidebar MENU_COACH ile aynı gerçek rotalar. */
 export const JUNIOR_VIP_COACH_NAV = [
@@ -55,6 +56,7 @@ export const JUNIOR_VIP_TEACHER_NAV = [
 export function juniorVipNavForPanel(panel) {
   if (panel === 'coach') return JUNIOR_VIP_COACH_NAV;
   if (panel === 'teacher') return JUNIOR_VIP_TEACHER_NAV;
+  if (panel === 'parent') return JUNIOR_VIP_PARENT_NAV;
   return JUNIOR_VIP_STUDENT_NAV;
 }
 

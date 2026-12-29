@@ -29,7 +29,7 @@ const PANEL_COPY: Record<JuniorVipPanel, { subtitle: string; greeting: string; p
   student: {
     subtitle: 'Akıllı Öğrenci Asistanı',
     greeting:
-      'Merhaba! Ben Junior VIP. "Bugünkü planıma matematik 40 soru ekle", "Bugün 80 soru çözdüm" ya da "Bugün dersim var mı?" diyebilirsin.',
+      'Merhaba! Ben Junior VIP. "Bugünkü planıma matematik 40 soru ekle", "Bugün 80 soru çözdüm" ya da "Bugün dersim var mı?" diyebilirsin. "Yazılı PDF\'leri nerede?", "Etüte nasıl girerim?" gibi sorularını da yanıtlarım.',
     placeholder: 'Yaz veya mikrofona bas…'
   },
   coach: {
@@ -43,6 +43,12 @@ const PANEL_COPY: Record<JuniorVipPanel, { subtitle: string; greeting: string; p
     greeting:
       'Merhaba! Ben Junior VIP. “Bugün derslerim neler?”, “Sınıflarım hangileri?” ya da “Yoklama raporunu aç” diyebilirsin.',
     placeholder: 'Yaz veya mikrofona bas…'
+  },
+  parent: {
+    subtitle: 'Veli Asistanı',
+    greeting:
+      'Merhaba! Ben Junior VIP. “Bugün dersi var mı?”, “Canlı derse nasıl girilir?” ya da “Yazılı PDF\'leri nereden indirilir?” diye sorabilirsiniz.',
+    placeholder: 'Yazın veya mikrofona basın…'
   }
 };
 
@@ -76,7 +82,9 @@ export default function JuniorVipWidget() {
       ? 'coach'
       : tags.includes('teacher')
         ? 'teacher'
-        : null;
+        : tags.includes('parent') && !tags.includes('student') && !tags.includes('admin') && !tags.includes('super_admin')
+          ? 'parent'
+          : null;
   const copy = PANEL_COPY[panel || 'student'];
 
   const scope = useMemo<JuniorVipScope>(
@@ -249,7 +257,7 @@ export default function JuniorVipWidget() {
             JUNIOR_VIP_THEME.guideBanner
           )}
         >
-          Junior VIP seni buraya getirdi: <span className="text-violet-700">{guideBanner}</span>
+          Junior VIP {panel === 'parent' ? 'sizi' : 'seni'} buraya getirdi: <span className="text-violet-700">{guideBanner}</span>
         </div>
       ) : null}
 
@@ -303,7 +311,7 @@ export default function JuniorVipWidget() {
               <div
                 key={`${m.role}-${i}`}
                 className={cn(
-                  'max-w-[92%] rounded-xl px-2.5 py-1.5 text-[12px] leading-snug sm:rounded-2xl sm:px-3 sm:py-2 sm:text-[13px] sm:leading-relaxed',
+                  'max-w-[92%] whitespace-pre-line rounded-xl px-2.5 py-1.5 text-[12px] leading-snug sm:rounded-2xl sm:px-3 sm:py-2 sm:text-[13px] sm:leading-relaxed',
                   m.role === 'user'
                     ? cn('ml-auto text-white', JUNIOR_VIP_THEME.userBubble)
                     : 'mr-auto bg-slate-100 text-slate-800 dark:bg-slate-800 dark:text-slate-100'

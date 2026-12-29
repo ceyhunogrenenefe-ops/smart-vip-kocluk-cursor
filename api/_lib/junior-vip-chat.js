@@ -2,6 +2,7 @@ import { juniorVipLocalIntent } from './junior-vip-local-intent.js';
 import { juniorVipNavForPanel, navPathAllowed } from './junior-vip-nav.js';
 import { budgetedChatCompletion, juniorVipOpenAiKey } from './junior-vip-openai.js';
 import { JuniorVipBudgetError } from './junior-vip-budget.js';
+import { guideForPrompt } from './junior-vip-guide.js';
 
 function parseModelJson(text) {
   try {
@@ -28,7 +29,7 @@ export function sanitizeActions(actions, nav) {
   return out.slice(0, 3);
 }
 
-const PANEL_LABEL = { student: 'öğrenci', coach: 'koç', teacher: 'öğretmen' };
+const PANEL_LABEL = { student: 'öğrenci', parent: 'veli', coach: 'koç', teacher: 'öğretmen' };
 
 /** Bağlamı modele gönderilecek boyuta indirir (maliyet + kişisel veri azaltımı). */
 function compactContext(ctx) {
@@ -58,6 +59,20 @@ function systemPromptFor(panel, ctx) {
     ].join('\n');
   }
 
+  if (panel === 'parent') {
+    return [
+      'Sen "Junior VIP", Online VIP Dershane veli asistanısın. Karşındaki kişi bir velidir; "siz" diye hitap et. Yalnızca Türkçe konuş.',
+      'Üslup: saygılı, sade, kısa (en fazla 4 cümle).',
+      'SADECE aşağıdaki rehberi kullan; ücret, tarih, ders saati, not veya devamsızlık bilgisi uydurma.',
+      'Rehberde olmayan bir şey sorulursa bilmediğini söyle ve "İstek / Soru" sekmesinden yazmasını öner.',
+      'Çıktın TEK bir JSON nesnesi olsun (markdown yok):',
+      '{ "reply": string, "actions": [{ "type":"navigate", "path": string, "label": string }] }',
+      'actions içine yalnızca nav kataloğundaki path değerlerini koy; veli öğrenci sayfalarını açamaz.',
+      `Rehber:\n${guideForPrompt('parent')}`,
+      `Veri: ${data}`
+    ].join('\n');
+  }
+
   const classLevel = ctx?.student?.class_level != null ? String(ctx.student.class_level) : '';
   const n = Number(classLevel);
   const tone = Number.isFinite(n) && n <= 4 ? 'ilkokul: çok kısa, sevimli, motive edici' : 'ortaokul/lise: samimi, kısa, net';
@@ -68,6 +83,8 @@ function systemPromptFor(panel, ctx) {
     'Öğrenci plana çalışma eklemek, çözdüğü soruları kaydetmek ya da canlı derslerini öğrenmek istiyorsa',
     'intent alanını doldur: "add_plan" | "log_study" | "live_lessons"; bilinen alanları slots içine yaz.',
     'Emin olmadığın alanı boş bırak; saat veya sayı uydurma.',
+    'Panelde bir şeyin nerede olduğu ya da nasıl yapılacağı sorulursa yalnız aşağıdaki rehberi kullan; rehberde yoksa bilmediğini söyle ve Yardım sayfasını ya da koçunu öner.',
+    `Rehber:\n${guideForPrompt('student')}`,
     'Çıktın TEK bir JSON nesnesi olsun (markdown yok):',
     '{ "reply": string, "actions": [{ "type":"navigate","path":string,"label":string }], "intent": null|string,',
     '  "slots": { "subject"?: string, "topic"?: string, "quantity"?: number, "date_text"?: string, "time"?: "HH:MM" } }',

@@ -16,7 +16,6 @@ import { errorMessage } from '../api/_lib/error-msg.js';
 import { attendanceStatusLabelTr } from '../api/_lib/attendance-summary.js';
 import { studentHasClassSubject } from '../api/_lib/class-student-subjects.js';
 import {
-  parentPhoneKey,
   validateNewParentPassword,
   normalizeParentWrittenExamInput,
   PARENT_REQUEST_CATEGORIES,
@@ -26,7 +25,7 @@ import { getIstanbulDateString, isoWeekdayMon1Istanbul, addCalendarDaysYmd } fro
 import { listGoalsForRange } from './coach-weekly-goals.js';
 import { getEdesisConfig, generateEdesisExamReport, loadEdesisHataKarnesiPdf } from '../api/_lib/edesis-client.js';
 import {
-  loadChildrenForPhoneKey,
+  loadParentContext,
   loadParentAccountRow,
   loadInstitutionNames
 } from '../api/_lib/parent-portal-store.js';
@@ -41,28 +40,6 @@ function addDaysIso(iso, days) {
   const d = new Date(`${iso}T12:00:00Z`);
   d.setUTCDate(d.getUTCDate() + days);
   return d.toISOString().slice(0, 10);
-}
-
-async function loadParentContext(actor) {
-  const { data: parent, error } = await supabaseAdmin
-    .from('users')
-    .select('id, name, phone, role, is_active, institution_id')
-    .eq('id', String(actor.sub || ''))
-    .maybeSingle();
-  if (error) throw error;
-  if (!parent || parent.role !== 'parent' || parent.is_active === false) {
-    const e = new Error('parent_inactive');
-    e.status = 403;
-    throw e;
-  }
-  const { data: acc } = await supabaseAdmin
-    .from('parent_accounts')
-    .select('phone_key')
-    .eq('user_id', parent.id)
-    .maybeSingle();
-  const phoneKey = acc?.phone_key || parentPhoneKey(parent.phone);
-  const children = phoneKey ? await loadChildrenForPhoneKey(phoneKey) : [];
-  return { parent, phoneKey, children };
 }
 
 function pickChild(ctx, studentId) {
