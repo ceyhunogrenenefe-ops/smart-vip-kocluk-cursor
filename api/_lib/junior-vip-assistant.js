@@ -24,6 +24,7 @@ import { signJuniorVipState, verifyJuniorVipState } from './junior-vip-state.js'
 import { logJuniorVipEvent } from './junior-vip-events.js';
 import { juniorVipLocalIntent } from './junior-vip-local-intent.js';
 import { juniorVipAiTurn } from './junior-vip-chat.js';
+import { isHowQuestion, matchGuide, matchGuideShort } from './junior-vip-guide.js';
 import { JuniorVipBudgetError } from './junior-vip-budget.js';
 import { juniorVipOpenAiKey } from './junior-vip-openai.js';
 
@@ -404,15 +405,20 @@ async function applyCorrectionToLast(last, value, ctx) {
 
 const STATUS_TR = { cancelled: 'iptal edildi', canceled: 'iptal edildi', postponed: 'ertelendi', completed: 'tamamlandı' };
 
-export function formatLiveLessonsReply(res, ctx) {
-  const when = formatDateTr(res.date, ctx.now);
-  const lines = res.lessons.map((l) => {
+/** "19:50–20:30 TÜRKÇE (8F) — Öğretmen [iptal edildi]" satırları */
+export function formatLessonLines(lessons) {
+  return lessons.map((l) => {
     const time = l.end_time ? `${l.start_time}–${l.end_time}` : l.start_time;
     const what = l.kind === 'private' ? `Özel ders: ${l.title}` : `${l.title}${l.class_name ? ` (${l.class_name})` : ''}`;
     const who = l.teacher_name ? ` — ${l.teacher_name}` : '';
     const st = STATUS_TR[String(l.status || '').toLowerCase()];
     return `${time} ${what}${who}${st ? ` [${st}]` : ''}`;
   });
+}
+
+export function formatLiveLessonsReply(res, ctx) {
+  const when = formatDateTr(res.date, ctx.now);
+  const lines = formatLessonLines(res.lessons);
   const failedSources = res.failed.map((f) => (f.source === 'private' ? 'özel ders' : 'grup dersi'));
   const active = res.lessons.filter((l) => !['cancelled', 'canceled'].includes(String(l.status || '').toLowerCase()));
   if (res.failed.length && !res.lessons.length) {
@@ -488,6 +494,12 @@ export async function juniorVipStudentTurn({ scope, message, history = [], state
     return finish(out, { last: out.last });
   }
 
+  // 3) "Nereden / nasıl" soruları: hazır tarif + ilgili ekran (yarım kalan kayıt akışını bölmez)
+  if (!pending && !isNewTask && isHowQuestion(text)) {
+    const guide = matchGuide(text, 'student');
+    if (guide) return finish({ reply: guide.reply, actions: guide.actions }, { last });
+  }
+
   let aiMeta = null;
   if (isNewTask) {
     // Yeni görev: önceki yarım akış (varsa) bırakılır
@@ -528,6 +540,8 @@ export async function juniorVipStudentTurn({ scope, message, history = [], state
     if (local) {
       return finish({ reply: local.reply, actions: local.actions }, { last });
     }
+    const short = matchGuideShort(text, 'student');
+    if (short) return finish({ reply: short.reply, actions: short.actions }, { last });
     if (!juniorVipOpenAiKey()) {
       void logJuniorVipEvent({ type: 'intent_fallback', code: 'no_api_key', panel: 'student', actorId: studentId });
       return finish(
@@ -571,7 +585,7 @@ export async function juniorVipStudentTurn({ scope, message, history = [], state
     }
   }
 
-  // 3) Eksik alan → tek kısa soru; tamamsa kaydet
+  // 4) Eksik alan → tek kısa soru; tamamsa kaydet
   const missing = nextMissing(pending);
   if (missing) {
     pending.awaiting = missing;

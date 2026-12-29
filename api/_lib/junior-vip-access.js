@@ -1,4 +1,5 @@
-import { requireAuthenticatedActor } from './auth.js';
+import { requireAuthenticatedActor, requireParentActor } from './auth.js';
+import { loadParentContext } from './parent-portal-store.js';
 import { buildAccessContext, assertStudentPlannerRead } from './student-access-gate.js';
 import { roleSetHasAdmin, roleSetHasSuperAdmin } from './actor-roles.js';
 
@@ -66,10 +67,40 @@ export function defaultJuniorVipPanel(roleSet) {
 }
 
 /**
+ * Veli belirteci ise veli kapsamı; değilse null. Çocuklar yalnız velinin kendi telefonundan bulunur,
+ * istemcinin gönderdiği öğrenci kimliği kullanılmaz.
+ */
+async function resolveParentScope(req) {
+  let actor;
+  try {
+    actor = requireParentActor(req);
+  } catch {
+    return null;
+  }
+  let ctx;
+  try {
+    ctx = await loadParentContext(actor);
+  } catch (e) {
+    // Durumsuz hata 401 sayılır ve veliyi oturumdan atardı; geçici veritabanı hatasında 503 dön
+    throw e?.status ? e : httpError('parent_context_unavailable', 503);
+  }
+  const { parent, children } = ctx;
+  return {
+    panel: 'parent',
+    userId: String(parent.id),
+    institutionId: parent.institution_id ?? null,
+    displayName: String(parent.name || '').trim(),
+    children: children.map((c) => ({ id: String(c.id), name: c.name || '', class_level: c.class_level || '' }))
+  };
+}
+
+/**
  * Junior VIP kapsamı — panel, sunucuda JWT + DB rolleriyle doğrulanır; istemcinin söylediği panele güvenilmez.
  * @returns {{ panel: 'student'|'coach'|'teacher', studentId?: string, coachId?: string, userId?: string, institutionId?: string|null, displayName?: string, accessCtx: object }}
  */
 export async function resolveJuniorVipScope(req, body = {}) {
+  const parentScope = await resolveParentScope(req);
+  if (parentScope) return parentScope;
   const actor = authActor(req);
   const ctx = await buildAccessContext(actor);
   const panel = panelFromRequest(req, body) || defaultJuniorVipPanel(ctx.roleSet);

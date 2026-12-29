@@ -56,6 +56,29 @@ export async function loadChildrenForPhoneKey(phoneKey) {
   return group ? group.students : [];
 }
 
+/** Veli belirtecinden: etkin veli kaydı + telefonuna bağlı aktif çocuklar. */
+export async function loadParentContext(actor) {
+  const { data: parent, error } = await supabaseAdmin
+    .from('users')
+    .select('id, name, phone, role, is_active, institution_id')
+    .eq('id', String(actor.sub || ''))
+    .maybeSingle();
+  if (error) throw error;
+  if (!parent || parent.role !== 'parent' || parent.is_active === false) {
+    const e = new Error('parent_inactive');
+    e.status = 403;
+    throw e;
+  }
+  const { data: acc } = await supabaseAdmin
+    .from('parent_accounts')
+    .select('phone_key')
+    .eq('user_id', parent.id)
+    .maybeSingle();
+  const phoneKey = acc?.phone_key || parentPhoneKey(parent.phone);
+  const children = phoneKey ? await loadChildrenForPhoneKey(phoneKey) : [];
+  return { parent, phoneKey, children };
+}
+
 const PARENT_USER_COLUMNS =
   'id, name, email, phone, role, password_hash, institution_id, is_active, created_at, last_login_at';
 

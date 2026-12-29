@@ -57,7 +57,7 @@ export type JuniorVipChatResponse = {
 
 export type JuniorVipChatMessage = { role: 'user' | 'assistant'; content: string };
 
-export type JuniorVipPanel = 'student' | 'coach' | 'teacher';
+export type JuniorVipPanel = 'student' | 'coach' | 'teacher' | 'parent';
 
 /** Sunucu paneli JWT + DB rolleriyle yeniden doğrular; buradaki değer yalnızca istektir. */
 export type JuniorVipScope = { panel: JuniorVipPanel; studentId?: string };

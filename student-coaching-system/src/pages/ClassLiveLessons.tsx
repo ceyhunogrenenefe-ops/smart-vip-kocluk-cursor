@@ -66,6 +66,7 @@ import { downloadBrandedClassSchedulePng } from '../lib/classScheduleBrandedPng'
 import { mergeWeeklyAndSessionSlots } from '../lib/classSchedulePngSlots.js';
 import { useCoachLessonsMeetingsLock } from '../lib/coachLessonsLock';
 import { CoachLessonsLockBanner } from '../components/coach/CoachLessonsLockBanner';
+import { GecmisHaftaUyarisi } from '../components/liveLessons/GecmisHaftaUyarisi';
 import ClassLessonTopicCheckpointModal, {
   type TopicCheckpointSessionContext
 } from '../components/liveLessons/ClassLessonTopicCheckpointModal';
@@ -2622,6 +2623,9 @@ export default function ClassLiveLessons() {
             : 'Yeşil kartlar gerçek oturumdur. Kesik çizgili kartlar şablondur. «PNG görsel» logo + haftalık tablo indirir (tarihli oturum ve şablon). PDF metin listesi de üretir.'
         }
       >
+        {isStudentView && calendarWeekMondayIso < mondayIsoContaining() ? (
+          <GecmisHaftaUyarisi onBuHafta={() => setCalendarWeekMondayIso(mondayIsoContaining())} />
+        ) : null}
         {!showMobileCalendar ? (
         <>
         <div className="flex flex-wrap items-center justify-end gap-2 border-b border-slate-100 bg-slate-50/80 px-2 py-2 sm:px-3">

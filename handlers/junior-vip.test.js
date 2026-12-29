@@ -26,15 +26,18 @@ const DB = {
   users: [
     { id: 'u-coach', role: 'coach', roles: ['coach'], name: 'Nadide Koç', email: 'c@x.com', institution_id: INST },
     { id: T1, role: 'teacher', roles: ['teacher'], name: 'Ahmet Hoca', email: 't@x.com', institution_id: INST },
-    { id: 'u-stu', role: 'student', roles: ['student'], name: 'Ayşe', email: 's@x.com', institution_id: INST }
+    { id: 'u-stu', role: 'student', roles: ['student'], name: 'Ayşe', email: 's@x.com', institution_id: INST },
+    { id: 'u-veli', role: 'parent', roles: ['parent'], name: 'Veli Kaya', phone: '05321112233', institution_id: INST, is_active: true },
+    { id: 'u-veli-pasif', role: 'parent', roles: ['parent'], name: 'Pasif', phone: '05321112233', institution_id: INST, is_active: false }
   ],
+  parent_accounts: [{ user_id: 'u-veli', phone_key: '905321112233' }],
   coaches: [
     { id: C1, name: 'Nadide Koç', email: 'c@x.com', user_id: 'u-coach', institution_id: INST },
     { id: C2, name: 'Başka Koç', email: 'o@x.com', user_id: 'u-other', institution_id: INST }
   ],
   students: [
     { id: S1, name: 'Ayşe Yılmaz', coach_id: C1, institution_id: INST, class_level: '7', branch: 'A' },
-    { id: S2, name: 'Mehmet Kaya', coach_id: C1, institution_id: INST, class_level: '8', branch: 'B' },
+    { id: S2, name: 'Mehmet Kaya', coach_id: C1, institution_id: INST, class_level: '8', branch: 'B', parent_phone: '0532 111 22 33' },
     { id: S_OTHER, name: 'Gizli Öğrenci', coach_id: C2, institution_id: INST, class_level: '8', branch: 'C' }
   ],
   weekly_entries: [
@@ -329,4 +332,40 @@ test('her katalog rotası, ilgili rol için ROUTE_ALLOWED_ROLES’ta izinli', ()
   check(JUNIOR_VIP_COACH_NAV, 'coach');
   check(JUNIOR_VIP_TEACHER_NAV, 'teacher');
   check(JUNIOR_VIP_STUDENT_NAV, 'student');
+});
+
+// ---- Veli paneli
+const parent = { sub: 'u-veli', role: 'parent', student_id: S2, institution_id: INST };
+const ask = (actor, message, extra = {}) => call({ method: 'POST', query: { op: 'chat' }, body: { message, ...extra }, actor });
+
+test('veli: yalnız kendi çocuğunun dersini görür; gönderilen öğrenci kimliği ve panel yok sayılır', async () => {
+  const r = await ask(parent, 'Bugün dersi var mı?', { panel: 'student', student_id: S_OTHER });
+  assert.equal(r.status, 200);
+  assert.equal(r.body.panel, 'parent');
+  assert.match(r.body.reply, /Mehmet: 19:00–19:40 Matematik/);
+  assert.doesNotMatch(r.body.reply, /Gizli|Fen/);
+  assert.equal(r.body.actions[0].path, '/veli-paneli?tab=program');
+});
+
+test('veli: yazılı PDF tarifi öğrenci hesabını anlatır, yetkisiz sayfa açmaz', async () => {
+  const r = await ask(parent, "Yazılı PDF'lerini nereden indirebilirim?");
+  assert.match(r.body.reply, /öğrencinin e-postası/);
+  assert.match(r.body.reply, /İndir/);
+  assert.deepEqual(r.body.actions, []);
+});
+
+test('veli: pasif hesap 403 alır (401 değil: oturumdan atılmaz)', async () => {
+  const r = await ask({ ...parent, sub: 'u-veli-pasif' }, 'merhaba');
+  assert.equal(r.status, 403);
+});
+
+test('veli: yönetici görünümüne erişemez', async () => {
+  const r = await call({ query: { op: 'admin-overview' }, actor: parent });
+  assert.notEqual(r.status, 200);
+});
+
+test('öğrenci: yazılı PDF sorusu Yazılıya Hazırlık sayfasını açar', async () => {
+  const r = await ask(student, "Yazılı PDF'leri nereden indirebilirim?");
+  assert.equal(r.body.actions[0].path, '/yazili-hazirlik');
+  assert.match(r.body.reply, /İndir/);
 });
