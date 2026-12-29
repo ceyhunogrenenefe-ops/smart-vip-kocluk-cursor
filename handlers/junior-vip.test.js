@@ -408,3 +408,44 @@ test('hoş geldiniz: veli tarif alır; zorunlu şifre değişimi bitmeden açıl
   kayitTarihi(S2, gunOnce(60));
   assert.equal((await karsila(parent)).body.goster, false);
 });
+
+// ---- Öğretmen rehberi ve karşılaması
+const ogretmenTarihi = (id, tarih) => {
+  DB.users.find((u) => u.id === id).created_at = tarih;
+};
+
+test('öğretmen: erteleme sorusu ders özetini değil tarifi verir', async () => {
+  const r = await ask(teacher, 'Özel dersimi 10 dakika nasıl ertelerim?');
+  assert.equal(r.body.actions[0].path, '/canli-ozel-ders/derslerim');
+  assert.match(r.body.reply, /Düzenle/);
+  assert.match((await ask(teacher, 'bugün derslerim neler')).body.reply, /Matematik/);
+});
+
+test('koç: öğretmen rolü yoksa öğretmen tarifi almaz; varsa alır', async () => {
+  assert.doesNotMatch((await ask(coach, 'yeni özel ders nasıl eklerim')).body.reply, /Yeni canlı özel ders/);
+  const u = DB.users.find((x) => x.id === 'u-coach');
+  u.roles = ['coach', 'teacher'];
+  try {
+    const r = await ask({ ...coach, roles: ['coach', 'teacher'] }, 'yeni özel ders nasıl eklerim');
+    assert.equal(r.body.panel, 'coach');
+    assert.match(r.body.reply, /Yeni canlı özel ders/);
+  } finally {
+    u.roles = ['coach'];
+  }
+});
+
+test('hoş geldiniz: yalnız yeni öğretmene, tarifli seçeneklerle gösterilir', async () => {
+  ogretmenTarihi(T1, gunOnce(3));
+  const r = await karsila(teacher);
+  assert.equal(r.body.goster, true);
+  assert.equal(r.body.panel, 'teacher');
+  assert.equal(r.body.secenekler.length, 8);
+  for (const s of r.body.secenekler) {
+    assert.ok(s.metin.length > 40, s.id);
+    assert.doesNotMatch(s.metin, /açıyorum/, s.id);
+  }
+  ogretmenTarihi(T1, gunOnce(40));
+  assert.equal((await karsila(teacher)).body.goster, false);
+  ogretmenTarihi(T1, undefined);
+  assert.equal((await karsila(teacher)).body.goster, false);
+});

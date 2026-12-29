@@ -148,7 +148,13 @@ export default async function handler(req, res) {
       }
 
       const ctx = await buildJuniorVipContext(scope);
-      const out = await juniorVipChatTurn({ userMessage: message, ctx, history, panel: scope.panel });
+      const out = await juniorVipChatTurn({
+        userMessage: message,
+        ctx,
+        history,
+        panel: scope.panel,
+        isTeacher: scope.accessCtx.roleSet.has('teacher')
+      });
       return res.status(200).json({
         panel: scope.panel,
         reply: out.reply,
