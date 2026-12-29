@@ -57,6 +57,13 @@ export default async function handler(req, res) {
     } catch (e) {
       result.comment_recovery = { ok: false, error: e instanceof Error ? e.message : String(e) };
     }
+    // Facebook'ta PDF isteyip yanıt alamamış yorumlar (kişi başı tek mesaj)
+    try {
+      const { yanitsizFbYorumlariIsle } = await import('../api/_lib/fb-yorum-otomasyonu.js');
+      result.facebook_comments = await yanitsizFbYorumlariIsle({ limit: 10 });
+    } catch (e) {
+      result.facebook_comments = { ok: false, error: e instanceof Error ? e.message : String(e) };
+    }
     // Güncellenen PDF'i eski alıcılara bir kez gönder (tanımlı kampanyalar, son 23 saat)
     try {
       const { guncelPdfleriGonder } = await import('../api/_lib/ig-guncel-pdf.js');

@@ -653,7 +653,9 @@ export async function ingestRegistrationChannelMessage(msg) {
         adSourceData: extractAdSourceData({
           channel,
           message: channel === 'whatsapp' ? msg.payload : null,
-          messagingEvent: channel === 'instagram' || channel === 'facebook' ? msg.payload : null
+          messagingEvent: channel === 'instagram' || channel === 'facebook' ? msg.payload : null,
+          // Facebook yorumu "normal mesaj" sayılmasın (kaynak: PDF · Yorum)
+          isComment: channel === 'facebook' && msg.messageType === 'comment'
         }),
         payload: msg.payload || null
       });

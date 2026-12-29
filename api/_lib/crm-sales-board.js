@@ -41,6 +41,19 @@ export function responseEpisodes(messages) {
   return { episodes, waitingSince: open ? open.start : null };
 }
 
+/**
+ * Bekleme yorum otomasyonundan mı geliyor? Kişi yalnız yorum yazdıysa ya da
+ * PDF akışındaysa temsilciye uyarı gitmez; kendisi mesaj yazınca (origin
+ * 'organic' olur) uyarılar normal çalışır.
+ */
+export function yorumBeklemesiMi(conv, messages, waitingSince) {
+  if (conv?.origin === 'comment') return true;
+  const bekleyen = (messages || []).filter(
+    (m) => m.sender_type === 'lead' && new Date(m.created_at).getTime() >= waitingSince
+  );
+  return bekleyen.length > 0 && bekleyen.every((m) => m.message_type === 'comment');
+}
+
 /** İstanbul gününün başlangıcı (UTC ms) */
 export function istanbulDayStart(now = Date.now()) {
   const ymd = new Intl.DateTimeFormat('en-CA', { timeZone: 'Europe/Istanbul' }).format(new Date(now));
@@ -79,7 +92,7 @@ export async function buildSalesBoard({ institutionId, userId = null, channel = 
 
   let cq = supabaseAdmin
     .from('crm_conversations')
-    .select('id, channel, contact_name, contact_username, contact_identifier, assigned_user_id, is_exclusive, lead_id, ad_source_data, last_message_at, last_message_preview')
+    .select('id, channel, contact_name, contact_username, contact_identifier, assigned_user_id, is_exclusive, lead_id, ad_source_data, origin, last_message_at, last_message_preview')
     .eq('is_internal', false)
     .gte('last_message_at', since)
     .order('last_message_at', { ascending: false })
@@ -98,7 +111,7 @@ export async function buildSalesBoard({ institutionId, userId = null, channel = 
   for (let i = 0; i < ids.length; i += 100) {
     const { data: msgs, error } = await supabaseAdmin
       .from('crm_messages')
-      .select('conversation_id, sender_type, created_at')
+      .select('conversation_id, sender_type, message_type, created_at')
       .in('conversation_id', ids.slice(i, i + 100))
       .gte('created_at', since)
       .order('created_at', { ascending: true })
@@ -156,6 +169,7 @@ export async function buildSalesBoard({ institutionId, userId = null, channel = 
         waiting_since: new Date(waitingSince).toISOString(),
         waiting_minutes: minutes,
         sla: level,
+        from_comment: yorumBeklemesiMi(c, byConv.get(c.id), waitingSince),
         is_ad: isAdConversation(c),
         ad_label: adLabel(c)
       });

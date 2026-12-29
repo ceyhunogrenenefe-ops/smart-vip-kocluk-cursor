@@ -302,6 +302,8 @@ export async function runStaffAlertsJob({ now = Date.now() } = {}) {
     // 1) SLA: yalnız son 2 saatte başlayan beklemeler
     const board = await buildSalesBoard({ institutionId: inst, now });
     for (const w of board.waiting) {
+      // Yorum / PDF otomasyonundan gelen kişi için uyarı yok
+      if (w.from_comment) continue;
       const since = new Date(w.waiting_since).getTime();
       if (now - since > FRESH_WAIT_MS) continue;
       const who = contactLabel(w);
@@ -356,7 +358,7 @@ export async function runStaffAlertsJob({ now = Date.now() } = {}) {
     // 2) Son 30 dk içinde oluşturulup birine atanmış lead
     const { data: leads } = await supabaseAdmin
       .from('registration_leads')
-      .select('id, full_name, parent_full_name, grade_program, source, assigned_user_id, created_at')
+      .select('id, full_name, parent_full_name, grade_program, source, origin, assigned_user_id, created_at')
       .eq('institution_id', inst)
       .is('deleted_at', null)
       .eq('is_internal', false)
@@ -364,6 +366,7 @@ export async function runStaffAlertsJob({ now = Date.now() } = {}) {
       .gte('created_at', new Date(now - 30 * 60 * 1000).toISOString())
       .limit(50);
     for (const l of leads || []) {
+      if (l.origin === 'comment') continue;
       const name = l.parent_full_name || l.full_name || 'İsimsiz';
       const parts = [name, l.grade_program, l.source].filter(Boolean).join(', ');
       tally(

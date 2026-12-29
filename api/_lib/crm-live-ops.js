@@ -167,7 +167,7 @@ export async function runCrmReplySlaJob({ triggeredBy = 'crm-reply-sla' } = {}) 
   const { data: convs, error } = await supabaseAdmin
     .from('crm_conversations')
     .select(
-      'id, institution_id, channel, contact_name, contact_identifier, last_message_at, last_message_preview, status, assigned_user_id'
+      'id, institution_id, channel, contact_name, contact_identifier, last_message_at, last_message_preview, status, assigned_user_id, origin'
     )
     .in('status', ['open', 'pending'])
     .lt('last_message_at', cutoff)
@@ -193,7 +193,8 @@ export async function runCrmReplySlaJob({ triggeredBy = 'crm-reply-sla' } = {}) 
       .limit(1);
 
     const last = lastMsgs?.[0];
-    if (!last || !isInboundMessage(last)) {
+    // Yorum / PDF otomasyonundan gelen kişi için uyarı yok
+    if (!last || !isInboundMessage(last) || conv.origin === 'comment') {
       skipped += 1;
       continue;
     }
