@@ -10,6 +10,7 @@ import { userRoleTags } from '../config/rolePermissions';
 import { JuniorVipMascot } from './JuniorVipMascot';
 import {
   fetchJuniorVipCapabilities,
+  JUNIOR_VIP_AC,
   juniorVipChat,
   type JuniorVipCapabilities,
   type JuniorVipChatMessage,
@@ -148,6 +149,13 @@ export default function JuniorVipWidget() {
     setCaps(null);
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [scopeKey]);
+
+  /** Hoş geldiniz penceresindeki "Junior VIP'e sor" düğmesi */
+  useEffect(() => {
+    const ac = () => setOpen(true);
+    window.addEventListener(JUNIOR_VIP_AC, ac);
+    return () => window.removeEventListener(JUNIOR_VIP_AC, ac);
+  }, []);
 
   useEffect(() => {
     if (!open || caps || !panel) return;

@@ -369,3 +369,42 @@ test('öğrenci: yazılı PDF sorusu Yazılıya Hazırlık sayfasını açar', a
   assert.equal(r.body.actions[0].path, '/yazili-hazirlik');
   assert.match(r.body.reply, /İndir/);
 });
+
+// ---- Yeni kayıt karşılaması
+const gunOnce = (n) => new Date(Date.now() - n * 86400000).toISOString();
+const karsila = (actor, query = {}) => call({ query: { op: 'hos-geldiniz', ...query }, actor });
+const kayitTarihi = (id, tarih) => {
+  DB.students.find((s) => s.id === id).created_at = tarih;
+};
+
+test('hoş geldiniz: yeni öğrenciye beş seçenek, her düğme öğrencinin açabildiği sayfaya gider', async () => {
+  kayitTarihi(S1, gunOnce(2));
+  const r = await karsila(student);
+  assert.equal(r.body.goster, true);
+  assert.deepEqual(r.body.secenekler.map((s) => s.id), ['canli_ders', 'ozel_ders', 'etut', 'deneme_giris', 'yazili_pdf']);
+  for (const s of r.body.secenekler) assert.ok(navPathAllowed(JUNIOR_VIP_STUDENT_NAV, s.path), s.path);
+});
+
+test('hoş geldiniz: eski kayda ve koça gösterilmez', async () => {
+  kayitTarihi(S1, gunOnce(45));
+  assert.equal((await karsila(student)).body.goster, false);
+  kayitTarihi(S1, gunOnce(2));
+  assert.equal((await karsila(coach, { panel: 'student', student_id: S1 })).body.goster, false);
+  assert.equal((await karsila(coach)).body.goster, false);
+});
+
+test('hoş geldiniz: veli tarif alır; zorunlu şifre değişimi bitmeden açılmaz', async () => {
+  kayitTarihi(S2, gunOnce(3));
+  const acik = await karsila(parent);
+  assert.equal(acik.body.goster, true);
+  assert.equal(acik.body.secenekler.length, 5);
+  for (const s of acik.body.secenekler) {
+    assert.match(s.metin, /öğrenci/i);
+    assert.equal(s.path, undefined);
+  }
+  DB.parent_accounts[0].must_change_password = true;
+  assert.deepEqual((await karsila(parent)).body, { goster: false, bekle: true });
+  DB.parent_accounts[0].must_change_password = false;
+  kayitTarihi(S2, gunOnce(60));
+  assert.equal((await karsila(parent)).body.goster, false);
+});

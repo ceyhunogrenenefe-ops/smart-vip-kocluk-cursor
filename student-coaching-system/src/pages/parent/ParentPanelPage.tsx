@@ -1,6 +1,7 @@
 // Veli paneli: devamsızlık, deneme sonuçları, yazılı notları (veli de girebilir),
 // ders programı ve yönetime istek / soru.
 import React, { useCallback, useEffect, useMemo, useState } from 'react';
+import { VELI_SIFRE_TAMAM } from '../../components/karsilama/GirisPencereleri';
 import { Link, useSearchParams } from 'react-router-dom';
 import { toast } from 'sonner';
 import {
@@ -711,6 +712,7 @@ export default function ParentPanelPage() {
           onDone={() => {
             setMe({ ...me, must_change_password: false });
             setPwOpen(false);
+            window.dispatchEvent(new Event(VELI_SIFRE_TAMAM));
           }}
           onClose={() => setPwOpen(false)}
         />
