@@ -8,6 +8,8 @@ const EVENT_LABEL: Record<string, string> = {
   sla_30: '30+ dk (kırmızı)',
   lead_assigned: 'Yeni lead',
   overdue_digest: 'Gecikmiş görev özeti',
+  shift_list: 'Nöbet başı randevu listesi',
+  scheduled_list: 'Zamanlanmış liste',
   ad_teacher: 'Reklam → öğretmen',
   ad_teacher_assign: 'Reklam → öğretmene atama',
   ad_teacher_backlog: 'Öğretmene geçmiş aday listesi',
