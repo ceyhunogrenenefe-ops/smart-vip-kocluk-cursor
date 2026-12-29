@@ -8,6 +8,7 @@ import { juniorVipParentTurn } from '../api/_lib/junior-vip-parent.js';
 import { juniorVipOpenAiKey } from '../api/_lib/junior-vip-openai.js';
 import { JuniorVipBudgetError, budgetOverview } from '../api/_lib/junior-vip-budget.js';
 import { eventsOverview, logJuniorVipEvent } from '../api/_lib/junior-vip-events.js';
+import { hosGeldinizDurumu } from '../api/_lib/hos-geldiniz.js';
 import { requireAuthenticatedActor } from '../api/_lib/auth.js';
 import { assertStudentPlannerWrite, buildAccessContext } from '../api/_lib/student-access-gate.js';
 import { roleSetHasSuperAdmin } from '../api/_lib/actor-roles.js';
@@ -80,6 +81,10 @@ export default async function handler(req, res) {
     if (req.method === 'GET' && op === 'capabilities') {
       const hasKey = Boolean(juniorVipOpenAiKey());
       return res.status(200).json({ panel: scope.panel, server_transcribe: hasKey, ai_chat: hasKey });
+    }
+
+    if (req.method === 'GET' && op === 'hos-geldiniz') {
+      return res.status(200).json(await hosGeldinizDurumu(scope));
     }
 
     if (req.method === 'GET' && (op === 'context' || !op)) {

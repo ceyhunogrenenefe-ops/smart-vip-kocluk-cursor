@@ -1,5 +1,8 @@
 import { apiFetch } from '../lib/session';
 
+/** Asistan penceresini başka bileşenden açan olay */
+export const JUNIOR_VIP_AC = 'junior-vip:ac';
+
 export type JuniorVipNavigateAction = {
   type: 'navigate';
   path: string;
