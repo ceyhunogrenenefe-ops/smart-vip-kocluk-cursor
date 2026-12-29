@@ -4,16 +4,17 @@ import { useNavigate } from 'react-router-dom';
 import { JUNIOR_VIP_AC } from '../../juniorVip/juniorVipApi';
 
 export type HosGeldinizVerisi = {
-  panel: 'student' | 'parent';
+  panel: 'student' | 'parent' | 'teacher';
   secenekler: { id: string; ad: string; path?: string; metin?: string }[];
 };
 
-/** Yeni kayıt karşılaması. Öğrencide düğme sayfayı açar, velide nasıl katılacağını anlatır. */
+/** Yeni kayıt karşılaması. Öğrencide düğme sayfayı açar, veli ve öğretmende tarifi gösterir. */
 export default function HosGeldiniz({ veri, onKapat }: { veri: HosGeldinizVerisi; onKapat: () => void }) {
   const navigate = useNavigate();
   const [seciliId, setSeciliId] = useState('');
   const kutu = useRef<HTMLDivElement>(null);
   const veli = veri.panel === 'parent';
+  const ogretmen = veri.panel === 'teacher';
   const secili = veri.secenekler.find((s) => s.id === seciliId);
 
   useEffect(() => {
@@ -25,13 +26,17 @@ export default function HosGeldiniz({ veri, onKapat }: { veri: HosGeldinizVerisi
     return () => window.removeEventListener('keydown', tus);
   }, [onKapat]);
 
+  const git = (path: string) => {
+    onKapat();
+    navigate(path);
+  };
+
   const sec = (s: HosGeldinizVerisi['secenekler'][number]) => {
-    if (!s.path) {
+    if (s.metin || !s.path) {
       setSeciliId(s.id);
       return;
     }
-    onKapat();
-    navigate(s.path);
+    git(s.path);
   };
 
   return (
@@ -46,7 +51,7 @@ export default function HosGeldiniz({ veri, onKapat }: { veri: HosGeldinizVerisi
       >
         <div className="flex items-start justify-between gap-3 bg-[#173b70] px-5 py-4 text-white">
           <h2 id="hos-geldiniz-baslik" className="text-lg font-bold leading-snug">
-            Online VIP Ders ailesine hoş geldiniz!
+            {ogretmen ? 'Hoş geldiniz hocam!' : 'Online VIP Ders ailesine hoş geldiniz!'}
           </h2>
           <button type="button" onClick={onKapat} aria-label="Kapat" className="rounded-lg p-1.5 hover:bg-white/15">
             <X className="h-5 w-5" />
@@ -71,11 +76,24 @@ export default function HosGeldiniz({ veri, onKapat }: { veri: HosGeldinizVerisi
               </button>
               <h3 className="text-base font-bold text-slate-900">{secili.ad}</h3>
               <p className="whitespace-pre-line text-[15px] leading-relaxed text-slate-700">{secili.metin}</p>
+              {secili.path ? (
+                <button
+                  type="button"
+                  onClick={() => git(secili.path || '')}
+                  className="flex min-h-[44px] items-center gap-2 rounded-xl border border-[#173b70] px-4 text-sm font-semibold text-[#173b70] hover:bg-slate-50"
+                >
+                  Sayfayı aç <ArrowRight className="h-4 w-4" />
+                </button>
+              ) : null}
             </>
           ) : (
             <>
               <p className="text-[15px] font-semibold text-slate-800">
-                {veli ? 'Hangisine nasıl katılacağınızı anlatalım?' : 'Nereden başlamak istersin?'}
+                {veli
+                  ? 'Hangisine nasıl katılacağınızı anlatalım?'
+                  : ogretmen
+                    ? 'Aramıza katıldığınız için mutluyuz. Hangisini anlatalım?'
+                    : 'Nereden başlamak istersin?'}
               </p>
               <div className="space-y-2">
                 {veri.secenekler.map((s) => (
@@ -94,7 +112,9 @@ export default function HosGeldiniz({ veri, onKapat }: { veri: HosGeldinizVerisi
           )}
 
           <p className="text-sm leading-relaxed text-slate-600">
-            {veli
+            {ogretmen
+              ? "İlk gün için: profilinizi tamamlayın, müsait saatlerinizi işaretleyin. Takıldığınız her şeyi sağ alttaki Junior VIP'e sorabilirsiniz."
+              : veli
               ? "Panelinizdeki sekmelerden de ilerleyebilir ya da sağ alttaki Junior VIP'e sorabilirsiniz."
               : "Menüden de ilerleyebilir ya da sağ alttaki Junior VIP'e sorabilirsin."}
           </p>

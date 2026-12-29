@@ -2,7 +2,7 @@ import { juniorVipLocalIntent } from './junior-vip-local-intent.js';
 import { juniorVipNavForPanel, navPathAllowed } from './junior-vip-nav.js';
 import { budgetedChatCompletion, juniorVipOpenAiKey } from './junior-vip-openai.js';
 import { JuniorVipBudgetError } from './junior-vip-budget.js';
-import { guideForPrompt } from './junior-vip-guide.js';
+import { guideForPrompt, isTeacherHelp, matchGuide, matchGuideShort } from './junior-vip-guide.js';
 
 function parseModelJson(text) {
   try {
@@ -42,7 +42,7 @@ function compactContext(ctx) {
   return c;
 }
 
-function systemPromptFor(panel, ctx) {
+function systemPromptFor(panel, ctx, teacherGuide = false) {
   const data = JSON.stringify(compactContext(ctx));
   if (panel === 'coach' || panel === 'teacher') {
     const who = panel === 'coach' ? 'koçu' : 'öğretmeni';
@@ -52,6 +52,12 @@ function systemPromptFor(panel, ctx) {
       `Kullanıcı ${PANEL_LABEL[panel]} panelinde. SADECE verilen bağlam verisini kullan; uydurma yapma.`,
       'Veride olmayan bir bilgi istenirse bunu açıkça söyle ve ilgili sayfaya yönlendir.',
       'Kayıt oluşturma, silme veya değiştirme işlemi yapamazsın; bu işlemler için ilgili sayfaya yönlendir.',
+      ...(teacherGuide
+        ? [
+            'Panelde bir şeyin nerede olduğu ya da nasıl yapılacağı sorulursa yalnız aşağıdaki rehberi kullan ve "siz" diye hitap et; rehberde yoksa bilmediğini söyle ve Yardım sayfasını ya da yönetimi öner.',
+            `Rehber:\n${guideForPrompt('teacher')}`
+          ]
+        : []),
       'Çıktın TEK bir JSON nesnesi olsun (markdown yok):',
       '{ "reply": string, "actions": [{ "type":"navigate", "path": string, "label": string }] }',
       'Menü yönlendirmesinde actions içine yalnızca nav kataloğundaki path değerlerini kullan.',
@@ -93,8 +99,8 @@ function systemPromptFor(panel, ctx) {
   ].join('\n');
 }
 
-function buildMessages(panel, ctx, history, userMessage) {
-  const messages = [{ role: 'system', content: systemPromptFor(panel, ctx) }];
+function buildMessages(panel, ctx, history, userMessage, teacherGuide) {
+  const messages = [{ role: 'system', content: systemPromptFor(panel, ctx, teacherGuide) }];
   for (const h of (history || []).slice(-6)) {
     const role = h.role === 'assistant' ? 'assistant' : 'user';
     const content = String(h.content || '').trim().slice(0, 500);
@@ -109,9 +115,9 @@ function buildMessages(panel, ctx, history, userMessage) {
  * doğrudan yapamaz; döndürdüğü intent/slots sunucuda yeniden doğrulanır.
  * @returns {Promise<{ reply: string, actions: object[], intent: string|null, slots: object|null, meta: object }>}
  */
-export async function juniorVipAiTurn({ userMessage, ctx, history = [], panel }) {
+export async function juniorVipAiTurn({ userMessage, ctx, history = [], panel, teacherGuide = false }) {
   const nav = juniorVipNavForPanel(panel);
-  const out = await budgetedChatCompletion({ messages: buildMessages(panel, ctx, history, userMessage), panel });
+  const out = await budgetedChatCompletion({ messages: buildMessages(panel, ctx, history, userMessage, teacherGuide), panel });
   const parsed = parseModelJson(out.content);
   if (!parsed?.reply) throw new Error('invalid_model_json');
   return {
@@ -123,17 +129,30 @@ export async function juniorVipAiTurn({ userMessage, ctx, history = [], panel })
   };
 }
 
-/** Koç / öğretmen paneli turu: önce ücretsiz yerel niyet, gerekirse bütçeli model. */
-export async function juniorVipChatTurn({ userMessage, ctx, history = [], panel: panelArg }) {
+/**
+ * Koç / öğretmen paneli turu: önce ücretsiz yerel niyet, gerekirse bütçeli model.
+ * @param isTeacher öğretmen rolü (koç+öğretmen dahil): "nasıl yapılır" sorularına öğretmen rehberinden cevap verilir.
+ */
+export async function juniorVipChatTurn({ userMessage, ctx, history = [], panel: panelArg, isTeacher }) {
   const panel = panelArg || ctx?.panel || 'student';
+  const teacherGuide = isTeacher ?? panel === 'teacher';
   const trimmed = String(userMessage || '').trim();
   if (!trimmed) {
     return { reply: 'Merhaba! Bana yazabilir veya mikrofonla konuşabilirsin.', actions: [], meta: { engine: 'local' } };
   }
 
+  // Tarif sorusu ders özetinden önce gelir ("özel dersimi nasıl ertelerim" bugünkü dersleri listelemesin)
+  if (teacherGuide && isTeacherHelp(trimmed)) {
+    const guide = matchGuide(trimmed, 'teacher');
+    if (guide) return { reply: guide.reply, actions: guide.actions, meta: { engine: 'local' } };
+  }
+
   // Ekran açma ve tarihli sorgular modelsiz çalışır
   const local = juniorVipLocalIntent(trimmed, ctx);
   if (local) return { reply: local.reply, actions: local.actions || [], meta: { engine: 'local' } };
+
+  const short = teacherGuide && matchGuideShort(trimmed, 'teacher');
+  if (short) return { reply: short.reply, actions: short.actions, meta: { engine: 'local' } };
 
   if (!juniorVipOpenAiKey()) {
     return {
@@ -143,7 +162,7 @@ export async function juniorVipChatTurn({ userMessage, ctx, history = [], panel:
     };
   }
   try {
-    const ai = await juniorVipAiTurn({ userMessage: trimmed, ctx, history, panel });
+    const ai = await juniorVipAiTurn({ userMessage: trimmed, ctx, history, panel, teacherGuide });
     return { reply: ai.reply, actions: ai.actions, meta: ai.meta };
   } catch (e) {
     if (e instanceof JuniorVipBudgetError) {

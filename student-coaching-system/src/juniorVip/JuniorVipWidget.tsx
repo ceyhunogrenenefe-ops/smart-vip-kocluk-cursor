@@ -42,7 +42,7 @@ const PANEL_COPY: Record<JuniorVipPanel, { subtitle: string; greeting: string; p
   teacher: {
     subtitle: 'Öğretmen Asistanı',
     greeting:
-      'Merhaba! Ben Junior VIP. “Bugün derslerim neler?”, “Sınıflarım hangileri?” ya da “Yoklama raporunu aç” diyebilirsin.',
+      'Merhaba! Ben Junior VIP. “Yeni ders nasıl eklerim?”, “Dersi 10 dakika nasıl ertelerim?”, “Mikrofonum neden çalışmıyor?”, “Deneme sonuçları nerede?” gibi sorularınızı yanıtlarım. “Bugün derslerim neler?” diye de sorabilirsiniz.',
     placeholder: 'Yaz veya mikrofona bas…'
   },
   parent: {

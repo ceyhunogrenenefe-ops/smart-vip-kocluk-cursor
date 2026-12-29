@@ -6,6 +6,7 @@
  * Velinin öğrenci sayfalarına yetkisi yoktur: veli cevabı yalnız veli paneline yönlendirir.
  */
 import { trNorm } from './junior-vip-text.js';
+import { JUNIOR_VIP_TEACHER_GUIDE, TEACHER_TASK } from './junior-vip-teacher-guide.js';
 
 const OGRENCI_HESABI = 'Derse girmek ve dosya indirmek için panele öğrencinin hesabıyla (öğrencinin e-postası ve şifresi) giriş yapılır; veli hesabından derse girilemez.';
 
@@ -237,10 +238,17 @@ export function isHowQuestion(text) {
   return HOW.test(trNorm(text));
 }
 
+/** Öğretmenin tarif istediği mesaj ("nasıl" demese de: "dersi 10 dk ertele"). */
+export function isTeacherHelp(text) {
+  return isHowQuestion(text) || TEACHER_TASK.test(trNorm(text));
+}
+
+const topicsFor = (panel) => (panel === 'teacher' ? JUNIOR_VIP_TEACHER_GUIDE : JUNIOR_VIP_GUIDE);
+
 /** Konu eşleşmesi. Bu panelde cevabı olmayan konu atlanır. */
 export function matchGuide(text, panel) {
   const t = trNorm(text);
-  for (const g of JUNIOR_VIP_GUIDE) {
+  for (const g of topicsFor(panel)) {
     if (g[panel] && g.match.test(t)) return { id: g.id, reply: g[panel].reply, actions: g[panel].action ? [{ ...g[panel].action }] : [] };
   }
   return null;
@@ -254,6 +262,6 @@ export function matchGuideShort(text, panel) {
 
 /** Yapay zekâ talimatına eklenen bilgi metni. */
 export function guideForPrompt(panel) {
-  const lines = JUNIOR_VIP_GUIDE.filter((g) => g[panel]).map((g) => `- ${g.id}: ${g[panel].reply.replace(/\n/g, ' ')}`);
+  const lines = topicsFor(panel).filter((g) => g[panel]).map((g) => `- ${g.id}: ${g[panel].reply.replace(/\n/g, ' ')}`);
   return lines.join('\n');
 }

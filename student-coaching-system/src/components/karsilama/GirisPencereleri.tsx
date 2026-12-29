@@ -7,7 +7,8 @@ import HosGeldiniz, { type HosGeldinizVerisi } from './HosGeldiniz';
 /** Velinin ilk girişteki zorunlu şifre değişimi bitince gönderilir. */
 export const VELI_SIFRE_TAMAM = 'veli:sifre-tamam';
 
-const PERSONEL = ['super_admin', 'admin', 'coach', 'teacher'];
+const YONETIM = ['super_admin', 'admin'];
+const PERSONEL = [...YONETIM, 'coach', 'teacher'];
 const anahtar = (userId: string) => `hos_geldiniz:${userId}`;
 
 function goruldu(userId: string): boolean {
@@ -41,8 +42,9 @@ export default function GirisPencereleri() {
   const roller = [effectiveUser?.role, ...(effectiveUser?.roles || [])].map(String);
   const uygun =
     !isImpersonating &&
-    (roller.includes('student') || roller.includes('parent')) &&
-    !roller.some((r) => PERSONEL.includes(r));
+    (roller.includes('teacher')
+      ? !roller.some((r) => YONETIM.includes(r))
+      : (roller.includes('student') || roller.includes('parent')) && !roller.some((r) => PERSONEL.includes(r)));
 
   useEffect(() => {
     if (!userId || !uygun || goruldu(userId)) return;
