@@ -50,6 +50,13 @@ export default async function handler(req, res) {
     } catch (e) {
       result.follow_gate_recovery = { ok: false, error: e instanceof Error ? e.message : String(e) };
     }
+    // Anahtar kelime yazıp hiç yanıt alamamış Instagram yorumlarına telafi (saatte bir, son 6,5 gün)
+    try {
+      const { telafiZamaniMi, yanitsizYorumlariIsle } = await import('../api/_lib/ig-yorum-telafi.js');
+      if (telafiZamaniMi()) result.comment_recovery = await yanitsizYorumlariIsle({ limit: 15 });
+    } catch (e) {
+      result.comment_recovery = { ok: false, error: e instanceof Error ? e.message : String(e) };
+    }
     // Güncellenen PDF'i eski alıcılara bir kez gönder (tanımlı kampanyalar, son 23 saat)
     try {
       const { guncelPdfleriGonder } = await import('../api/_lib/ig-guncel-pdf.js');

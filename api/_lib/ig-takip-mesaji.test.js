@@ -45,6 +45,13 @@ describe('ig-takip-mesaji — ne zaman gider', () => {
     assert.equal(zamaniGeldiMi(log({ dm_status: 'failed' }), A, SIMDI), false);
     assert.equal(zamaniGeldiMi(log({ automation_id: 'b2' }), A, SIMDI), false);
   });
+  it('yalnız davet almış, PDF\'i almamış kişiye gitmez; PDF alınca gider', () => {
+    for (const s of ['invite_sent', 'user_claimed', 'unverified', 'unsupported', 'failed']) {
+      assert.equal(zamaniGeldiMi(log({ follow_state: s }), A, SIMDI), false);
+    }
+    assert.equal(zamaniGeldiMi(log({ follow_state: 'pdf_sent' }), A, SIMDI), true);
+    assert.equal(zamaniGeldiMi(log({ follow_state: null }), A, SIMDI), true);
+  });
   it('takip kapısı yoksa yorum zamanı esas alınır', () => {
     assert.equal(zamaniGeldiMi(log({ follow_checked_at: null }), A, SIMDI), true);
   });

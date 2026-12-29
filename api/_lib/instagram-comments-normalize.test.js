@@ -25,6 +25,20 @@ describe('instagram comments normalize (Kommo gap)', () => {
     assert.equal(n.messageType, 'comment');
   });
 
+  it('reklam yorumunda asıl gönderinin kimliğini taşır', () => {
+    const n = normalizeInstagramCommentChange({
+      field: 'comments',
+      value: {
+        id: 'c2',
+        text: 'Paragraf',
+        from: { id: 'u' },
+        media: { id: 'reklam1', ad_id: 'a1', original_media_id: 'asil1', media_product_type: 'AD' }
+      }
+    });
+    assert.equal(n.mediaId, 'reklam1');
+    assert.equal(n.originalMediaId, 'asil1');
+  });
+
   it('collects comments + live_comments from entry', () => {
     const list = collectInstagramCommentChanges({
       changes: [

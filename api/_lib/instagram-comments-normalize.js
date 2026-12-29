@@ -11,6 +11,7 @@
  *   fromId: string|null,
  *   fromUsername: string|null,
  *   mediaId: string|null,
+ *   originalMediaId: string|null,
  *   mediaProductType: string|null,
  *   parentId: string|null,
  *   isLive: boolean,
@@ -30,6 +31,8 @@ export function normalizeInstagramCommentChange(change) {
   const fromUsername = from.username != null ? String(from.username).trim() : null;
   const media = value.media && typeof value.media === 'object' ? value.media : {};
   const mediaId = media.id != null ? String(media.id) : value.media_id != null ? String(value.media_id) : null;
+  // Reklam olarak yayınlanan gönderide media.id reklam kopyasıdır; asıl gönderi burada gelir
+  const originalMediaId = media.original_media_id != null ? String(media.original_media_id) : null;
   const mediaProductType =
     media.media_product_type != null
       ? String(media.media_product_type)
@@ -52,6 +55,7 @@ export function normalizeInstagramCommentChange(change) {
     fromId: contactId,
     fromUsername,
     mediaId,
+    originalMediaId,
     mediaProductType,
     parentId,
     isLive: field === 'live_comments',

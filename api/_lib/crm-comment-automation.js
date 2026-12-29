@@ -121,9 +121,10 @@ async function alreadyHandled({ commentId, automationId, igUserId, oncePerUser, 
  * @param {object|null} [args.account] resolveInstagramAccount çıktısı (yorumu
  *   alan IG hesabı). Verilmezse birincil hesap varsayılır (eski davranış);
  *   null ise ek hesap pasif/eksik demektir ve otomasyon çalışmaz.
+ * @param {boolean} [args.yalnizGonderiyeOzel] yalnız gönderiye bağlı otomasyonlar (telafi)
  * @returns {Promise<{ ran: boolean, reason?: string, automationId?: string }>}
  */
-export async function runCommentAutomationForComment({ comment, institutionId, account }) {
+export async function runCommentAutomationForComment({ comment, institutionId, account, yalnizGonderiyeOzel = false }) {
   try {
     const commentId = String(comment?.commentId || '').trim();
     const text = String(comment?.rawText || '').trim();
@@ -159,7 +160,11 @@ export async function runCommentAutomationForComment({ comment, institutionId, a
     });
     if (!automations.length) return { ran: false, reason: 'no_active_automation' };
 
-    const hit = pickAutomation(automations, { mediaId, text });
+    const hit = pickAutomation(
+      // Telafi: "tüm gönderiler" kuralı eski yorumlara uygulanmaz
+      yalnizGonderiyeOzel ? automations.filter((a) => String(a.media_id || '').trim()) : automations,
+      { mediaId, originalMediaId: comment?.originalMediaId, text }
+    );
     if (!hit) return { ran: false, reason: 'no_keyword_match' };
     const { automation, keyword } = hit;
 
