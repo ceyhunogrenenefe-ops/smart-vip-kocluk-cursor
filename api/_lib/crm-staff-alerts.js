@@ -307,10 +307,12 @@ export async function runStaffAlertsJob({ now = Date.now() } = {}) {
       const who = contactLabel(w);
       const ch = CHANNEL_TR[w.channel] || w.channel;
       const base = `${w.conversation_id}:${since}`;
-      const offDuty = Boolean(onDuty && w.assigned_user_id && !onDuty.includes(String(w.assigned_user_id)));
+      // Öğretmene özel aday nöbetçi temsilcilere bildirilmez; vardiyasına bakılmadan yalnız öğretmene gider
+      const duty = w.is_exclusive && w.assigned_user_id ? null : onDuty;
+      const offDuty = Boolean(duty && w.assigned_user_id && !duty.includes(String(w.assigned_user_id)));
       const note = offDuty ? ` — nöbet: ${w.assigned_name || 'sorumlu temsilci'} görevde değil` : '';
       if (w.waiting_minutes >= 15) {
-        for (const uid of alertRecipients({ assignedUserId: w.assigned_user_id, onDuty })) {
+        for (const uid of alertRecipients({ assignedUserId: w.assigned_user_id, onDuty: duty })) {
           tally(
             await sendStaffAlert({
               institutionId: inst,
@@ -328,7 +330,7 @@ export async function runStaffAlertsJob({ now = Date.now() } = {}) {
       if (w.waiting_minutes >= 30) {
         for (const uid of alertRecipients({
           assignedUserId: w.assigned_user_id,
-          onDuty,
+          onDuty: duty,
           adminUserId: adminId,
           includeAdmin: true
         })) {

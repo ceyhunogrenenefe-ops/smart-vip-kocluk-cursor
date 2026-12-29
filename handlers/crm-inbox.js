@@ -6,6 +6,7 @@ import { requireAuthenticatedActor, signAuthToken } from '../api/_lib/auth.js';
 import { loadMetaWhatsAppSecretsFromDb } from '../api/_lib/meta-whatsapp.js';
 import { supabaseAdmin } from '../api/_lib/supabase-admin.js';
 import { parseOriginFilter } from '../api/_lib/crm-origin.js';
+import { canSeeExclusive, scopeExclusive } from '../api/_lib/crm-exclusive.js';
 import { actorRoleSet, actorIsAdminLike } from '../api/_lib/actor-roles.js';
 import {
   getCrmInboundInstitutionId,
@@ -129,9 +130,12 @@ export function scopeCanned(q, institutionId) {
  * vardiya saatinde kesiliyor, gece ve sabah gelen mesajlar hiç görünmüyordu.
  * Kartta kime kayıtlı olduğu yazdığı ve "Benimkiler / Atanmamış" süzgeçleri
  * durduğu için daraltmak isteyen yine daraltabilir.
+ *
+ * Tek istisna: reklam kuralıyla bir öğretmene verilen aday (is_exclusive).
+ * Onu yalnız o öğretmen ve yöneticiler görür; aynı veliyi iki kişi aramasın.
  */
-function applyAgentScope(query) {
-  return query;
+function applyAgentScope(query, actor, roleSet) {
+  return scopeExclusive(query, { userId: actor.sub, isAdmin: actorIsAdminLike(actor, roleSet) });
 }
 
 async function assertConversationAccess(conversation, actor, roleSet, institutionId) {
@@ -139,7 +143,19 @@ async function assertConversationAccess(conversation, actor, roleSet, institutio
   if (roleSet.has('super_admin')) return true;
   // Tek sınır kurumdur: başka kurumun sohbeti id ile açılamaz (yönetici dahil)
   if (!institutionId) return false;
-  return String(conversation.institution_id || '') === String(institutionId);
+  if (String(conversation.institution_id || '') !== String(institutionId)) return false;
+  if (actorIsAdminLike(actor, roleSet)) return true;
+  let row = conversation;
+  if (row.is_exclusive === undefined || row.assigned_user_id === undefined) {
+    const { data } = await supabaseAdmin
+      .from('crm_conversations')
+      .select('is_exclusive, assigned_user_id')
+      .eq('id', conversation.id)
+      .maybeSingle();
+    if (!data) return false;
+    row = data;
+  }
+  return canSeeExclusive(row, { userId: actor.sub });
 }
 
 async function handlerInner(req, res) {
@@ -185,7 +201,7 @@ async function handlerInner(req, res) {
       let query = supabaseAdmin
         .from('crm_conversations')
         .select(
-          'id, institution_id, contact_identifier, channel, contact_name, assigned_user_id, status, lead_id, ad_source_data, last_message_at, last_message_preview, unread_count, metadata, created_at, updated_at, is_internal, internal_reason, contact_username, contact_avatar_url, origin'
+          'id, institution_id, contact_identifier, channel, contact_name, assigned_user_id, status, lead_id, ad_source_data, last_message_at, last_message_preview, unread_count, metadata, created_at, updated_at, is_internal, internal_reason, contact_username, contact_avatar_url, origin, is_exclusive, human_dm_at'
         )
         .order('last_message_at', { ascending: false, nullsFirst: false })
         .limit(limit);
@@ -218,7 +234,7 @@ async function handlerInner(req, res) {
           `contact_name.ilike.%${q}%,contact_identifier.ilike.%${q}%,last_message_preview.ilike.%${q}%`
         );
       }
-      query = applyAgentScope(query);
+      query = applyAgentScope(query, actor, roleSet);
 
       const { data, error } = await query;
       if (error) {
@@ -1890,13 +1906,13 @@ async function handlerInner(req, res) {
       let cq = supabaseAdmin
         .from('crm_conversations')
         .select(
-          'id, last_message_at, last_message_preview, unread_count, assigned_user_id, status, channel, contact_name, contact_identifier, updated_at, is_internal, contact_username, contact_avatar_url, origin'
+          'id, last_message_at, last_message_preview, unread_count, assigned_user_id, status, channel, contact_name, contact_identifier, updated_at, is_internal, contact_username, contact_avatar_url, origin, is_exclusive, human_dm_at'
         )
         .gt('updated_at', since)
         .order('updated_at', { ascending: false })
         .limit(50);
       if (institutionId) cq = cq.eq('institution_id', institutionId);
-      cq = applyAgentScope(cq);
+      cq = applyAgentScope(cq, actor, roleSet);
       const { data: conversations } = await cq;
       return res.status(200).json({
         data: { conversations: conversations || [], server_time: new Date().toISOString() }

@@ -57,7 +57,7 @@ import {
   type CrmMetaTemplate
 } from '../../lib/crmInboxApi';
 import { contactInitials, contactSubtitle, contactTitle } from '../../lib/crmContactDisplay';
-import { playCrmLeadChime } from '../../lib/crmLiveSound';
+import { playCrmLeadChime, shouldChimeForConversation } from '../../lib/crmLiveSound';
 import { rtCreateTask, rtGetLead, rtUpdateLead } from '../../lib/registrationTrackingApi';
 import { STAGE_LABELS } from '../../lib/registrationTrackingConfig';
 import { CrmTemplateSendPreviewModal } from './CrmTemplateModals';
@@ -557,7 +557,12 @@ export default function CrmInboxPage() {
               for (const m of res.data!.messages!) {
                 if (ids.has(m.id)) continue;
                 next.push(m);
-                if (m.direction === 'inbound' || m.sender_type === 'lead') addedInbound = true;
+                if (
+                  (m.direction === 'inbound' || m.sender_type === 'lead') &&
+                  m.message_type !== 'comment' &&
+                  !/^\s*(✅\s*)?takip ettim\s*$/i.test(m.body || '')
+                )
+                  addedInbound = true;
               }
               if (addedInbound) playCrmLeadChime();
               return next;
@@ -584,7 +589,7 @@ export default function CrmInboxPage() {
                   continue;
                 }
                 // Yalnız cevap bekleyen yeni konuşma çalar (bot/temsilci hareketi değil)
-                if (!map.has(c.id) && Number(c.unread_count || 0) > 0) newConv = true;
+                if (!map.has(c.id) && shouldChimeForConversation(c)) newConv = true;
                 map.set(c.id, { ...(map.get(c.id) || ({} as CrmConversation)), ...c });
               }
               if (newConv) playCrmLeadChime();

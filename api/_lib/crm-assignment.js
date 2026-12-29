@@ -108,20 +108,23 @@ export async function assignConversationIfUnassigned(conversation) {
   if (!conversation?.id || conversation.assigned_user_id || conversation.is_internal) return null;
   const inst = conversation.institution_id;
   let uid = null;
+  let exclusive = false;
   if (conversation.lead_id) {
     const { data: lead } = await supabaseAdmin
       .from('registration_leads')
-      .select('id, assigned_user_id, is_internal')
+      .select('id, assigned_user_id, is_internal, is_exclusive')
       .eq('id', conversation.lead_id)
       .maybeSingle();
     if (lead?.is_internal) return null;
+    // Öğretmene özel adayın ikinci kanaldan yazması da yalnız o öğretmene görünür
+    exclusive = Boolean(lead?.is_exclusive && lead?.assigned_user_id);
     uid = lead?.assigned_user_id || (lead ? await assignLeadIfUnassigned(lead.id, inst) : null);
   }
   if (!uid) uid = await pickNextAgent(inst);
   if (!uid) return null;
   await supabaseAdmin
     .from('crm_conversations')
-    .update({ assigned_user_id: uid })
+    .update(exclusive ? { assigned_user_id: uid, is_exclusive: true } : { assigned_user_id: uid })
     .eq('id', conversation.id)
     .is('assigned_user_id', null);
   return uid;

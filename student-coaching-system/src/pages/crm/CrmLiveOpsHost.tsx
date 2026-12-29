@@ -4,7 +4,7 @@ import { Circle } from 'lucide-react';
 import { useAuth } from '../../context/AuthContext';
 import { userRoleTags } from '../../config/rolePermissions';
 import { crmHeartbeat, crmListPresence, crmPoll, type CrmPresenceAgent } from '../../lib/crmInboxApi';
-import { notifyCrmDesktop, playCrmLeadChime } from '../../lib/crmLiveSound';
+import { notifyCrmDesktop, playCrmLeadChime, shouldChimeForConversation } from '../../lib/crmLiveSound';
 import { pushFlagOn } from '../../lib/crmPush';
 
 /** CRM kabuğu: heartbeat, admin online strip, yeni konuşma sesi. */
@@ -68,7 +68,7 @@ export default function CrmLiveOpsHost() {
         if (res.data?.server_time) pollSinceRef.current = res.data.server_time;
         const convs = res.data?.conversations || [];
         if (!primedRef.current) {
-          for (const c of convs) knownConvRef.current.add(c.id);
+          for (const c of convs) if (c.origin !== 'comment') knownConvRef.current.add(c.id);
           primedRef.current = true;
           return;
         }
@@ -77,9 +77,10 @@ export default function CrmLiveOpsHost() {
           /**
            * Yalnız gerçekten cevap bekleyen (okunmamış) dış konuşma çalar.
            * Önceden sohbet açılınca, bot yanıt verince ya da temsilci yazınca
-           * de (updated_at değiştiği için) zil çalıyordu.
+           * de (updated_at değiştiği için) zil çalıyordu. Yorum → PDF otomasyonu sessizdir;
+           * o kişi sonradan kendisi yazarsa çalar.
            */
-          if (!(Number(c.unread_count || 0) > 0) || c.is_internal) continue;
+          if (!shouldChimeForConversation(c)) continue;
           knownConvRef.current.add(c.id);
           playCrmLeadChime();
           // Push açıksa bildirimi service worker gösterir (çift bildirim olmasın)

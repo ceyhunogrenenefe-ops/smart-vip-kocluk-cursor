@@ -79,7 +79,7 @@ export async function buildSalesBoard({ institutionId, userId = null, channel = 
 
   let cq = supabaseAdmin
     .from('crm_conversations')
-    .select('id, channel, contact_name, contact_username, contact_identifier, assigned_user_id, lead_id, ad_source_data, last_message_at, last_message_preview')
+    .select('id, channel, contact_name, contact_username, contact_identifier, assigned_user_id, is_exclusive, lead_id, ad_source_data, last_message_at, last_message_preview')
     .eq('is_internal', false)
     .gte('last_message_at', since)
     .order('last_message_at', { ascending: false })
@@ -150,6 +150,7 @@ export async function buildSalesBoard({ institutionId, userId = null, channel = 
         contact_identifier: c.contact_identifier,
         channel: c.channel,
         assigned_user_id: c.assigned_user_id,
+        is_exclusive: c.is_exclusive === true,
         lead_id: c.lead_id,
         preview: c.last_message_preview,
         waiting_since: new Date(waitingSince).toISOString(),

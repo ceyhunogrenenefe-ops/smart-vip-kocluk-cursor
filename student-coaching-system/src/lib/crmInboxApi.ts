@@ -56,6 +56,10 @@ export type CrmConversation = {
   is_internal?: boolean;
   /** Kaynak: comment (PDF / yorum otomasyonu) | ad (reklam) | organic (normal mesaj) */
   origin?: CrmConversationOrigin;
+  /** Kişinin (yorum / buton dışında) kendisinin yazdığı son an — Instagram, Facebook */
+  human_dm_at?: string | null;
+  /** Reklam kuralıyla öğretmene özel: yalnız atanan öğretmen ve yöneticiler görür */
+  is_exclusive?: boolean;
   internal_reason?: string | null;
   /** FAZ 1: Instagram kullanıcı adı / profil fotoğrafı */
   contact_username?: string | null;

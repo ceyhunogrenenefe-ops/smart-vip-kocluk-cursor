@@ -39,7 +39,7 @@ const EMPTY: Draft = {
   label: '',
   teacher_user_id: '',
   notify_whatsapp: true,
-  assign_to_teacher: false
+  assign_to_teacher: true
 };
 
 /** Yönetici: belirli reklamdan gelen adayı ilgili öğretmene WhatsApp ile bildir (isteğe bağlı CRM ataması) */
@@ -163,8 +163,8 @@ export default function CrmAdTeacherRoutesPanel() {
           </h3>
           <p className="mt-1 max-w-3xl text-xs text-slate-500">
             Seçtiğiniz reklamdan yeni bir aday gelince ilgili öğretmene WhatsApp'tan aday bilgisiyle mesaj gider ve
-            "öğrenciyle hemen iletişim kurup CRM'e bilgiyi girmesi" istenir. Aday genel gelen kutusunda görünmeye devam
-            eder; isterseniz CRM'de o öğretmene de atanır. Kural yalnız kaydettiğiniz andan sonra gelen adaylara
+            "öğrenciyle hemen iletişim kurup CRM'e bilgiyi girmesi" istenir. "Yalnız bu öğretmene düşsün" seçiliyse aday
+            CRM'de doğrudan o öğretmene geçer; diğer temsilciler görmez, yöneticiler görür. Kural yalnız kaydettiğiniz andan sonra gelen adaylara
             uygulanır. Gece 23:00–08:00 arası gelen aday sabah 08:00'de bildirilir. Mesaj süper admin QR hattından gider.
           </p>
         </div>
@@ -286,7 +286,7 @@ export default function CrmAdTeacherRoutesPanel() {
               disabled={Boolean(teacher && !teacher.has_crm)}
               onChange={(e) => setDraft({ ...draft, assign_to_teacher: e.target.checked })}
             />
-            Adayı CRM'de öğretmene ata
+            Yalnız bu öğretmene düşsün (diğer temsilciler görmez)
           </label>
           <button
             type="button"
@@ -318,7 +318,7 @@ export default function CrmAdTeacherRoutesPanel() {
                       <p className="text-xs text-slate-500">
                         → {r.teacher_name || 'Öğretmen bulunamadı'}
                         {r.notify_whatsapp ? ' · WhatsApp' : ''}
-                        {r.assign_to_teacher ? ' · CRM ataması' : ''}
+                        {r.assign_to_teacher ? ' · Yalnız bu öğretmen görür' : ''}
                       </p>
                     </div>
                     <div className="flex shrink-0 items-center gap-2">

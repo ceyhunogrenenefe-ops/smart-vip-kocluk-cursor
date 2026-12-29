@@ -4,8 +4,9 @@
  * Yönetici CRM'de "şu reklamdan gelen aday → şu öğretmen" kuralı tanımlar.
  * O reklamdan yeni bir aday gelince:
  *   - öğretmene WhatsApp'tan (süper admin QR hattı, ücretsiz) aday bilgisiyle mesaj gider;
- *   - kural "CRM'de öğretmene ata" diyorsa aday + sohbet o öğretmene atanır (öğretmenin CRM erişimi varsa).
- * Aday her durumda genel gelen kutusunda görünmeye devam eder.
+ *   - kural "yalnız bu öğretmene düşsün" diyorsa (varsayılan) aday + sohbet o öğretmene atanır ve
+ *     is_exclusive olur: diğer temsilciler görmez, yöneticiler görür (öğretmenin CRM erişimi varsa).
+ * CRM erişimi olmayan öğretmende ya da seçenek kapalıyken aday genel gelen kutusunda kalır.
  *
  * Eşleşme türleri:
  *   ad_id    → Meta reklam kimliği birebir (Click-to-WhatsApp / Instagram reklamı)
@@ -158,7 +159,7 @@ export async function saveAdTeacherRoute(institutionId, input, actorId = null) {
     label: String(input.label || '').trim().slice(0, 200) || null,
     teacher_user_id: teacher,
     notify_whatsapp: input.notify_whatsapp !== false,
-    assign_to_teacher: input.assign_to_teacher === true,
+    assign_to_teacher: input.assign_to_teacher !== false,
     is_active: input.is_active !== false,
     updated_at: new Date().toISOString()
   };
@@ -295,14 +296,41 @@ async function gradeLabel(code) {
   }
 }
 
+/** Adayı üstlenecek kural (CRM erişimi olan + atama açık) öne alınır */
+async function exclusiveFirst(matched) {
+  for (const r of matched) {
+    if (r.assign_to_teacher && (await loadTeacher(r.teacher_user_id))?.hasCrm) return [r, ...matched.filter((x) => x !== r)];
+  }
+  return matched;
+}
+
+/**
+ * Sıra dağıtımından önce çağrılır: kurala uyan sohbeti öğretmene verir (mesaj göndermez).
+ * @returns {Promise<string|null>} öğretmenin kimliği; kural yoksa ya da aday daha önce atanmışsa null
+ */
+export async function claimAdConversation(conversation, { adClickAt = null } = {}) {
+  if (!conversation?.id || conversation.is_internal) return null;
+  const info = adInfoFromConversation(conversation);
+  if (!info.isAd) return null;
+  const routes = await listAdTeacherRoutes(conversation.institution_id, { activeOnly: true });
+  const [route] = await exclusiveFirst(pickRoutes(routes, { ...info, createdAt: adClickAt || conversation.created_at || null }));
+  if (!route?.assign_to_teacher) return null;
+  const teacher = await loadTeacher(route.teacher_user_id);
+  if (!teacher?.hasCrm) return null;
+  const lead = await loadLead(conversation.lead_id);
+  if (lead?.is_internal || lead?.deleted_at) return null;
+  return (await assignOnce({ lead, conversation, teacherId: teacher.id })) ? teacher.id : null;
+}
+
 /**
  * Tek aday için yönlendirme. Kayıt anahtarı: ad_teacher:<lead|conv>:<öğretmen>.
  * @returns {Promise<Array<{ teacher: string, status: string, error?: string }>>}
  */
 async function routeOne({ institutionId, key, info, routes, lead, conversation, now }) {
-  const matched = pickRoutes(routes, info);
+  const matched = await exclusiveFirst(pickRoutes(routes, info));
   if (!matched.length) return [];
   const results = [];
+  let owner = null;
   for (const route of matched) {
     const teacher = await loadTeacher(route.teacher_user_id);
     if (!teacher) {
@@ -310,8 +338,14 @@ async function routeOne({ institutionId, key, info, routes, lead, conversation, 
       continue;
     }
 
-    // İsteğe bağlı CRM ataması (yalnız CRM erişimi olan öğretmene; bir kez)
-    if (route.assign_to_teacher && teacher.hasCrm) {
+    // Aday yalnız bir öğretmenin olur (CRM erişimi olan ilk eşleşen); diğerlerine haber gitmez
+    const exclusive = Boolean(route.assign_to_teacher && teacher.hasCrm);
+    if (owner && owner !== teacher.id) {
+      results.push({ teacher: teacher.id, status: 'skipped', error: 'exclusive_to_other' });
+      continue;
+    }
+    if (exclusive) {
+      owner = teacher.id;
       await assignOnce({ lead, conversation, teacherId: teacher.id });
     }
 
@@ -339,13 +373,15 @@ async function assignOnce({ lead, conversation, teacherId }) {
     summary: 'Reklam kuralıyla öğretmene atandı',
     status: 'sent'
   });
-  if (error) return; // daha önce atanmış (ya da elle değiştirilmiş) → dokunma
+  if (error) return false; // daha önce atanmış (ya da elle değiştirilmiş) → dokunma
+  const patch = { assigned_user_id: teacherId, is_exclusive: true };
   if (lead?.id) {
-    await supabaseAdmin.from('registration_leads').update({ assigned_user_id: teacherId }).eq('id', lead.id);
-    await supabaseAdmin.from('crm_conversations').update({ assigned_user_id: teacherId }).eq('lead_id', lead.id);
-  } else if (conversation?.id) {
-    await supabaseAdmin.from('crm_conversations').update({ assigned_user_id: teacherId }).eq('id', conversation.id);
+    await supabaseAdmin.from('registration_leads').update(patch).eq('id', lead.id);
+    await supabaseAdmin.from('crm_conversations').update(patch).eq('lead_id', lead.id);
   }
+  // Aday kartına bağı henüz yazılmamış sohbet de kapsansın
+  if (conversation?.id) await supabaseAdmin.from('crm_conversations').update(patch).eq('id', conversation.id);
+  return true;
 }
 
 async function sendTeacherWhatsApp({ institutionId, key, teacher, route, info, lead, conversation, now }) {
