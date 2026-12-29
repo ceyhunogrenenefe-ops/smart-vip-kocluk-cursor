@@ -13,7 +13,8 @@ import { normalizePhoneToE164 } from './phone-whatsapp.js';
 import { sendCrmGatewayText } from './crm-gateway-send.js';
 import { waitAutoSendGap } from './whatsapp-gateway-send.js';
 import { buildSalesBoard, istanbulDayStart } from './crm-sales-board.js';
-import { alertRecipients, getOnDutyUserIds } from './crm-shifts.js';
+import { alertRecipients, getOnDutyUserIds, listShifts } from './crm-shifts.js';
+import { runShiftAppointmentLists, runScheduledStaffMessages } from './crm-shift-appointments.js';
 
 export const STAFF_ALERT_TEMPLATE = 'crm_staff_alert';
 export const STAFF_ALERT_BODY =
@@ -146,14 +147,26 @@ async function sentLastHour(userId, now) {
 
 /**
  * Tek personel bildirimi. Önce dedupe kaydı açılır (UNIQUE) → aynı olay iki kez gönderilmez.
+ * buildText: verilirse tek satırlık standart metin yerine bu metin gider (ör. çok satırlı randevu listesi).
  * @returns {Promise<{ status: string, error?: string }>}
  */
-export async function sendStaffAlert({ institutionId, userId, eventType, dedupeKey, summary, detail, now = Date.now(), ignoreQuiet = false }) {
+export async function sendStaffAlert({
+  institutionId,
+  userId,
+  eventType,
+  dedupeKey,
+  summary,
+  detail,
+  now = Date.now(),
+  ignoreQuiet = false,
+  ignoreRateLimit = false,
+  buildText = null
+}) {
   if (!userId) return { status: 'skipped', error: 'no_user' };
   if (!ignoreQuiet && isQuietHour(now)) return { status: 'skipped', error: 'quiet_hours' };
   const to = await recipient(userId);
   if (!to) return { status: 'skipped', error: 'recipient_not_eligible' };
-  if ((await sentLastHour(userId, now)) >= MAX_PER_HOUR) return { status: 'skipped', error: 'rate_limited' };
+  if (!ignoreRateLimit && (await sentLastHour(userId, now)) >= MAX_PER_HOUR) return { status: 'skipped', error: 'rate_limited' };
 
   const { data: logRow, error: insErr } = await supabaseAdmin
     .from('crm_staff_alert_log')
@@ -176,7 +189,7 @@ export async function sendStaffAlert({ institutionId, userId, eventType, dedupeK
   try {
     const sent = await sendCrmGatewayText({
       phone: to.phone,
-      message: buildStaffAlertText({ firstName: to.firstName, summary, detail })
+      message: buildText ? buildText(to.firstName) : buildStaffAlertText({ firstName: to.firstName, summary, detail })
     });
     if (!sent.ok) throw new Error(sent.error || 'gateway_send_failed');
     await supabaseAdmin
@@ -293,6 +306,23 @@ export async function runStaffAlertsJob({ now = Date.now() } = {}) {
     // 0) AI asistan randevusu: danışmana henüz bildirilmediyse gönder (anında gönderim başarısız
     //    olduysa ya da randevu sonradan elle eklendiyse yakalar). Aynı dedupe anahtarı → tek mesaj.
     for (const r of await pendingAiAppointmentAlerts(inst, now)) tally(r, 'ai_appointment');
+
+    // 0b) Nöbeti yeni başlayan temsilciye bugünkü AI randevularının listesi. Hata diğer uyarıları durdurmaz.
+    try {
+      const shifts = await listShifts(inst);
+      for (const r of await runShiftAppointmentLists({ institutionId: inst, shifts, now, sendStaffAlert })) tally(r, 'shift_list');
+    } catch (e) {
+      console.warn('[staff-alerts] nöbet randevu listesi:', e instanceof Error ? e.message : e);
+      out.events.push({ event: 'shift_list', status: 'error', error: e instanceof Error ? e.message : String(e) });
+    }
+
+    // 0c) Saati gelen tek seferlik personel mesajları
+    try {
+      for (const r of await runScheduledStaffMessages({ institutionId: inst, now, sendStaffAlert })) tally(r, 'scheduled_list');
+    } catch (e) {
+      console.warn('[staff-alerts] zamanlanmış mesaj:', e instanceof Error ? e.message : e);
+      out.events.push({ event: 'scheduled_list', status: 'error', error: e instanceof Error ? e.message : String(e) });
+    }
 
     if (isQuietHour(now)) continue;
     const adminId = st.staff_wa_admin_user_id ? String(st.staff_wa_admin_user_id) : null;
