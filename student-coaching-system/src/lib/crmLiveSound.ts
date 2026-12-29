@@ -89,3 +89,20 @@ export function notifyCrmDesktop(title: string, body: string) {
     /* ignore */
   }
 }
+
+/** Kişinin kendi mesajı bu süreden eskiyse yeni gelen hareket yorum / otomasyondur */
+const HUMAN_DM_FRESH_MS = 2 * 60_000;
+
+/**
+ * Zil çalmalı mı? Instagram / Facebook'ta yalnız kişi kendisi yazdıysa çalar;
+ * yorum, "Takip Ettim" butonu ve otomatik PDF sessizdir. WhatsApp'ta her yeni mesaj çalar.
+ */
+export function shouldChimeForConversation(
+  c: { channel?: string | null; unread_count?: number | null; is_internal?: boolean | null; human_dm_at?: string | null },
+  now = Date.now()
+): boolean {
+  if (!(Number(c.unread_count || 0) > 0) || c.is_internal) return false;
+  if (c.channel !== 'instagram' && c.channel !== 'facebook') return true;
+  const at = Date.parse(c.human_dm_at || '');
+  return Number.isFinite(at) && now - at < HUMAN_DM_FRESH_MS;
+}

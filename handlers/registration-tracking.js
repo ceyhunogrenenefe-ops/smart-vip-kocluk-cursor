@@ -5,6 +5,7 @@
 import { requireAuthenticatedActor, hasInstitutionAccess } from '../api/_lib/auth.js';
 import { supabaseAdmin } from '../api/_lib/supabase-admin.js';
 import { parseOriginFilter, LEAD_ORIGINS } from '../api/_lib/crm-origin.js';
+import { hiddenLeadIds, scopeExclusive, stripHidden } from '../api/_lib/crm-exclusive.js';
 import { errorMessage } from '../api/_lib/error-msg.js';
 import { isMissingTableError } from '../api/_lib/supabase-schema.js';
 import { isUuid } from '../api/_lib/uuid.js';
@@ -455,6 +456,7 @@ async function handleList(institutionId, filters, tags, actor) {
   if (!isManager(tags) && !tags.includes('crm_agent') && (tags.includes('coach') || tags.includes('teacher'))) {
     query = query.eq('assigned_user_id', actor.sub);
   }
+  query = scopeExclusive(query, { userId: actor.sub, isAdmin: isManager(tags) });
 
   const { data, error, count } = await query.range(from, to);
   if (error) throw error;
@@ -2088,6 +2090,27 @@ export default async function handler(req, res) {
 
     const body = parseBody(req);
     const filters = { ...req.query };
+
+    // Reklam kuralıyla başka öğretmene verilen adaylar bu kişiye hiçbir uçta gösterilmez / işlenmez
+    const hidden = await hiddenLeadIds(institutionId, { userId: actor.sub, isAdmin: isManager(tags) });
+    if (hidden.size) {
+      const isHidden = (id) => hidden.has(String(id || ''));
+      const notYours = () =>
+        res.status(403).json({ error: 'forbidden', message: 'Bu aday reklam kuralıyla başka bir öğretmene verildi.' });
+      if (isHidden(req.query?.lead_id) || isHidden(body.lead_id)) return notYours();
+      const taskId = String(body.task_id || '').trim();
+      if (taskId) {
+        const { data: t } = await supabaseAdmin
+          .from('registration_tasks')
+          .select('lead_id, assigned_to')
+          .eq('id', taskId)
+          .maybeSingle();
+        if (isHidden(t?.lead_id) && String(t?.assigned_to || '') !== String(actor.sub)) return notYours();
+      }
+      if (Array.isArray(body.lead_ids)) body.lead_ids = body.lead_ids.filter((id) => !isHidden(id));
+      const json = res.json.bind(res);
+      res.json = (payload) => json(stripHidden(payload, hidden));
+    }
 
     if (op === 'config') {
       return res.status(200).json({

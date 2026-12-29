@@ -42,9 +42,11 @@ async function resolveInstitutionId(actor, roleSet, queryInst) {
 }
 
 async function loadConversation(id, actor, roleSet, institutionId) {
-  const { data } = await supabaseAdmin.from('crm_conversations').select('id, institution_id, channel, lead_id').eq('id', id).maybeSingle();
+  const { data } = await supabaseAdmin.from('crm_conversations').select('id, institution_id, channel, lead_id, assigned_user_id, is_exclusive').eq('id', id).maybeSingle();
   if (!data) return { error: 404 };
   if (!roleSet.has('super_admin') && String(data.institution_id || '') !== String(institutionId || '')) return { error: 403 };
+  const { canSeeExclusive } = await import('../api/_lib/crm-exclusive.js');
+  if (!canSeeExclusive(data, { userId: actor.sub, isAdmin: actorIsAdminLike(actor, roleSet) })) return { error: 403 };
   return { conversation: data };
 }
 

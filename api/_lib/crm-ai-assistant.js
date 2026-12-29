@@ -968,7 +968,11 @@ async function bookCallback(ctx, b) {
     (uid) =>
       !busyTasks.some((t) => String(t.assigned_to) === uid && Date.parse(t.due_at) >= Date.parse(b.start_iso) && Date.parse(t.due_at) < Date.parse(b.start_iso) + settings.slot_minutes * 60000)
   );
-  const consultant = pickConsultant(freeNow, busyTasks);
+  // Öğretmene özel adayı danışman değil, reklamın öğretmeni arar
+  const consultant =
+    conversation.is_exclusive && conversation.assigned_user_id
+      ? String(conversation.assigned_user_id)
+      : pickConsultant(freeNow, busyTasks);
   if (!consultant) return 'Bu saat az önce doldu. get_available_slots ile güncel saatleri alıp yeni seçenek sun.';
 
   ctx.collected = mergeCollected(ctx.collected, b);

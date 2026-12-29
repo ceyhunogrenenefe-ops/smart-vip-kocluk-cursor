@@ -2,6 +2,7 @@
  * CRM Unified Inbox — conversations / messages / Meta send / ad-source extract
  * Şirket hattı (0850 303 40 14) WA Cloud + Instagram DM + Facebook Messenger.
  */
+import { isFollowGateMessage, isHumanDm } from './crm-human-dm.js';
 import { supabaseAdmin } from './supabase-admin.js';
 import { instagramAttachmentSummary, whatsappInboundBody } from './crm-inbound-labels.js';
 import {
@@ -453,6 +454,34 @@ export async function upsertCrmMessage({
     if (await autoMarkConversationInternal(conversation)) conversation = { ...conversation, is_internal: true };
   }
 
+  const hasAdReferral =
+    adSourceData && typeof adSourceData === 'object' && ('ad_id' in adSourceData || 'source_id' in adSourceData);
+  // Reklam kuralı sıra dağıtımından ve bildirimden ÖNCE: aday baştan öğretmenin olur, başka temsilciye haber gitmez
+  if (direction === 'inbound' && !conversation.is_internal && (isNewConversation || hasAdReferral)) {
+    try {
+      const { claimAdConversation } = await import('./crm-ad-teacher-routes.js');
+      const owner = await claimAdConversation(conversation, {
+        adClickAt: hasAdReferral && !isNewConversation ? now : null
+      });
+      if (owner) conversation = { ...conversation, assigned_user_id: owner, is_exclusive: true };
+    } catch (e) {
+      console.warn('[crm-inbox] reklam → öğretmen ataması:', e instanceof Error ? e.message : e);
+    }
+  }
+
+  // Yorumdan gelen kişi kendisi yazdı → sohbet "PDF · Yorum"dan "Mesaj"a geçer (origin tetikleyicide)
+  const humanDm = isHumanDm({ body, messageType, quickReplyPayload: payload?.message?.quick_reply?.payload ?? payload?.postback?.payload });
+  if (direction === 'inbound' && humanDm && ['instagram', 'facebook'].includes(conversation.channel)) {
+    const { data, error } = await supabaseAdmin
+      .from('crm_conversations')
+      .update({ human_dm_at: now })
+      .eq('id', conversation.id)
+      .select('human_dm_at, origin')
+      .maybeSingle();
+    if (error) console.warn('[crm-inbox] human_dm_at:', error.message);
+    else if (data) conversation = { ...conversation, ...data };
+  }
+
   // Öğretmen başvurusu: konuşma işaretlenir, mesaj GÖNDERİLMEZ — karar temsilcide
   if (direction === 'inbound' && !conversation.is_internal && body) {
     try {
@@ -515,9 +544,7 @@ export async function upsertCrmMessage({
    *   sonra cevap gitmesin.
    */
   const qrPayload = String(payload?.message?.quick_reply?.payload ?? payload?.postback?.payload ?? '');
-  const takipButonu =
-    qrPayload.startsWith('ig_follow_gate:') ||
-    /^\s*(✅\s*)?takip ettim\s*$|^\s*(🔄\s*)?tekrar kontrol et\s*$/i.test(String(body || ''));
+  const takipButonu = isFollowGateMessage(body, qrPayload);
   const mesajZamani = Date.parse(occurredAt || '');
   const eskiMesaj = Number.isFinite(mesajZamani) && Date.now() - mesajZamani > 30 * 60 * 1000;
   const botSussun = takipButonu || eskiMesaj;
@@ -578,7 +605,9 @@ export async function upsertCrmMessage({
   }
 
   // FAZ 4: sorumlu temsilciye (atanmamışsa yöneticilere) CRM içi + push bildirimi
-  if (direction === 'inbound') {
+  // Yorum otomasyonu (yorum, takip butonu, PDF sonrası teşekkür) sessizdir
+  const sessiz = messageType === 'comment' || takipButonu || (conversation.origin === 'comment' && !humanDm);
+  if (direction === 'inbound' && !sessiz) {
     try {
       const { notifyInboundMessage } = await import('./crm-notify.js');
       await notifyInboundMessage({ conversation, isNewConversation, snippet: body });
@@ -588,8 +617,6 @@ export async function upsertCrmMessage({
   }
 
   // Reklam → öğretmen: kural tanımlı reklamdan gelen yeni aday öğretmene WhatsApp ile bildirilir
-  const hasAdReferral =
-    adSourceData && typeof adSourceData === 'object' && ('ad_id' in adSourceData || 'source_id' in adSourceData);
   if (direction === 'inbound' && !conversation.is_internal && (isNewConversation || hasAdReferral)) {
     try {
       const { routeAdConversation } = await import('./crm-ad-teacher-routes.js');
