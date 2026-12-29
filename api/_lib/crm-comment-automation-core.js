@@ -79,17 +79,19 @@ export function matchKeyword(text, keywords, opts = {}) {
  *
  * @returns {{ automation: object, keyword: string } | null}
  */
-export function pickAutomation(automations, { mediaId, text }) {
+export function pickAutomation(automations, { mediaId, originalMediaId, text }) {
   const list = (Array.isArray(automations) ? automations : []).filter((a) => a && a.is_active !== false);
   if (!list.length) return null;
 
   const media = String(mediaId || '').trim();
+  // Reklam kopyasına yazılan yorum, asıl gönderinin otomasyonunu tetikler
+  const asil = String(originalMediaId || '').trim();
   const scoped = [];
   const global = [];
   for (const a of list) {
     const target = String(a.media_id || '').trim();
     if (target) {
-      if (media && target === media) scoped.push(a);
+      if ((media && target === media) || (asil && target === asil)) scoped.push(a);
     } else {
       global.push(a);
     }

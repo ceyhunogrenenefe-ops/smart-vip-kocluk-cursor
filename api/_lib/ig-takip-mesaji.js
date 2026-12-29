@@ -54,6 +54,12 @@ export function zamaniGeldiMi(log, automation, simdi = Date.now()) {
   if (automation.followup_enabled !== true) return false;
   if (String(log.automation_id) !== String(automation.id)) return false;
   if (log.dm_status !== 'sent') return false;
+  /**
+   * dm_status='sent' takip kapısında yalnız DAVETİN gittiğini de gösterir.
+   * PDF'i henüz almamış kişi bize yazmadığı için Meta mesajı reddeder (#10)
+   * ve ömürlük kilit boşa yanar; kişi sonra PDF'i alsa da mesaj gitmezdi.
+   */
+  if (log.follow_state && log.follow_state !== 'pdf_sent') return false;
   if (!String(log.ig_user_id || '').trim()) return false;
   const t = pdfZamani(log);
   if (!t) return false;
@@ -114,7 +120,7 @@ export async function takipMesajlariniGonder({ limit = 15, simdi = Date.now() } 
 
     const { data: loglar, error } = await supabaseAdmin
       .from(LOG_TABLE)
-      .select('id, automation_id, ig_user_id, username, matched_keyword, dm_status, created_at, follow_checked_at, institution_id')
+      .select('id, automation_id, ig_user_id, username, matched_keyword, dm_status, follow_state, created_at, follow_checked_at, institution_id')
       .eq('automation_id', automation.id)
       .eq('dm_status', 'sent')
       .or(`created_at.gte.${sinir},follow_checked_at.gte.${sinir}`)
