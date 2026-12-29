@@ -41,6 +41,14 @@ describe('fb-yorum-otomasyonu', () => {
     assert.equal(fbMetni(A, []).split('.pdf').length - 1, 7);
     assert.equal(fbMetni({ dm_text: 'x'.repeat(2001) }, []), '');
   });
+  it('telafide özür selamdan sonra bir kez yazılır, yeni yorumda yazılmaz', () => {
+    const o = { ...A, dm_text: 'Merhaba! 👋 Kitabınız hazır:\n{{kitaplar}}' };
+    const m = fbMetni(o, [6], { gecikti: true });
+    assert.ok(m.startsWith('Merhaba! 👋 Yorumunuza geç'));
+    assert.equal(m.split('Merhaba').length, 2);
+    assert.ok(m.includes('özür dileriz') && m.includes('Kitabınız hazır'));
+    assert.ok(!fbMetni(o, [6]).includes('özür'));
+  });
   it('aynı kitap ikinci kez gitmez, yeni sınıf gider', () => {
     assert.deepEqual(gonderilecekSiniflar([6], [], true), [6]);
     assert.equal(gonderilecekSiniflar([6], ['6'], true), null);

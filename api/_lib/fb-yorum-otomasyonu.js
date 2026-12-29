@@ -30,6 +30,9 @@ const KITAPLAR = /\{\{\s*kitaplar\s*\}\}/i;
 const PENCERE_MS = 6.5 * 24 * 60 * 60 * 1000;
 const TAZE_MS = 10 * 60 * 1000;
 const EN_UZUN = 2000;
+/** Telafi mesajının başına eklenir: kişi bizim yüzümüzden bekledi */
+const GECIKME_OZRU =
+  'Yorumunuza geç dönebildiğimiz için özür dileriz. 🙏 Facebook yorumlarına PDF gönderimimiz çalışmıyordu, şimdi düzelttik.\n\n';
 
 /** Yorumda geçen sınıflar: "Pdf7 ve 9 .sınıf" → [7, 9] */
 export function yorumdakiSiniflar(text) {
@@ -64,11 +67,14 @@ export function fbOtomasyonuBul(otomasyonlar, yorum) {
 }
 
 /** Gönderilecek metin; 2000 karakteri aşarsa boş (kesik bağlantı gitmesin). */
-export function fbMetni(automation, siniflar) {
+export function fbMetni(automation, siniflar, { gecikti = false } = {}) {
   const liste = (siniflar?.length ? siniflar : SINIFLAR)
     .map((s) => `${s}. sınıf: ${KITAP_KOKU}/${s}-sinif-yaziliya-hazirlik-kitabi.pdf`)
     .join('\n');
-  const metin = String(automation?.dm_text || '').replace(KITAPLAR, liste).trim();
+  const govde = String(automation?.dm_text || '').replace(KITAPLAR, liste).trim();
+  // Özür selamdan sonra gelir
+  const selam = govde.match(/^Merhaba!?( 👋)?\s*/)?.[0] || '';
+  const metin = gecikti && govde ? `Merhaba! 👋 ${GECIKME_OZRU}${govde.slice(selam.length)}` : govde;
   return metin.length <= EN_UZUN ? metin : '';
 }
 
@@ -118,7 +124,7 @@ async function aktifOtomasyonlar() {
  * Aynı kişinin aynı otomasyona yazdığı yorum(lar)a TEK mesaj.
  * @returns {Promise<'sent'|'skipped'|'failed'>} izin/sınır hatasında fırlatır
  */
-async function kisiyeGonder({ automation, yorumlar, creds }) {
+async function kisiyeGonder({ automation, yorumlar, creds, gecikti = false }) {
   const son = yorumlar[yorumlar.length - 1];
   const kitapMi = KITAPLAR.test(automation.dm_text || '');
   const istenen = kitapMi ? yorumdakiSiniflar(yorumlar.map((y) => y.rawText).join(' ')) : [];
@@ -132,7 +138,7 @@ async function kisiyeGonder({ automation, yorumlar, creds }) {
   if (oErr) throw oErr;
   const siniflar = gonderilecekSiniflar(istenen, (onceki || []).map((l) => String(l.matched_keyword || '')), kitapMi);
   if (siniflar === null) return 'skipped';
-  const metin = fbMetni(automation, siniflar);
+  const metin = fbMetni(automation, siniflar, { gecikti });
   if (!metin) return 'skipped';
 
   const ortak = {
@@ -301,7 +307,7 @@ export async function yanitsizFbYorumlariIsle({ limit = 10, simdi = Date.now() }
       continue;
     }
     try {
-      sonuc[await kisiyeGonder({ ...kisi, creds })] += 1;
+      sonuc[await kisiyeGonder({ ...kisi, creds, gecikti: true })] += 1;
     } catch (e) {
       return { ...sonuc, stopped: true, error: errorMessage(e).slice(0, 300), code: e?.metaCode ?? null };
     }
