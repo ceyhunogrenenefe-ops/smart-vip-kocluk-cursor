@@ -6,6 +6,7 @@
  */
 import { supabaseAdmin } from './supabase-admin.js';
 import { STAGE_LABELS, TASK_TYPES } from './registration-tracking-utils.js';
+import { loadAlarmOwnerPicker } from './crm-alarm-owner.js';
 
 /** @typedef {{ days: number, task_type: string, title: string }} FollowUpStep */
 
@@ -122,7 +123,12 @@ export async function createFollowUpTasks({ leadId, stage, institutionId, actorI
     .neq('follow_up_stage', stage)
     .select('id');
 
-  const assignee = lead.assigned_user_id || actorId || null;
+  // Alarm yalnız danışman listesindekilere, görevin saatine göre kurulur
+  const ownerAt = await loadAlarmOwnerPicker({
+    institutionId,
+    leadId,
+    fallbackUserId: lead.assigned_user_id || actorId || null
+  });
   const created = [];
   for (let i = 0; i < plan.length; i += 1) {
     const s = plan[i];
@@ -134,7 +140,7 @@ export async function createFollowUpTasks({ leadId, stage, institutionId, actorI
       .insert({
         lead_id: leadId,
         institution_id: institutionId,
-        assigned_to: assignee,
+        assigned_to: ownerAt(s.due_at),
         title: s.title,
         description: `${STAGE_LABELS[stage] || stage} takip planı (${i + 1}/${plan.length})`,
         task_type: TASK_TYPES.includes(s.task_type) ? s.task_type : 'call_parent',

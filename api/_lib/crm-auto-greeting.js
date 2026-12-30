@@ -12,6 +12,7 @@
  * - Mevcut mesajlaşma, webhook ve lead akışlarına dokunulmaz; bu katman yalnız
  *   gelen mesajdan sonra çağrılır ve hata verirse sessizce geçer.
  */
+import { loadAlarmOwnerPicker } from './crm-alarm-owner.js';
 import { supabaseAdmin } from './supabase-admin.js';
 import { hasOptOutTag } from './crm-opt-out.js';
 import { errorMessage } from './error-msg.js';
@@ -348,17 +349,19 @@ async function createQuickCallTask({ leadId, institutionId, assignedTo, contactN
   if (!leadId) return null;
   const today = getIstanbulDateString();
   const title = `${gradeLabelText || 'Aday'} - ${contactName || 'Yeni lead'} - en kisa surede aranacak`;
+  const dueAt = new Date().toISOString();
+  const ownerAt = await loadAlarmOwnerPicker({ institutionId, leadId, fallbackUserId: assignedTo || null });
   try {
     const { error } = await supabaseAdmin.from('registration_tasks').insert({
       lead_id: leadId,
       institution_id: institutionId || null,
-      assigned_to: assignedTo || null,
+      assigned_to: ownerAt(dueAt),
       title: title.slice(0, 300),
       description: 'Otomatik karsilama: musteri sinifini secti, danisman aramasi bekleniyor.',
       task_type: 'call_parent',
       priority: 'high',
       status: 'pending',
-      due_at: new Date().toISOString(),
+      due_at: dueAt,
       deduplication_key: `auto-greeting-quick:${leadId}:${today}`,
       auto_generated: true
     });
@@ -409,17 +412,19 @@ async function createCallTask({ leadId, institutionId, assignedTo, contactName, 
   const title = `${gradeLabelText || 'Aday'} – ${contactName || 'Yeni lead'} – ${slot} arasında aranacak`;
   const startHour = String(slot).match(/(\d{1,2})/);
   const hh = startHour ? String(startHour[1]).padStart(2, '0') : '10';
+  const dueAt = `${callDate}T${hh}:00:00+03:00`;
+  const ownerAt = await loadAlarmOwnerPicker({ institutionId, leadId, fallbackUserId: assignedTo || null });
   try {
     const { error } = await supabaseAdmin.from('registration_tasks').insert({
       lead_id: leadId,
       institution_id: institutionId || null,
-      assigned_to: assignedTo || null,
+      assigned_to: ownerAt(dueAt),
       title: title.slice(0, 300),
       description: 'Otomatik karşılama akışında müşteri bu saat aralığını seçti.',
       task_type: 'call_parent',
       priority: 'high',
       status: 'pending',
-      due_at: `${callDate}T${hh}:00:00+03:00`,
+      due_at: dueAt,
       deduplication_key: `auto-greeting:${leadId}:${callDate}:${slot}`,
       auto_generated: true
     });
