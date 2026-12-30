@@ -858,6 +858,21 @@ class DatabaseService {
     return data as ExamResultRow;
   }
 
+  /** Yalnız sunucuda yoksa ekler; var olan satıra dokunmaz (bekleme listesi gönderimi). */
+  async insertExamResultIfMissing(exam: ExamResult, institutionId: string | null): Promise<void> {
+    const row = {
+      ...examResultToUpsertRow(exam, institutionId),
+      created_at: exam.createdAt || new Date().toISOString()
+    };
+    const { error } = await supabase
+      .from('exam_results')
+      .upsert(row, { onConflict: 'id', ignoreDuplicates: true });
+    if (error) {
+      console.error('insertExamResultIfMissing:', error);
+      throw error;
+    }
+  }
+
   async updateExamResultFromApp(id: string, partial: Partial<ExamResult>): Promise<void> {
     const { data: row, error: qe } = await supabase.from('exam_results').select('*').eq('id', id).maybeSingle();
     if (qe) throw new Error(qe.message);

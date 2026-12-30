@@ -38,6 +38,13 @@ import {
   topicProgressRowToApp,
   type TopicProgressDbRow
 } from '../lib/topicProgressSync';
+import {
+  addPendingExam,
+  flushPendingExams,
+  patchPendingExam,
+  readPendingExams,
+  removePendingExam
+} from '../lib/pendingExamResults';
 import { aiSuggestionFromRow, examResultFromRow, readingLogFromRow, type ExamResultRow } from '../lib/appSyncMappers';
 import {
   pickInstitutionForActor,
@@ -891,15 +898,23 @@ export function AppProvider({ children }: { children: ReactNode }) {
               }
             }
 
-            const localExams = loadFromStorage<ExamResult[]>(STORAGE_KEYS.examResults, []);
-            for (const e of localExams) {
-              if (!studentIdScope.has(e.studentId)) continue;
-              try {
-                const inst = loadedStudents.find((s) => s.id === e.studentId)?.institutionId ?? null;
-                await db.upsertExamResultFromApp(e, inst);
-              } catch (migE) {
-                console.warn('[AppContext] exam_results yerel migrate edilemedi:', migE);
-              }
+            // Yalnız gönderilememiş sonuçlar; bütün liste geri yazılırsa silinen/düzeltilen sonuçlar geri gelir.
+            const inScope = (e: ExamResult) => studentIdScope.has(e.studentId);
+            const sentExams = await flushPendingExams({
+              canSend: inScope,
+              isStale: stale,
+              insertIfMissing: (e) =>
+                db.insertExamResultIfMissing(
+                  e,
+                  loadedStudents.find((s) => s.id === e.studentId)?.institutionId ?? null
+                )
+            });
+            const localOnly = [...sentExams, ...readPendingExams().filter(inScope)];
+            if (localOnly.length && !stale()) {
+              setExamResults((prev) => {
+                const known = new Set(prev.map((e) => e.id));
+                return [...prev, ...localOnly.filter((e) => !known.has(e.id))];
+              });
             }
 
             const localLogs = loadFromStorage<ReadingLog[]>(STORAGE_KEYS.readingLogs, []);
@@ -1025,8 +1040,13 @@ export function AppProvider({ children }: { children: ReactNode }) {
   }, [topicProgress]);
 
   useEffect(() => {
-    saveToStorage(STORAGE_KEYS.examResults, examResults);
-  }, [examResults]);
+    // Eski sürümün tuttuğu tam kopya artık kullanılmıyor (bkz. lib/pendingExamResults).
+    try {
+      localStorage.removeItem(STORAGE_KEYS.examResults);
+    } catch {
+      /* depolama kapalı */
+    }
+  }, []);
 
   useEffect(() => {
     saveToStorage(STORAGE_KEYS.aiSuggestions, aiSuggestions);
@@ -1987,6 +2007,7 @@ export function AppProvider({ children }: { children: ReactNode }) {
   // Deneme Sınavı işlemleri — Supabase `exam_results` + `app_payload`
   const addExamResult = async (exam: ExamResult) => {
     if (!getAuthToken() || !isSupabaseReady) {
+      addPendingExam(exam);
       setExamResults((prev) => [...prev, exam]);
       return;
     }
@@ -2008,12 +2029,14 @@ export function AppProvider({ children }: { children: ReactNode }) {
       }
     } catch (e) {
       console.error('[AppContext] addExamResult DB:', e);
+      addPendingExam(exam);
       setExamResults((prev) => [...prev, exam]);
     }
   };
 
   const updateExamResult = async (id: string, updatedExam: Partial<ExamResult>) => {
     setExamResults((prev) => prev.map((e) => (e.id === id ? { ...e, ...updatedExam } : e)));
+    patchPendingExam(id, updatedExam);
     if (!getAuthToken() || !isSupabaseReady) return;
     try {
       await db.updateExamResultFromApp(id, updatedExam);
@@ -2024,6 +2047,7 @@ export function AppProvider({ children }: { children: ReactNode }) {
 
   const deleteExamResult = async (id: string) => {
     setExamResults((prev) => prev.filter((e) => e.id !== id));
+    removePendingExam(id);
     if (!getAuthToken() || !isSupabaseReady) return;
     try {
       await db.deleteExamResultById(id);
