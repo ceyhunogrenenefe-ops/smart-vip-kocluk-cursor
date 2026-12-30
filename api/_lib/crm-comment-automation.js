@@ -8,7 +8,8 @@
  * - Otomasyonlar VARSAYILAN KAPALI; yönetici açmadan tek mesaj gitmez.
  * - Meta'nın resmî "private reply" ucu kullanılır: bir yoruma yalnız BİR kez ve
  *   7 gün içinde. Gönderim comment_id bazında tekilleştirilir.
- * - once_per_user açıkken aynı kişiye aynı otomasyondan bir daha gönderilmez.
+ * - once_per_user açıkken PDF'i almış kişiye bir daha gönderilmez; yalnız takip
+ *   daveti almış kişi yeni bir yorum yazarsa davet yinelenir.
  * - Kendi hesabımızın yorumlarına yanıt verilmez (bot kendine yazmasın).
  * - Hata hâlinde sessizce geçilir; mevcut yorum → CRM akışı hiçbir şekilde
  *   bozulmaz.
@@ -29,7 +30,8 @@ import {
   automationsForAccount,
   mesajdakiBagi,
   pickAutomation,
-  renderAutomationText
+  renderAutomationText,
+  tekrarGonderilmesin
 } from './crm-comment-automation-core.js';
 
 const TABLE = 'crm_comment_automations';
@@ -70,7 +72,7 @@ export async function loadActiveCommentAutomations(institutionId) {
   }
 }
 
-async function alreadyHandled({ commentId, automationId, igUserId, oncePerUser, sentLink }) {
+async function alreadyHandled({ commentId, automationId, igUserId, oncePerUser, sentLink, davetDeSayilir }) {
   try {
     const { data: byComment } = await supabaseAdmin
       .from(LOG_TABLE)
@@ -82,12 +84,12 @@ async function alreadyHandled({ commentId, automationId, igUserId, oncePerUser, 
     if (oncePerUser && igUserId) {
       const { data: byUser } = await supabaseAdmin
         .from(LOG_TABLE)
-        .select('id')
+        .select('follow_state, created_at')
         .eq('automation_id', automationId)
         .eq('ig_user_id', String(igUserId))
         .eq('dm_status', 'sent')
-        .limit(1);
-      if (Array.isArray(byUser) && byUser.length) return 'user_already_received';
+        .limit(100);
+      if (tekrarGonderilmesin(byUser, { davetDeSayilir })) return 'user_already_received';
 
       /**
        * AYNI BAĞLANTI BAŞKA BIR OTOMASYONDAN GITTIYSE TEKRAR GONDERME.
@@ -98,12 +100,12 @@ async function alreadyHandled({ commentId, automationId, igUserId, oncePerUser, 
       if (sentLink) {
         const { data: byLink } = await supabaseAdmin
           .from(LOG_TABLE)
-          .select('id')
+          .select('follow_state, created_at')
           .eq('ig_user_id', String(igUserId))
           .eq('sent_link', sentLink)
           .eq('dm_status', 'sent')
-          .limit(1);
-        if (Array.isArray(byLink) && byLink.length) return 'link_already_sent';
+          .limit(100);
+        if (tekrarGonderilmesin(byLink, { davetDeSayilir })) return 'link_already_sent';
       }
     }
   } catch (e) {
@@ -173,7 +175,8 @@ export async function runCommentAutomationForComment({ comment, institutionId, a
       automationId: automation.id,
       igUserId,
       oncePerUser: automation.once_per_user !== false,
-      sentLink: mesajdakiBagi(automation.dm_text)
+      sentLink: mesajdakiBagi(automation.dm_text),
+      davetDeSayilir: yalnizGonderiyeOzel
     });
     if (dup) return { ran: false, reason: dup, automationId: automation.id };
 

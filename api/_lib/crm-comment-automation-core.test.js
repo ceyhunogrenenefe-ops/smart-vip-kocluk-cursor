@@ -5,7 +5,7 @@ import {
   normalizeForMatch,
   pickAutomation,
   renderAutomationText,
-  tokenize, mesajdakiBagi, automationsForAccount } from './crm-comment-automation-core.js';
+  tokenize, mesajdakiBagi, automationsForAccount, tekrarGonderilmesin } from './crm-comment-automation-core.js';
 
 describe('anahtar kelime eşleştirme', () => {
   const kw = ['LGS'];
@@ -186,5 +186,32 @@ describe('automationsForAccount — çoklu Instagram hesabı', () => {
   it('boş / geçersiz girdi', () => {
     assert.deepEqual(automationsForAccount(null, { accountIgUserId: '1' }), []);
     assert.deepEqual(automationsForAccount([null, undefined], { isPrimary: true }), []);
+  });
+});
+
+describe('tekrarGonderilmesin', () => {
+  const simdi = Date.parse('2026-12-30T15:00:00Z');
+  const eski = '2026-12-29T10:00:00Z';
+  const yeni = '2026-12-30T14:50:00Z';
+  it('PDF almış kişiye yeniden gönderilmez (doğrudan PDF dahil)', () => {
+    assert.equal(tekrarGonderilmesin([{ follow_state: 'pdf_sent', created_at: eski }], { simdi }), true);
+    assert.equal(tekrarGonderilmesin([{ follow_state: null, created_at: eski }], { simdi }), true);
+    assert.equal(
+      tekrarGonderilmesin([{ follow_state: 'invite_sent', created_at: eski }, { follow_state: 'pdf_sent', created_at: eski }], { simdi }),
+      true
+    );
+  });
+  it('yalnız davet almış kişiye yeni yorumda yeniden gider', () => {
+    assert.equal(tekrarGonderilmesin([{ follow_state: 'invite_sent', created_at: eski }], { simdi }), false);
+    assert.equal(tekrarGonderilmesin([{ follow_state: 'unverified', created_at: eski }], { simdi }), false);
+    assert.equal(tekrarGonderilmesin([], { simdi }), false);
+    assert.equal(tekrarGonderilmesin(null, { simdi }), false);
+  });
+  it('bir saat içinde ikinci davet gitmez', () => {
+    assert.equal(tekrarGonderilmesin([{ follow_state: 'invite_sent', created_at: yeni }], { simdi }), true);
+  });
+  it('telafi davet almış kişiye kendiliğinden yazmaz', () => {
+    assert.equal(tekrarGonderilmesin([{ follow_state: 'invite_sent', created_at: eski }], { simdi, davetDeSayilir: true }), true);
+    assert.equal(tekrarGonderilmesin([], { simdi, davetDeSayilir: true }), false);
   });
 });
