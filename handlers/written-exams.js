@@ -1,5 +1,6 @@
 import { requireAuth, hasInstitutionAccess } from '../api/_lib/auth.js';
 import { supabaseAdmin } from '../api/_lib/supabase-admin.js';
+import { checkAsCoachThenAdmin } from '../api/_lib/coach-scope.js';
 import { errorMessage } from '../api/_lib/error-msg.js';
 import { actorRoleSet } from '../api/_lib/actor-roles.js';
 
@@ -81,7 +82,7 @@ async function handleReport(req, res, actor) {
   });
 }
 
-const canAccessExam = async (actor, exam) => {
+const canAccessExamAs = async (actor, exam) => {
   if (actor.role === 'super_admin') return true;
   if (actor.role === 'teacher') return false;
   if (actor.role === 'admin') return hasInstitutionAccess(actor, exam.institution_id);
@@ -96,6 +97,9 @@ const canAccessExam = async (actor, exam) => {
   }
   return false;
 };
+
+const canAccessExam = (actor, exam) =>
+  checkAsCoachThenAdmin(actor, (who) => canAccessExamAs(who, exam));
 
 export default async function handler(req, res) {
   try {

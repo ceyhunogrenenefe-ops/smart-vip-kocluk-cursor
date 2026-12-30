@@ -1,6 +1,7 @@
 import { createHash } from 'node:crypto';
 import { requireAuth, hasInstitutionAccess } from '../api/_lib/auth.js';
 import { supabaseAdmin } from '../api/_lib/supabase-admin.js';
+import { checkAsCoachThenAdmin } from '../api/_lib/coach-scope.js';
 import { errorMessage } from '../api/_lib/error-msg.js';
 
 const TOPIC_PROGRESS_NAMESPACE = '6ba7b811-9dad-11d1-80b4-00c04fd430c8';
@@ -58,7 +59,7 @@ const fetchStudentMinimal = async (studentId) => {
   return data;
 };
 
-const assertCanAccessStudent = async (actor, studentId) => {
+const assertCanAccessStudentAs = async (actor, studentId) => {
   const st = await fetchStudentMinimal(studentId);
   if (!st) return { ok: false, status: 404, student: null };
   if (actor.role === 'super_admin') return { ok: true, student: st };
@@ -73,6 +74,9 @@ const assertCanAccessStudent = async (actor, studentId) => {
   if (actor.role === 'student' && actor.student_id === studentId) return { ok: true, student: st };
   return { ok: false, status: 403, student: st };
 };
+
+const assertCanAccessStudent = (actor, studentId) =>
+  checkAsCoachThenAdmin(actor, (who) => assertCanAccessStudentAs(who, studentId));
 
 /** Kurum/rol için erişilebilir öğrenci id listesi (topic_progress.institution_id gerekmez) */
 const studentIdsForActor = async (actor) => {
