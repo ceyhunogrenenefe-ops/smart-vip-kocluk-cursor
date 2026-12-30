@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useMemo, useState } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
   FileText,
   Loader2,
@@ -109,8 +109,21 @@ export default function EdesisExamAnalysisPage() {
   const topics = (Array.isArray(analysis.topics) ? analysis.topics : []) as Record<string, unknown>[];
   const studentMeta = (payload?.student || {}) as Record<string, unknown>;
 
+  const loadSeq = useRef(0);
+  const loadedStudentRef = useRef('');
+
   const load = useCallback(async () => {
     if (!studentId) return;
+    const seq = ++loadSeq.current;
+    /** Geç dönen eski yanıt yeni öğrencinin üzerine yazmasın. */
+    const stale = () => seq !== loadSeq.current;
+    if (loadedStudentRef.current !== studentId) {
+      // Öğrenci değişti: önceki öğrencinin adı/telefonu/raporları ekranda kalmasın.
+      loadedStudentRef.current = studentId;
+      setPayload(null);
+      setEvals([]);
+      setPdfs([]);
+    }
     setBusy(true);
     try {
       const j = await fetchEdesisStudentAnalysis({
@@ -121,6 +134,7 @@ export default function EdesisExamAnalysisPage() {
         to: dateTo || undefined,
         season: allSeasons ? 'all' : ''
       });
+      if (stale()) return;
       setPayload(j);
       const draft = (j.analysis?.draft || {}) as Record<string, string>;
       setSections((prev) => (Object.keys(prev).some((k) => (prev[k] || '').trim()) ? prev : draft));
@@ -128,12 +142,14 @@ export default function EdesisExamAnalysisPage() {
         fetchEdesisEvaluations(studentId).catch(() => ({ items: [] })),
         listEdesisGeneratedPdfs(studentId).catch(() => ({ items: [] }))
       ]);
+      if (stale()) return;
       setEvals(ev.items || []);
       setPdfs(pf.items || []);
     } catch (e) {
+      if (stale()) return;
       toast.error(e instanceof Error ? e.message : 'Analiz yüklenemedi');
     } finally {
-      setBusy(false);
+      if (!stale()) setBusy(false);
     }
   }, [studentId, family, windowKey, dateFrom, dateTo, allSeasons]);
 
@@ -694,6 +710,7 @@ export default function EdesisExamAnalysisPage() {
       {tab === 'pdf' ? (
         <div className="space-y-4">
           <EdesisResultsKarnePanel
+            key={studentId}
             platformStudentId={studentId}
             edesisStudentId={String(studentMeta.edesisStudentId || '').trim() || null}
             studentName={String(studentMeta.name || visibleStudents.find((s) => s.id === studentId)?.name || '')}

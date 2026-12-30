@@ -9,6 +9,7 @@ import {
   readPendingExams,
   removePendingExam
 } from '../../student-coaching-system/src/lib/pendingExamResults.ts';
+import { appendMissing, createPendingStore } from '../../student-coaching-system/src/lib/pendingRecords.ts';
 
 const depo = () => {
   const m = new Map();
@@ -116,4 +117,34 @@ test('sayfa açılışı deneme listesini topluca geri yazmaz', () => {
   assert.match(src, /insertExamResultIfMissing\(/);
   const db = readFileSync(new URL('../../student-coaching-system/src/lib/database.ts', import.meta.url), 'utf8');
   assert.match(db.split('async insertExamResultIfMissing')[1].slice(0, 700), /ignoreDuplicates: true/);
+});
+
+test('okuma kayıtları ve AI önerileri de topluca geri yazılmaz, yalnız bekleyenler eklenir', () => {
+  const src = readFileSync(
+    new URL('../../student-coaching-system/src/context/AppContext.tsx', import.meta.url),
+    'utf8'
+  );
+  assert.doesNotMatch(src, /loadFromStorage<(ReadingLog|AICoachSuggestion)\[\]>/);
+  assert.equal(src.match(/upsertAiCoachSuggestion\(/g)?.length, 1, 'yalnız addAISuggestion kullanmalı');
+  assert.equal(src.match(/upsertReadingLogFromApp\(/g)?.length, 2, 'yalnız ekleme ve düzenleme kullanmalı');
+  const db = readFileSync(new URL('../../student-coaching-system/src/lib/database.ts', import.meta.url), 'utf8');
+  for (const ad of ['insertReadingLogIfMissing', 'insertAiCoachSuggestionIfMissing']) {
+    assert.match(db.split(`async ${ad}`)[1].slice(0, 700), /ignoreDuplicates: true/);
+  }
+});
+
+test('ayrı bekleme listeleri birbirine karışmaz; var olan kayıt ekranda ikilenmez', async () => {
+  const storage = depo();
+  const okuma = createPendingStore('okuma');
+  const oneri = createPendingStore('oneri');
+  okuma.add({ id: 'a', studentId: 's1' }, storage);
+  oneri.add({ id: 'b', studentId: 's1' }, storage);
+  const s = sunucu();
+  await okuma.flush({ canSend: hepsi, insertIfMissing: s.ekle, storage });
+  assert.deepEqual(Object.keys(s.satirlar), ['a']);
+  assert.deepEqual(oneri.read(storage).map((r) => r.id), ['b']);
+  assert.deepEqual(appendMissing([{ id: 'a', v: 2 }], [{ id: 'a', v: 1 }, { id: 'c', v: 1 }]), [
+    { id: 'a', v: 2 },
+    { id: 'c', v: 1 }
+  ]);
 });
