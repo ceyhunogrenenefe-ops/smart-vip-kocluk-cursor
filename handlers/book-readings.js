@@ -1,5 +1,6 @@
 import { requireAuth, hasInstitutionAccess } from '../api/_lib/auth.js';
 import { supabaseAdmin } from '../api/_lib/supabase-admin.js';
+import { checkAsCoachThenAdmin } from '../api/_lib/coach-scope.js';
 
 const BOOK_STATUSES = ['reading', 'completed', 'planned', 'kaynak'];
 
@@ -52,7 +53,7 @@ async function insertBookReadingRow(payload) {
   return supabaseAdmin.from('book_readings').insert(fallback).select().single();
 }
 
-const canAccessBook = async (actor, row) => {
+const canAccessBookAs = async (actor, row) => {
   if (actor.role === 'super_admin') return true;
   if (actor.role === 'teacher') return false;
   if (actor.role === 'admin') return hasInstitutionAccess(actor, row.institution_id);
@@ -67,6 +68,9 @@ const canAccessBook = async (actor, row) => {
   }
   return false;
 };
+
+const canAccessBook = (actor, row) =>
+  checkAsCoachThenAdmin(actor, (who) => canAccessBookAs(who, row));
 
 export default async function handler(req, res) {
   try {

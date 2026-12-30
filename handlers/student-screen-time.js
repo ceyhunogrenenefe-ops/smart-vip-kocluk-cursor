@@ -1,5 +1,6 @@
 import { requireAuth, hasInstitutionAccess } from '../api/_lib/auth.js';
 import { supabaseAdmin } from '../api/_lib/supabase-admin.js';
+import { checkAsCoachThenAdmin } from '../api/_lib/coach-scope.js';
 import { errorMessage } from '../api/_lib/error-msg.js';
 
 const padDate = (v) => String(v || '').trim().slice(0, 10);
@@ -14,7 +15,7 @@ const fetchStudentMinimal = async (studentId) => {
   return data;
 };
 
-const assertRead = async (actor, studentId) => {
+const assertReadAs = async (actor, studentId) => {
   const st = await fetchStudentMinimal(studentId);
   if (!st) return { ok: false, status: 404, student: null };
   if (actor.role === 'super_admin') return { ok: true, student: st };
@@ -29,6 +30,9 @@ const assertRead = async (actor, studentId) => {
   if (actor.role === 'student' && actor.student_id === studentId) return { ok: true, student: st };
   return { ok: false, status: 403, student: st };
 };
+
+const assertRead = (actor, studentId) =>
+  checkAsCoachThenAdmin(actor, (who) => assertReadAs(who, studentId));
 
 const assertStudentWrite = async (actor, studentId) => {
   if (actor.role === 'super_admin' || actor.role === 'admin') {

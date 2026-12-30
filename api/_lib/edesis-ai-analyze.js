@@ -1,6 +1,7 @@
 import { requireAuthenticatedActor } from './auth.js';
 import { hasInstitutionAccess } from './auth.js';
 import { supabaseAdmin } from './supabase-admin.js';
+import { checkAsCoachThenAdmin } from './coach-scope.js';
 import { errorMessage } from './error-msg.js';
 import {
   getEdesisConfig,
@@ -20,7 +21,7 @@ function canUseAiChat(actor) {
   return r === 'admin' || r === 'super_admin' || r === 'coach';
 }
 
-async function actorCanAccessStudent(actor, studentId) {
+async function actorCanAccessStudentAs(actor, studentId) {
   if (actor.role === 'super_admin') return true;
   if (actor.role === 'admin') {
     const { data } = await supabaseAdmin.from('students').select('institution_id').eq('id', studentId).maybeSingle();
@@ -35,6 +36,10 @@ async function actorCanAccessStudent(actor, studentId) {
     return Boolean(st && actor.coach_id && st.coach_id === actor.coach_id);
   }
   return false;
+}
+
+function actorCanAccessStudent(actor, studentId) {
+  return checkAsCoachThenAdmin(actor, (who) => actorCanAccessStudentAs(who, studentId));
 }
 
 function examFromPayload(row) {

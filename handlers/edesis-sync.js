@@ -102,6 +102,7 @@ import {
   outcomeFromIngest,
   reconcileEdesisSubmissions
 } from '../api/_lib/edesis-submission-log.js';
+import { isCoachScopedActor } from '../api/_lib/coach-scope.js';
 import { filterExamsToSeason, wantsAllSeasons } from '../api/_lib/academic-season.js';
 import {
   syncEdesisExamCatalogToDb,
@@ -538,7 +539,7 @@ function actorIsCoach(actor, tags) {
   return tags.includes('coach') || actor?.role === 'coach';
 }
 
-/** Kurum + (koç ise) yalnızca kendi öğrencileri; ada göre sıralı */
+/** Kurum + (yalnız koç ise) kendi öğrencileri; koç + yönetici kurumun tümünü görür. Ada göre sıralı */
 function filterStudentsForActor(students, actor, tags) {
   let list = Array.isArray(students) ? [...students] : [];
   const inst = actor?.institution_id;
@@ -546,7 +547,7 @@ function filterStudentsForActor(students, actor, tags) {
     list = list.filter((s) => !s.institution_id || s.institution_id === inst);
   }
   const coachId = actor?.coach_id ? String(actor.coach_id).trim() : '';
-  if (coachId && actorIsCoach(actor, tags) && !actorIsSuper(actor, tags)) {
+  if (coachId && isCoachScopedActor(actor, tags)) {
     list = list.filter((s) => String(s.coach_id || '').trim() === coachId);
   }
   list.sort((a, b) =>
@@ -614,7 +615,7 @@ async function assertStudentAccess(actor, tags, studentId) {
     throw new Error('forbidden_institution');
   }
   const coachId = actor?.coach_id ? String(actor.coach_id).trim() : '';
-  if (coachId && actorIsCoach(actor, tags) && !actorIsSuper(actor, tags)) {
+  if (coachId && isCoachScopedActor(actor, tags)) {
     if (String(st.coach_id || '').trim() !== coachId) {
       throw new Error('forbidden_coach');
     }
@@ -2287,8 +2288,12 @@ export default async function handler(req, res) {
       if (!cfg.apiKey) return res.status(400).json({ error: 'EDESIS_API_KEY_missing' });
       const r = await fetchEdesisHataKarnesiReports(hataKarnesiId, cfg);
       let items = r.items;
-      // Koç / öğretmen: yalnız kendi öğrencileri
-      if (!actorIsSuper(actor, tags) && actor?.coach_id) {
+      // Koç / öğretmen: yalnız kendi öğrencileri; koç + yönetici: kurumundaki öğrenciler
+      if (actor?.coach_id && actorIsCoach(actor, tags) && !actorIsSuper(actor, tags) && !isCoachScopedActor(actor, tags)) {
+        const visible = filterStudentsForActor(await loadStudentsForMatching(), actor, tags);
+        const allowed = new Set(visible.map((x) => String(x.edesis_ogrenci_id || '')).filter(Boolean));
+        items = items.filter((x) => allowed.has(String(x.edesisStudentId)));
+      } else if (!actorIsSuper(actor, tags) && actor?.coach_id) {
         const { data: mine } = await supabaseAdmin
           .from('students')
           .select('edesis_ogrenci_id')
@@ -3379,7 +3384,7 @@ export default async function handler(req, res) {
           lookedUp.set(id, real ? f : null);
         });
       }
-      const coachScoped = Boolean(actor?.coach_id) && actorIsCoach(actor, tags) && !actorIsSuper(actor, tags);
+      const coachScoped = Boolean(actor?.coach_id) && isCoachScopedActor(actor, tags);
       const report = buildStudentSyncReport({
         students,
         edesisRows: rows,

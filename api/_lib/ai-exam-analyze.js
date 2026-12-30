@@ -1,5 +1,6 @@
 import { requireAuth, hasInstitutionAccess } from './auth.js';
 import { supabaseAdmin } from './supabase-admin.js';
+import { checkAsCoachThenAdmin } from './coach-scope.js';
 import {
   buildSubjectOutputs,
   normalizeExamType,
@@ -83,7 +84,7 @@ async function maybeOpenAiNarrative(contextBlock) {
   }
 }
 
-async function actorCanAccessStudent(actor, studentId) {
+async function actorCanAccessStudentAs(actor, studentId) {
   if (actor.role === 'super_admin') return true;
   if (actor.role === 'admin') {
     const inst = await fetchStudentInstitution(studentId);
@@ -99,6 +100,10 @@ async function actorCanAccessStudent(actor, studentId) {
     return Boolean(st && actor.coach_id && st.coach_id === actor.coach_id);
   }
   return false;
+}
+
+function actorCanAccessStudent(actor, studentId) {
+  return checkAsCoachThenAdmin(actor, (who) => actorCanAccessStudentAs(who, studentId));
 }
 
 /** GET: ?student_id=  |  POST: student_id + subjects (op: analyze_exam) */

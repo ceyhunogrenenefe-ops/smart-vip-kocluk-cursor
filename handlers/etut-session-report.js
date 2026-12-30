@@ -1,5 +1,6 @@
 import { requireAuth, hasInstitutionAccess } from '../api/_lib/auth.js';
 import { supabaseAdmin } from '../api/_lib/supabase-admin.js';
+import { checkAsCoachThenAdmin } from '../api/_lib/coach-scope.js';
 import { errorMessage } from '../api/_lib/error-msg.js';
 import { toPlannerMinutes, timeRangesOverlapHalfOpen, snapToContainingHourSlot } from '../api/_lib/planner-slot-conflict.js';
 import { syncWeeklyEntryPlannerRow } from '../api/_lib/sync-weekly-entry-planner.js';
@@ -23,7 +24,7 @@ const fetchStudentMinimal = async (studentId) => {
   return data;
 };
 
-const assertStudentMutate = async (actor, studentId) => {
+const assertStudentMutateAs = async (actor, studentId) => {
   const st = await fetchStudentMinimal(studentId);
   if (!st) return { ok: false, status: 404, student: null };
   if (actor.role === 'super_admin') return { ok: true, student: st };
@@ -41,6 +42,9 @@ const assertStudentMutate = async (actor, studentId) => {
   }
   return { ok: false, status: 403, student: null };
 };
+
+const assertStudentMutate = (actor, studentId) =>
+  checkAsCoachThenAdmin(actor, (who) => assertStudentMutateAs(who, studentId));
 
 function normalizeLine(raw) {
   const subject = String(raw?.subject ?? '').trim();
