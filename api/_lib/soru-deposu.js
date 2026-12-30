@@ -121,7 +121,8 @@ export function yuklemeKaydi(r) {
       puan: Number.isFinite(Number(r.puan)) && r.puan != null ? Number(r.puan) : null,
       kilit: /^\d{4}-\d{2}-\d{2}$/.test(String(r.kilit || '')) ? r.kilit : null,
       soru_yol: r.soru_yol,
-      cozum_yol: r.cozum_yol
+      cozum_yol: r.cozum_yol,
+      video_url: /^https:\/\/[^\s"'<>]+$/.test(metin(r.video_url, 300)) ? metin(r.video_url, 300) : null
     }
   };
 }

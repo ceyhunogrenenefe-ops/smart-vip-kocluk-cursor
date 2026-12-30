@@ -84,6 +84,8 @@ test('puanlama ve cevap temizliği', () => {
 test('yükleme kaydı onay durumunu dışarıdan almaz', () => {
   const r = yuklemeKaydi({ ...soru('x-010'), durum: 'onayli' });
   assert.equal(r.kayit.durum, undefined);
+  assert.equal(yuklemeKaydi({ ...soru('x-010'), video_url: 'https://youtu.be/a?t=5' }).kayit.video_url, 'https://youtu.be/a?t=5');
+  assert.equal(yuklemeKaydi({ ...soru('x-010'), video_url: 'javascript:alert(1)' }).kayit.video_url, null);
   assert.ok(yuklemeKaydi({ ...soru('x-010'), cevap: null }).hata);
   assert.ok(yuklemeKaydi({ ...soru('x-010'), soru_yol: '../gizli.png' }).hata);
 });
