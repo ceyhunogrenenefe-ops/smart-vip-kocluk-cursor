@@ -153,3 +153,27 @@ export function mesajdakiBagi(metin) {
   // Sondaki noktalama bağlantının parçası değildir
   return m[0].replace(/[.,;:!?)\]]+$/, '');
 }
+
+/** Yalnız "takip et" daveti gitmiş, PDF'in GİTMEDİĞİ aşamalar. */
+const PDF_GITMEDI = new Set(['invite_sent', 'unverified', 'unsupported']);
+/** Art arda yazılan yorumlara ikinci davet gitmesin. */
+export const DAVET_ARALIGI_MS = 60 * 60 * 1000;
+
+/**
+ * Bu kişiye yeniden mesaj gitmemeli mi?
+ *
+ * Neden (Aralık 2026): takip daveti de dm_status='sent' yazıldığı için, daveti
+ * alıp adımı tamamlamayan kişi yeni bir videoya yorum yazınca hiç mesaj
+ * almıyordu. PDF gerçekten gittiyse engellenir; yalnız davet gittiyse YENİ
+ * yorumda davet yinelenir.
+ *
+ * @param {Array<{follow_state?: string|null, created_at?: string}>} gonderilenler dm_status='sent' kayıtlar
+ * @param {{ davetDeSayilir?: boolean, simdi?: number }} [opts] davetDeSayilir:
+ *   telafi eski yorumları tarar; davet almış kişiye kendiliğinden yazmasın.
+ */
+export function tekrarGonderilmesin(gonderilenler, { davetDeSayilir = false, simdi = Date.now() } = {}) {
+  return (gonderilenler || []).some((l) => {
+    if (davetDeSayilir || !PDF_GITMEDI.has(String(l?.follow_state || ''))) return true;
+    return simdi - Date.parse(l.created_at || '') < DAVET_ARALIGI_MS;
+  });
+}
