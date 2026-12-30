@@ -37,6 +37,7 @@ export const routeLoaders = {
   'junior-vip': () => import('../handlers/junior-vip.js'),
   'ai-agents': () => import('../handlers/ai-agents.js'),
   'ai-exams': () => import('../handlers/ai-exams.js'),
+  'soru-deposu': () => import('../handlers/soru-deposu.js'),
   meetings: () => import('../handlers/meetings.js'),
   'meta/whatsapp': () => import('../handlers/meta-whatsapp.js'),
   'meta/webhook': () => import('../handlers/meta-whatsapp-webhook.js'),

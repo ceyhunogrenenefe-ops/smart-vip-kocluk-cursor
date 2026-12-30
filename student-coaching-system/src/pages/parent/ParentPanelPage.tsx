@@ -5,6 +5,7 @@ import { VELI_SIFRE_TAMAM } from '../../components/karsilama/GirisPencereleri';
 import { Link, useSearchParams } from 'react-router-dom';
 import { toast } from 'sonner';
 import {
+  BookMarked,
   CalendarDays,
   CheckCircle2,
   ClipboardList,
@@ -20,6 +21,7 @@ import {
 import { cn } from '../../lib/utils';
 import { isIosApp } from '../../lib/nativeApp';
 import { formatClassLevelLabel } from '../../types';
+import SoruDeposuPage from '../soruDeposu/SoruDeposuPage';
 import { WeekScheduleTab, WeeklyStudyTab } from './ParentWeekTabs';
 import {
   parentGetMe,
@@ -36,7 +38,7 @@ import {
   type ParentRequest
 } from '../../lib/parentPortalApi';
 
-type TabKey = 'ozet' | 'devamsizlik' | 'program' | 'calisma' | 'denemeler' | 'yazililar' | 'istek';
+type TabKey = 'ozet' | 'devamsizlik' | 'program' | 'calisma' | 'denemeler' | 'yazililar' | 'sorular' | 'istek';
 
 const TABS: { key: TabKey; label: string; icon: React.ComponentType<{ className?: string }> }[] = [
   { key: 'ozet', label: 'Özet', icon: TrendingUp },
@@ -45,6 +47,7 @@ const TABS: { key: TabKey; label: string; icon: React.ComponentType<{ className?
   { key: 'devamsizlik', label: 'Devamsızlık', icon: UserX },
   { key: 'denemeler', label: 'Denemeler', icon: ClipboardList },
   { key: 'yazililar', label: 'Yazılılar', icon: FileCheck },
+  { key: 'sorular', label: 'Soru Deposu', icon: BookMarked },
   { key: 'istek', label: 'İstek / Soru', icon: MessageSquareText }
 ];
 
@@ -787,6 +790,8 @@ export default function ParentPanelPage() {
         <WeekScheduleTab key={childId} studentId={childId} />
       ) : tab === 'calisma' && childId ? (
         <WeeklyStudyTab key={childId} studentId={childId} />
+      ) : tab === 'sorular' && childId ? (
+        <SoruDeposuPage key={childId} studentId={childId} gomulu />
       ) : loading && !overview ? (
         <div className="flex justify-center py-16">
           <Loader2 className="h-8 w-8 animate-spin text-slate-400" />

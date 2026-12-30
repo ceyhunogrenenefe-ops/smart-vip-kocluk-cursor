@@ -89,6 +89,7 @@ export default function TopBar({ onMenuClick, drawerOpen = false, hideMenuButton
       '/teacher-dashboard': 'Öğretmen Paneli',
       '/user-management': 'Kullanıcı Yönetimi',
       '/yazili-hazirlik-takip': 'Yazılı Hazırlık Takibi',
+      '/soru-deposu': 'Soru Deposu',
       '/veli-onay': 'Veli onayı & e-imza',
       '/tahsilat-muhasebe': 'Muhasebe',
       '/muhasebe': 'Muhasebe',
