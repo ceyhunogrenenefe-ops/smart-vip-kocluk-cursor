@@ -85,6 +85,7 @@ export const ROUTE_ALLOWED_ROLES = {
   '/misafir-ogrenciler': ['super_admin', 'admin', 'coach'],
   '/soru-sor': ['student'],
   '/yardim': ['student', 'teacher', 'coach', 'admin', 'super_admin'],
+  '/soru-deposu': ['super_admin', 'admin', 'teacher', 'coach', 'student'],
   '/soru-havuzu': ['super_admin', 'admin', 'teacher', 'coach'],
   '/soru-analitik': ['super_admin', 'admin', 'coach'],
   '/notifications': ['super_admin', 'admin', 'coach', 'teacher'],

@@ -177,7 +177,14 @@ export const STUDENT_PANEL_SUBMENU_ITEMS: FlatNavItem[] = [
   { path: '/student-dashboard/yazili', icon: FileCheck, label: 'Yazılılarım' },
   { path: '/student-dashboard/kitaplar', icon: BookMarked, label: 'Kitaplarım' },
   { path: '/yazili-hazirlik', icon: FileText, label: 'Yazılıya Hazırlık' },
+  { path: '/soru-deposu', icon: BookMarked, label: 'Soru Deposu' },
 ];
+
+export const NAV_SORU_DEPOSU: FlatNavItem = {
+  path: '/soru-deposu',
+  icon: BookMarked,
+  label: 'Soru Deposu'
+};
 
 export const NAV_YAZILI_HAZIRLIK: FlatNavItem = {
   path: '/yazili-hazirlik',
@@ -211,6 +218,7 @@ const DASHBOARD_ORDER = [
   '/coach-dashboard',
   '/teacher-panel',
   '/yazili-hazirlik',
+  '/soru-deposu',
   '/yazili-hazirlik-takip',
   '/video-cozum-merkezi'
 ] as const;
@@ -300,6 +308,7 @@ export const MOBILE_ACADEMIC_MATCH_PATHS = [
   '/soru-analitik',
   '/student-dashboard',
   '/yazili-hazirlik',
+  '/soru-deposu',
   '/student-analytics',
   '/exam-tracking',
   '/deneme-takvimi',
@@ -484,6 +493,7 @@ export function getFlatMenuForRoles(tags: UserRole[]): FlatNavItem[] {
     return [
       { path: '/dashboard', icon: LayoutDashboard, label: 'Ana Panel' },
       NAV_YAZILI_HAZIRLIK,
+    NAV_SORU_DEPOSU,
       NAV_YAZILI_HAZIRLIK_TAKIP,
       NAV_VIDEO_SOLUTION_CENTER,
       { path: '/weekly-planner', icon: Calendar, label: 'Haftalık plan' },
@@ -590,6 +600,7 @@ export function getFlatMenuForRoles(tags: UserRole[]): FlatNavItem[] {
   const MENU_ADMIN: FlatNavItem[] = [
     { path: '/dashboard', icon: LayoutDashboard, label: 'Ana Panel' },
     NAV_YAZILI_HAZIRLIK,
+    NAV_SORU_DEPOSU,
     NAV_YAZILI_HAZIRLIK_TAKIP,
     NAV_VIDEO_SOLUTION_CENTER,
     ...privateLiveNavForRoles(['admin']),
@@ -656,6 +667,7 @@ export function getFlatMenuForRoles(tags: UserRole[]): FlatNavItem[] {
   const MENU_TEACHER: FlatNavItem[] = [
     { path: '/teacher-panel', icon: LayoutDashboard, label: 'Öğretmen Paneli' },
     NAV_YAZILI_HAZIRLIK,
+    NAV_SORU_DEPOSU,
     NAV_VIDEO_SOLUTION_CENTER,
     NAV_TEACHER_VITRINE_PROFILE,
     NAV_TEACHER_AVAILABILITY,
@@ -682,6 +694,7 @@ export function getFlatMenuForRoles(tags: UserRole[]): FlatNavItem[] {
   const MENU_COACH: FlatNavItem[] = [
     { path: '/coach-dashboard', icon: LayoutDashboard, label: 'Koç Paneli' },
     NAV_YAZILI_HAZIRLIK,
+    NAV_SORU_DEPOSU,
     NAV_VIDEO_SOLUTION_CENTER,
     { path: '/coach-kilavuz', icon: ScrollText, label: 'Kullanım kılavuzu' },
     { path: '/class-live-lessons', icon: Calendar, label: 'Canlı Grup Dersi' },

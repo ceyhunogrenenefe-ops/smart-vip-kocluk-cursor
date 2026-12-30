@@ -103,6 +103,7 @@ import VerifyDocumentPage from './pages/VerifyDocumentPage';
 import StudentSoruSorPage from './pages/questionHelp/StudentSoruSorPage';
 import StudentHelpPage from './pages/StudentHelpPage';
 import TeacherSoruHavuzuPage from './pages/questionHelp/TeacherSoruHavuzuPage';
+import SoruDeposuPage from './pages/soruDeposu/SoruDeposuPage';
 import CoachSoruAnalitikPage from './pages/questionHelp/CoachSoruAnalitikPage';
 import NotificationsPage from './pages/NotificationsPage';
 import EventsPage from './pages/EventsPage';
@@ -976,6 +977,13 @@ function App() {
               <ProtectedRoute allowedRoles={rolesForProtectedRoute('/yardim')}>
                 <Layout>
                   <StudentHelpPage />
+                </Layout>
+              </ProtectedRoute>
+            } />
+            <Route path="/soru-deposu" element={
+              <ProtectedRoute allowedRoles={rolesForProtectedRoute('/soru-deposu')}>
+                <Layout>
+                  <SoruDeposuPage />
                 </Layout>
               </ProtectedRoute>
             } />
