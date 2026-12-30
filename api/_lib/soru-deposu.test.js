@@ -155,6 +155,21 @@ test('veli: çocuğuna test kurar, anahtarını alır; başkasına kuramaz', asy
   assert.ok((await get('u1', 'testler')).body.testler.some((x) => x.id === t.id));
 });
 
+test('karekod: videolu soruya çıkar; öğrenci bitirmeden, kimse kilit açılmadan alamaz', async () => {
+  const s = DB.soru_deposu.find((x) => x.kod === 'x-001');
+  const kilitli = DB.soru_deposu.find((x) => x.kod === 'x-005');
+  s.video_url = kilitli.video_url = 'https://youtu.be/abc?t=5';
+  for (const kim of ['u1', 'veli']) assert.equal((await cagir(kim, 'karekod', { kodlar: ['x-001'] })).status, 403, kim);
+  const k = (await cagir('hoca', 'karekod', { kodlar: ['x-001', 'x-002', 'x-005'] })).body.karekodlar;
+  assert.deepEqual(Object.keys(k), ['x-001']);
+  assert.match(k['x-001'], /^data:image\/png/);
+  const t = (await cagir('u1', 'test-olustur', { kodlar: ['x-001'] })).body.test;
+  assert.ok(!JSON.stringify((await get('u1', 'test', { id: t.id })).body).includes('youtu.be'));
+  assert.equal((await cagir('u1', 'test-bitir', { test_id: t.id, cevaplar: {} })).body.videolar['x-001'], s.video_url);
+  const v = (await cagir('veli', 'test-olustur', { kodlar: ['x-001'], student_id: 's1' })).body.test;
+  assert.ok((await cagir('veli', 'anahtar', { test_id: v.id })).body.karekodlar['x-001']);
+});
+
 test('onay ve yükleme yetkisi', async () => {
   for (const kim of ['u1', 'veli', 'koc']) assert.equal((await cagir(kim, 'onay', { kodlar: ['x-004'], durum: 'onayli' })).status, 403, kim);
   for (const kim of ['u1', 'veli', 'koc', 'hoca']) {

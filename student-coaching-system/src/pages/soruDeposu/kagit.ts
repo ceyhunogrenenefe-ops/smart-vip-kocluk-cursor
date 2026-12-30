@@ -7,6 +7,8 @@ export type KagitAyari = {
   grup?: '' | 'A' | 'B';
   boslukMm?: number;
   optik?: boolean;
+  /** Sorunun yanına çözüm videosu karekodu */
+  karekod?: boolean;
 };
 
 const kacir = (s: string) =>
@@ -26,7 +28,7 @@ const STIL = `
 .bas img{height:36px}.bas h2{margin:0;font-size:17px;color:#1F478F}.bas p{margin:0 0 0 auto;font-size:12px;white-space:nowrap}
 .sut{columns:2;column-gap:18px;column-rule:1px solid #D5DEEE}.sut.tek{columns:1}
 .sq{break-inside:avoid;display:flex;gap:5px}.sq b{color:#C9211E;padding-top:5px;min-width:20px}.sq div{flex:1;min-width:0}.sq img{width:100%;display:block}
-.bosluk{height:4.2cm}.yeni{break-before:page;padding-top:4px}.cev span{display:inline-block;width:70px;padding:3px 0}
+.bosluk{height:4.2cm}.kk{display:flex;align-items:center;justify-content:flex-end;gap:5px;font-size:9px;color:#5B6677;margin-top:3px}.sq .kk img{width:1.7cm;height:1.7cm}.yeni{break-before:page;padding-top:4px}.cev span{display:inline-block;width:70px;padding:3px 0}
 .optik{columns:4;font-size:12px}.optik div{display:flex;gap:4px;align-items:center;break-inside:avoid;margin-bottom:6px}.optik b{width:22px;text-align:right}
 .optik i{font-style:normal;width:19px;height:19px;border:1px solid #5B6677;border-radius:50%;text-align:center;line-height:17px;font-size:10px}
 @media print{@page{size:A4;margin:1.1cm}body{background:#fff}.cubuk{display:none}.sayfa{max-width:none;margin:0;padding:0}}
@@ -45,11 +47,14 @@ export function kagitYaz(
   sorular: DepoSorusu[],
   gorseller: Adresler,
   ayar: KagitAyari,
-  anahtar?: { cevaplar: Record<string, string | null | undefined>; cozumler: Adresler }
+  anahtar?: { cevaplar: Record<string, string | null | undefined>; cozumler: Adresler },
+  karekodlar: Adresler = {}
 ) {
   const sira = grupSirasi(sorular, ayar.grup);
   const ek = [ayar.sube, ayar.grup ? `${ayar.grup} grubu` : '', ayar.ogretmen].filter(Boolean).join(' · ');
   const img = (u: string | null | undefined) => (u ? `<img src="${kacir(u)}" alt="">` : '<em>Görsel açılamadı</em>');
+  const kk = (kod: string) =>
+    karekodlar[kod] ? `<div class="kk"><span>Çözüm videosu</span><img src="${kacir(karekodlar[kod] as string)}" alt=""></div>` : '';
   const bas = (t: string, ad = true) =>
     `<div class="bas"><img src="${kacir(window.location.origin)}/logo.png" alt=""><h2>${kacir(t)}</h2>${
       ad ? '<p>Adı Soyadı: .......................................</p>' : ''
@@ -61,8 +66,8 @@ export function kagitYaz(
     .map(
       (s, i) =>
         `<div class="sq" style="margin-bottom:${bosluk}mm"><b>${i + 1}.</b><div>${img(gorseller[s.kod])}${
-          s.tur === 'acik' ? '<div class="bosluk"></div>' : ''
-        }</div></div>`
+          ayar.karekod ? kk(s.kod) : ''
+        }${s.tur === 'acik' ? '<div class="bosluk"></div>' : ''}</div></div>`
     )
     .join('')}</div>`;
   if (ayar.optik && sira.some((s) => s.tur === 'kapali')) {
@@ -76,7 +81,7 @@ export function kagitYaz(
     ic += `<div class="yeni">${bas(`Cevap Anahtarı${ayar.grup ? ` · ${ayar.grup} grubu` : ''}`, false)}<p class="cev">${sira
       .map((s, i) => `<span>${i + 1}. ${kacir(anahtar.cevaplar[s.kod] || 'açık')}</span>`)
       .join('')}</p><div class="sut">${sira
-      .map((s, i) => `<div class="sq" style="margin-bottom:5mm"><b>${i + 1}.</b><div>${img(anahtar.cozumler[s.kod])}</div></div>`)
+      .map((s, i) => `<div class="sq" style="margin-bottom:5mm"><b>${i + 1}.</b><div>${img(anahtar.cozumler[s.kod])}${kk(s.kod)}</div></div>`)
       .join('')}</div></div>`;
   }
   w.document.open();

@@ -73,7 +73,7 @@ export default function TestlerSekmesi({
       const w = kagitPenceresi();
       try {
         const [d, a] = await Promise.all([depoTest(t.id), anahtarli ? depoAnahtar(t.id) : undefined]);
-        kagitYaz(w, d.sorular, d.gorseller, { baslik: t.baslik }, a);
+        kagitYaz(w, d.sorular, d.gorseller, { baslik: t.baslik }, a, a?.karekodlar);
       } catch (e) {
         w.close();
         throw e;

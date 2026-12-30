@@ -3,6 +3,7 @@ import { Loader2, Plus, X } from 'lucide-react';
 import { toast } from 'sonner';
 import {
   depoGorsel,
+  depoKarekod,
   depoOnay,
   depoPaketYukle,
   type Adresler,
@@ -17,7 +18,7 @@ const EN_FAZLA = 100;
 const tr = (a: string, b: string) => a.localeCompare(b, 'tr', { numeric: true });
 const kucuk = (s: string) => s.toLocaleLowerCase('tr');
 const DURUM_AD: Record<Durum, string> = { taslak: 'Onay bekliyor', onayli: 'Onaylı', ret: 'Geri çevrildi' };
-const BOS = { sinav: '', sinif: '', ders: '', tur: '', sekil: '', zorluk: '', durum: '' };
+const BOS = { sinav: '', sinif: '', ders: '', tur: '', sekil: '', video: '', zorluk: '', durum: '' };
 type Suzgec = typeof BOS;
 const ALANLAR: { k: 'sinav' | 'sinif' | 'ders'; ad: string }[] = [
   { k: 'sinav', ad: 'Sınav' },
@@ -70,7 +71,7 @@ export default function DepoSekmesi({
   const [adet, setAdet] = useState(10);
   const [baslik, setBaslik] = useState('Konu Testi');
   const [sinifIds, setSinifIds] = useState<string[]>([]);
-  const [ayar, setAyar] = useState<Omit<KagitAyari, 'baslik'>>({ sube: '', ogretmen: '', grup: '', boslukMm: 6, optik: false });
+  const [ayar, setAyar] = useState<Omit<KagitAyari, 'baslik'>>({ sube: '', ogretmen: '', grup: '', boslukMm: 6, optik: false, karekod: true });
   const [gorseller, setGorseller] = useState<Adresler>({});
   const [cozumler, setCozumler] = useState<Adresler>({});
   const [acikCozum, setAcikCozum] = useState<string[]>([]);
@@ -92,6 +93,7 @@ export default function DepoSekmesi({
           (atla === 'ders' || !s.ders || x.ders === s.ders) &&
           (!s.tur || x.tur === s.tur) &&
           (!s.sekil || x.sekil) &&
+          (!s.video || x.video) &&
           (!s.zorluk || x.zorluk === s.zorluk) &&
           (!s.durum || x.durum === s.durum) &&
           (atla === 'konu' || !konular.length || konular.includes(x.konu))
@@ -170,12 +172,14 @@ export default function DepoSekmesi({
       try {
         const g = await depoGorsel(sepet);
         const c = anahtarli ? await depoGorsel(sepet, true) : null;
+        const kk = personel && (anahtarli || ayar.karekod) && secili.some((x) => x.video) ? await depoKarekod(sepet) : {};
         kagitYaz(
           w,
           secili,
           g,
           { baslik: baslik.trim() || 'Konu Testi', ...ayar },
-          c ? { cevaplar: Object.fromEntries(secili.map((x) => [x.kod, x.cevap])), cozumler: c } : undefined
+          c ? { cevaplar: Object.fromEntries(secili.map((x) => [x.kod, x.cevap])), cozumler: c } : undefined,
+          kk
         );
       } catch (e) {
         w.close();
@@ -261,6 +265,10 @@ export default function DepoSekmesi({
         <label className="flex items-center gap-2 text-sm text-slate-700">
           <input type="checkbox" checked={Boolean(s.sekil)} onChange={(e) => degis('sekil', e.target.checked ? '1' : '')} />
           Yalnız şekilli ya da tablolu
+        </label>
+        <label className="flex items-center gap-2 text-sm text-slate-700">
+          <input type="checkbox" checked={Boolean(s.video)} onChange={(e) => degis('video', e.target.checked ? '1' : '')} />
+          Yalnız çözüm videosu olan
         </label>
         <div>
           <label className="block text-sm text-slate-700">
@@ -464,6 +472,11 @@ export default function DepoSekmesi({
             <label className="flex items-center gap-2 text-slate-700">
               <input type="checkbox" checked={ayar.optik} onChange={(e) => setAyar((a) => ({ ...a, optik: e.target.checked }))} /> Optik form ekle
             </label>
+            {personel ? (
+              <label className="flex items-center gap-2 text-slate-700">
+                <input type="checkbox" checked={ayar.karekod} onChange={(e) => setAyar((a) => ({ ...a, karekod: e.target.checked }))} /> Videolu sorulara çözüm karekodu ekle
+              </label>
+            ) : null}
           </div>
         </details>
         {personel && giris.siniflar.length ? (
