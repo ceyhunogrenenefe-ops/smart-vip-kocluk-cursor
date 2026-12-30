@@ -1,5 +1,5 @@
 import React, { useState } from 'react';
-import { ArrowLeft } from 'lucide-react';
+import { ArrowLeft, PlayCircle } from 'lucide-react';
 import { toast } from 'sonner';
 import { depoOzPuan, type KonuSatiri, type OzPuan, type SonucDetay } from '../../lib/soruDeposuApi';
 
@@ -181,6 +181,11 @@ export default function SonucGorunumu({
               </>
             )}
             <img src={ilk.cozumler[s.kod] || ''} alt={`${i + 1}. sorunun çözümü`} loading="lazy" className="mx-auto mt-3 w-full max-w-2xl border-t border-dashed border-slate-300 pt-3" />
+            {ilk.videolar?.[s.kod] ? (
+              <a href={ilk.videolar[s.kod]} target="_blank" rel="noreferrer" className="mt-3 inline-flex items-center gap-2 rounded-lg border border-[#173b70] px-4 py-2 text-sm font-semibold text-[#173b70]">
+                <PlayCircle className="h-4 w-4" /> Çözüm videosunu izle
+              </a>
+            ) : null}
           </section>
         );
       })}

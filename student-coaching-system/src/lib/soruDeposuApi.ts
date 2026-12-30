@@ -13,6 +13,8 @@ export type DepoSorusu = {
   tur: 'kapali' | 'acik';
   sekil: boolean;
   zorluk: string | null;
+  /** Çözüm videosu var mı */
+  video?: boolean;
   secenekler: string[];
   /** Yalnız öğretmen tarafında ve bitmiş testte gelir */
   cevap?: string | null;
@@ -79,6 +81,7 @@ export type SonucDetay = {
   sorular: DepoSorusu[];
   gorseller: Adresler;
   cozumler: Adresler;
+  videolar?: Record<string, string>;
   kaydedildi?: boolean;
 };
 
@@ -116,7 +119,9 @@ export const depoTestBitir = (test_id: string, cevaplar: Record<string, string>,
 export const depoOzPuan = (sonuc_id: string, oz_puan: Record<string, OzPuan>) =>
   gonder<{ sonuc: SonucDetay['sonuc'] }>('oz-puan', { sonuc_id, oz_puan }).then((r) => r.sonuc);
 export const depoAnahtar = (test_id: string) =>
-  gonder<{ cevaplar: Record<string, string | null>; cozumler: Adresler }>('anahtar', { test_id });
+  gonder<{ cevaplar: Record<string, string | null>; cozumler: Adresler; karekodlar?: Adresler }>('anahtar', { test_id });
+export const depoKarekod = (kodlar: string[]) =>
+  gonder<{ karekodlar: Adresler }>('karekod', { kodlar }).then((r) => r.karekodlar);
 export const depoOnay = (kodlar: string[], durum: Durum) =>
   gonder<{ guncellenen: string[] }>('onay', { kodlar, durum });
 

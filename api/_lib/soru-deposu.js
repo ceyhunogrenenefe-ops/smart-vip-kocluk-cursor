@@ -10,6 +10,11 @@ export function bugunIstanbul(d = new Date()) {
   return new Intl.DateTimeFormat('en-CA', { timeZone: 'Europe/Istanbul' }).format(d);
 }
 
+/** Kilit tarihi gelmemiş sorunun videosu da paylaşılmaz. */
+export function videoAdresi(soru, bugun = bugunIstanbul()) {
+  return soru.video_url && (!soru.kilit || String(soru.kilit).slice(0, 10) <= bugun) ? soru.video_url : null;
+}
+
 /** Öğrenci ve veli yalnız öğretmen onayından geçmiş, kilidi açılmış soruyu görür. */
 export function ogrenciyeAcik(soru, bugun = bugunIstanbul()) {
   return soru.durum === 'onayli' && (!soru.kilit || String(soru.kilit).slice(0, 10) <= bugun);
@@ -31,6 +36,7 @@ export function listeKaydi(s, personel) {
     tur: s.tur,
     sekil: s.sekil,
     zorluk: s.zorluk || null,
+    video: Boolean(videoAdresi(s)),
     secenekler: s.tur === 'kapali' ? secenekler(s) : []
   };
   if (personel) Object.assign(o, { cevap: s.cevap || null, durum: s.durum, kilit: s.kilit || null });
@@ -115,7 +121,8 @@ export function yuklemeKaydi(r) {
       puan: Number.isFinite(Number(r.puan)) && r.puan != null ? Number(r.puan) : null,
       kilit: /^\d{4}-\d{2}-\d{2}$/.test(String(r.kilit || '')) ? r.kilit : null,
       soru_yol: r.soru_yol,
-      cozum_yol: r.cozum_yol
+      cozum_yol: r.cozum_yol,
+      video_url: /^https:\/\/[^\s"'<>]+$/.test(metin(r.video_url, 300)) ? metin(r.video_url, 300) : null
     }
   };
 }

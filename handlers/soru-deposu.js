@@ -11,6 +11,7 @@
  * POST { op:'test-bitir', test_id, cevaplar, sure_sn }
  * POST { op:'oz-puan', sonuc_id, oz_puan }   → açık uçluyu öğrencinin kendisi işaretlemesi
  * POST { op:'anahtar', test_id }             → kâğıt için cevap + çözüm (öğretmen; veli yalnız kendi testi)
+ * POST { op:'karekod', kodlar }              → öğretmen: çözüm videosu olan soruların karekodu
  * POST { op:'onay', kodlar, durum }          → öğretmen onayı
  * POST { op:'yukleme-url', yollar } / { op:'kaydet', kayitlar } → yönetici: toplu yükleme
  *
@@ -24,6 +25,7 @@ import { supabaseAdmin } from '../api/_lib/supabase-admin.js';
 import { errorMessage } from '../api/_lib/error-msg.js';
 import { getTeacherPanelClassIds } from '../api/_lib/teacher-class-scope.js';
 import { loadParentContext } from '../api/_lib/parent-portal-store.js';
+import { videoSolutionQrDataUrl } from '../api/_lib/video-solution-qr.js';
 import {
   DEPO_KURUM_ID,
   DURUMLAR,
@@ -35,6 +37,7 @@ import {
   ogrenciyeAcik,
   ozPuanTemizle,
   puanla,
+  videoAdresi,
   yuklemeKaydi
 } from '../api/_lib/soru-deposu.js';
 
@@ -118,6 +121,12 @@ async function gorselAdresleri(sorular, alan) {
   );
   const yol = new Map((data || []).map((d) => [d.path, d.signedUrl]));
   return Object.fromEntries(sorular.map((s) => [s.kod, yol.get(s[alan]) || null]));
+}
+
+/** kod → çözüm videosunu açan karekod (yalnız videosu olan sorular). */
+async function karekodlar(sorular) {
+  const videolu = sorular.filter((s) => videoAdresi(s));
+  return Object.fromEntries(await Promise.all(videolu.map(async (s) => [s.kod, await videoSolutionQrDataUrl(videoAdresi(s))])));
 }
 
 async function gorunurSiniflar(k) {
@@ -323,7 +332,8 @@ async function sonucPaketi(sorular, test, satir) {
     sonuc: { ...sonucOzeti(satir), cevaplar: satir.cevaplar || {}, oz_puan: satir.oz_puan || {} },
     sorular: sorular.map((s) => ({ ...listeKaydi(s, false), cevap: s.cevap || null })),
     gorseller,
-    cozumler
+    cozumler,
+    videolar: Object.fromEntries(sorular.filter((s) => videoAdresi(s)).map((s) => [s.kod, videoAdresi(s)]))
   };
 }
 
@@ -402,7 +412,8 @@ async function anahtar(k, b) {
   const sorular = await sorulariGetir(test.kodlar || [], k);
   return {
     cevaplar: Object.fromEntries(sorular.map((s) => [s.kod, s.cevap || null])),
-    cozumler: await gorselAdresleri(sorular, 'cozum_yol')
+    cozumler: await gorselAdresleri(sorular, 'cozum_yol'),
+    karekodlar: await karekodlar(sorular)
   };
 }
 
@@ -468,8 +479,15 @@ async function gorsel(k, b) {
   return { adresler: await gorselAdresleri(sorular, b.cozum ? 'cozum_yol' : 'soru_yol') };
 }
 
+/** Karekod çözümü açar: öğrenci test bitmeden alamaz, veli yalnız kendi testinin anahtarında görür. */
+async function karekod(k, b) {
+  if (k.tip !== 'personel') throw hata(403, 'forbidden');
+  return { karekodlar: await karekodlar(await sorulariGetir(kodListesi(b.kodlar).slice(0, EN_FAZLA_SORU), k)) };
+}
+
 const POSTLAR = {
   gorsel,
+  karekod,
   'test-olustur': testOlustur,
   'test-bitir': testBitir,
   'oz-puan': ozPuanYaz,
