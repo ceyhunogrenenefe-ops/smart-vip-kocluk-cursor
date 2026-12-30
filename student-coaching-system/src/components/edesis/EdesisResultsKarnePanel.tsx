@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useState } from 'react';
+import { useCallback, useEffect, useRef, useState } from 'react';
 import {
   Brain,
   ChevronDown,
@@ -94,11 +94,21 @@ export default function EdesisResultsKarnePanel({
     };
   }, []);
 
+  const resultsSeq = useRef(0);
+  useEffect(
+    () => () => {
+      // Panel kapandı ya da öğrenci değişti (key): yoldaki yanıtlar yok sayılır.
+      resultsSeq.current += 1;
+    },
+    []
+  );
+
   const loadResults = useCallback(async () => {
     if (!platformStudentId && !selectedEdesisId) {
       toast.error('Öğrenci seçin');
       return;
     }
+    const seq = ++resultsSeq.current;
     setResultsLoading(true);
     setResultExams([]);
     try {
@@ -106,6 +116,7 @@ export default function EdesisResultsKarnePanel({
         edesisStudentId: selectedEdesisId || undefined,
         studentId: platformStudentId || undefined
       });
+      if (seq !== resultsSeq.current) return;
       setResultExams(r.exams || []);
       if (r.edesisStudentId) setSelectedEdesisId(r.edesisStudentId);
       if (r.platformStudentName) setResolvedName(r.platformStudentName);
@@ -119,9 +130,10 @@ export default function EdesisResultsKarnePanel({
         toast.info('Bu öğrenci için sonuç bulunamadı');
       }
     } catch (e) {
+      if (seq !== resultsSeq.current) return;
       toast.error(e instanceof Error ? e.message : 'Sonuçlar alınamadı');
     } finally {
-      setResultsLoading(false);
+      if (seq === resultsSeq.current) setResultsLoading(false);
     }
   }, [platformStudentId, selectedEdesisId]);
 

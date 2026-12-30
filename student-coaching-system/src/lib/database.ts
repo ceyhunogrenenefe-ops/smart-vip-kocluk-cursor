@@ -927,6 +927,17 @@ class DatabaseService {
     return data as ReadingLogRow;
   }
 
+  /** Yalnız sunucuda yoksa ekler; var olan satıra dokunmaz (bekleme listesi gönderimi). */
+  async insertReadingLogIfMissing(log: ReadingLog, institutionId: string | null): Promise<void> {
+    const { error } = await supabase
+      .from('reading_logs')
+      .upsert(readingLogToUpsertRow(log, institutionId), { onConflict: 'id', ignoreDuplicates: true });
+    if (error) {
+      console.error('insertReadingLogIfMissing:', error);
+      throw error;
+    }
+  }
+
   async deleteReadingLogById(id: string): Promise<void> {
     const { error } = await supabase.from('reading_logs').delete().eq('id', id);
     if (error) throw new Error(error.message);
@@ -965,6 +976,24 @@ class DatabaseService {
     );
     if (error) {
       console.error('upsertAiCoachSuggestion:', error);
+      throw error;
+    }
+  }
+
+  /** Yalnız sunucuda yoksa ekler; var olan satıra dokunmaz (bekleme listesi gönderimi). */
+  async insertAiCoachSuggestionIfMissing(s: AICoachSuggestion, institutionId: string | null): Promise<void> {
+    const { error } = await supabase.from('ai_coach_suggestions').upsert(
+      {
+        id: s.id,
+        student_id: s.studentId,
+        institution_id: institutionId,
+        payload: aiSuggestionToPayload(s),
+        created_at: s.createdAt
+      },
+      { onConflict: 'id', ignoreDuplicates: true }
+    );
+    if (error) {
+      console.error('insertAiCoachSuggestionIfMissing:', error);
       throw error;
     }
   }

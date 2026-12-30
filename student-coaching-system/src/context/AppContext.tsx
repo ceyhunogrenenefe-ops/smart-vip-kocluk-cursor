@@ -45,6 +45,7 @@ import {
   readPendingExams,
   removePendingExam
 } from '../lib/pendingExamResults';
+import { appendMissing, createPendingStore } from '../lib/pendingRecords';
 import { aiSuggestionFromRow, examResultFromRow, readingLogFromRow, type ExamResultRow } from '../lib/appSyncMappers';
 import {
   pickInstitutionForActor,
@@ -88,6 +89,10 @@ export type StudentProfileUpdate = Omit<Partial<Student>, 'coachId' | 'school'> 
 export const APP_SHELL_FAST_MARKER = 'app-shell-fast-2026-08-28';
 
 // LocalStorage anahtarları
+/** Sunucuya yazılamamış okuma kayıtları / AI önerileri (bkz. lib/pendingRecords). */
+const pendingReadingLogs = createPendingStore<ReadingLog>('coaching_reading_logs_pending');
+const pendingAiSuggestions = createPendingStore<AICoachSuggestion>('coaching_ai_suggestions_pending');
+
 const STORAGE_KEYS = {
   students: 'coaching_students',
   coaches: 'coaching_coaches',
@@ -877,6 +882,42 @@ export function AppProvider({ children }: { children: ReactNode }) {
           void (async () => {
             const fromLocal = loadFromStorage<TopicProgress[]>(STORAGE_KEYS.topicProgress, []);
             const localScoped = fromLocal.filter((p) => sidList.includes(p.studentId));
+
+            // Yalnız gönderilememiş kayıtlar; bütün liste geri yazılırsa silinen/düzeltilenler geri gelir.
+            const inScope = (r: { studentId: string }) => studentIdScope.has(r.studentId);
+            const instOf = (r: { studentId: string }) =>
+              loadedStudents.find((s) => s.id === r.studentId)?.institutionId ?? null;
+
+            const sentExams = await flushPendingExams({
+              canSend: inScope,
+              isStale: stale,
+              insertIfMissing: (e) => db.insertExamResultIfMissing(e, instOf(e))
+            });
+            if (stale()) return;
+            setExamResults((prev) =>
+              appendMissing(prev, [...sentExams, ...readPendingExams().filter(inScope)])
+            );
+
+            const sentLogs = await pendingReadingLogs.flush({
+              canSend: inScope,
+              isStale: stale,
+              insertIfMissing: (l) => db.insertReadingLogIfMissing(l, instOf(l))
+            });
+            if (stale()) return;
+            setReadingLogs((prev) =>
+              appendMissing(prev, [...sentLogs, ...pendingReadingLogs.read().filter(inScope)])
+            );
+
+            const sentSuggestions = await pendingAiSuggestions.flush({
+              canSend: inScope,
+              isStale: stale,
+              insertIfMissing: (s) => db.insertAiCoachSuggestionIfMissing(s, instOf(s))
+            });
+            if (stale()) return;
+            setAISuggestions((prev) =>
+              appendMissing(prev, [...sentSuggestions, ...pendingAiSuggestions.read().filter(inScope)])
+            );
+
             for (const p of localScoped) {
               try {
                 const topic_id = await stableTopicProgressTopicId(p.studentId, p.subject, p.topic);
@@ -898,46 +939,6 @@ export function AppProvider({ children }: { children: ReactNode }) {
               }
             }
 
-            // Yalnız gönderilememiş sonuçlar; bütün liste geri yazılırsa silinen/düzeltilen sonuçlar geri gelir.
-            const inScope = (e: ExamResult) => studentIdScope.has(e.studentId);
-            const sentExams = await flushPendingExams({
-              canSend: inScope,
-              isStale: stale,
-              insertIfMissing: (e) =>
-                db.insertExamResultIfMissing(
-                  e,
-                  loadedStudents.find((s) => s.id === e.studentId)?.institutionId ?? null
-                )
-            });
-            const localOnly = [...sentExams, ...readPendingExams().filter(inScope)];
-            if (localOnly.length && !stale()) {
-              setExamResults((prev) => {
-                const known = new Set(prev.map((e) => e.id));
-                return [...prev, ...localOnly.filter((e) => !known.has(e.id))];
-              });
-            }
-
-            const localLogs = loadFromStorage<ReadingLog[]>(STORAGE_KEYS.readingLogs, []);
-            for (const l of localLogs) {
-              if (!studentIdScope.has(l.studentId)) continue;
-              try {
-                const inst = loadedStudents.find((s) => s.id === l.studentId)?.institutionId ?? null;
-                await db.upsertReadingLogFromApp(l, inst);
-              } catch (migL) {
-                console.warn('[AppContext] reading_logs yerel migrate edilemedi:', migL);
-              }
-            }
-
-            const localSug = loadFromStorage<AICoachSuggestion[]>(STORAGE_KEYS.aiSuggestions, []);
-            for (const s of localSug) {
-              if (!studentIdScope.has(s.studentId)) continue;
-              try {
-                const inst = loadedStudents.find((x) => x.id === s.studentId)?.institutionId ?? null;
-                await db.upsertAiCoachSuggestion(s, inst);
-              } catch (migS) {
-                console.warn('[AppContext] ai_coach_suggestions yerel migrate edilemedi:', migS);
-              }
-            }
           })();
         }
 
@@ -1040,25 +1041,19 @@ export function AppProvider({ children }: { children: ReactNode }) {
   }, [topicProgress]);
 
   useEffect(() => {
-    // Eski sürümün tuttuğu tam kopya artık kullanılmıyor (bkz. lib/pendingExamResults).
+    // Eski sürümün tuttuğu tam kopyalar artık kullanılmıyor (bkz. lib/pendingRecords).
     try {
       localStorage.removeItem(STORAGE_KEYS.examResults);
+      localStorage.removeItem(STORAGE_KEYS.aiSuggestions);
+      localStorage.removeItem(STORAGE_KEYS.readingLogs);
     } catch {
       /* depolama kapalı */
     }
   }, []);
 
   useEffect(() => {
-    saveToStorage(STORAGE_KEYS.aiSuggestions, aiSuggestions);
-  }, [aiSuggestions]);
-
-  useEffect(() => {
     saveToStorage(STORAGE_KEYS.books, books);
   }, [books]);
-
-  useEffect(() => {
-    saveToStorage(STORAGE_KEYS.readingLogs, readingLogs);
-  }, [readingLogs]);
 
   // Öğrenci işlemleri - Supabase database
   const addStudent = async (student: Student) => {
@@ -2084,13 +2079,17 @@ export function AppProvider({ children }: { children: ReactNode }) {
       return [...prev, suggestion];
     });
     if (skip) return;
-    if (!getAuthToken() || !isSupabaseReady) return;
+    if (!getAuthToken() || !isSupabaseReady) {
+      pendingAiSuggestions.add(suggestion);
+      return;
+    }
     const inst =
       studentsRef.current.find((s) => s.id === suggestion.studentId)?.institutionId ?? activeInstitutionId ?? null;
     try {
       await db.upsertAiCoachSuggestion(suggestion, inst);
     } catch (e) {
       console.warn('[AppContext] addAISuggestion DB:', e);
+      pendingAiSuggestions.add(suggestion);
     }
   };
 
@@ -2099,6 +2098,7 @@ export function AppProvider({ children }: { children: ReactNode }) {
     if (!cur) return;
     const merged: AICoachSuggestion = { ...cur, isRead: true };
     setAISuggestions((prev) => prev.map((s) => (s.id === id ? merged : s)));
+    pendingAiSuggestions.patch(id, merged);
     if (!getAuthToken() || !isSupabaseReady) return;
     try {
       await db.updateAiCoachSuggestionPayload(id, merged);
@@ -2125,6 +2125,7 @@ export function AppProvider({ children }: { children: ReactNode }) {
         : {})
     };
     setAISuggestions((prev) => prev.map((s) => (s.id === id ? merged : s)));
+    pendingAiSuggestions.patch(id, merged);
     if (!getAuthToken() || !isSupabaseReady) return;
     try {
       await db.updateAiCoachSuggestionPayload(id, merged);
@@ -2136,6 +2137,7 @@ export function AppProvider({ children }: { children: ReactNode }) {
 
   const deleteAISuggestion = async (id: string) => {
     setAISuggestions((prev) => prev.filter((s) => s.id !== id));
+    pendingAiSuggestions.remove(id);
     if (!getAuthToken() || !isSupabaseReady) return;
     try {
       await db.deleteAiCoachSuggestion(id);
@@ -2347,6 +2349,7 @@ export function AppProvider({ children }: { children: ReactNode }) {
   // Okuma kaydı işlemleri — `reading_logs`
   const addReadingLog = async (log: ReadingLog) => {
     if (!getAuthToken() || !isSupabaseReady) {
+      pendingReadingLogs.add(log);
       setReadingLogs((prev) => [...prev, log]);
       return;
     }
@@ -2364,6 +2367,7 @@ export function AppProvider({ children }: { children: ReactNode }) {
       });
     } catch (e) {
       console.warn('[AppContext] addReadingLog DB:', e);
+      pendingReadingLogs.add(log);
       setReadingLogs((prev) => [...prev, log]);
     }
   };
@@ -2373,11 +2377,13 @@ export function AppProvider({ children }: { children: ReactNode }) {
     if (!cur) return;
     const merged: ReadingLog = { ...cur, ...updatedLog };
     setReadingLogs((prev) => prev.map((l) => (l.id === id ? merged : l)));
+    pendingReadingLogs.patch(id, merged);
     if (!getAuthToken() || !isSupabaseReady) return;
     const inst =
       studentsRef.current.find((s) => s.id === merged.studentId)?.institutionId ?? activeInstitutionId ?? null;
     try {
       await db.upsertReadingLogFromApp(merged, inst);
+      pendingReadingLogs.remove(id);
     } catch (e) {
       console.warn('[AppContext] updateReadingLog DB:', e);
     }
@@ -2385,6 +2391,7 @@ export function AppProvider({ children }: { children: ReactNode }) {
 
   const deleteReadingLog = async (id: string) => {
     setReadingLogs((prev) => prev.filter((l) => l.id !== id));
+    pendingReadingLogs.remove(id);
     if (!getAuthToken() || !isSupabaseReady) return;
     try {
       await db.deleteReadingLogById(id);
