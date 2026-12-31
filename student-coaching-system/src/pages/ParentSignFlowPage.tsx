@@ -76,6 +76,8 @@ import {
   type OdemeSekli
 } from '../lib/odemeSekli';
 import { downloadParentSignContractPdf } from '../lib/parentSignPdfDownload';
+import { faturaDurumu, listSozlesmeFaturalari, type SozlesmeFatura } from '../lib/sozlesmeFaturaApi';
+import SozlesmeFaturaModal, { FaturaEtiketi } from '../components/muhasebe/SozlesmeFaturaModal';
 import {
   Copy,
   Loader2,
@@ -558,6 +560,15 @@ export default function ParentSignFlowPage() {
   const [filtreSube, setFiltreSube] = useState('');
   const [filtreDurum, setFiltreDurum] = useState('');
   const [filtreArama, setFiltreArama] = useState('');
+  const [filtreFatura, setFiltreFatura] = useState('');
+  /** null: yüklenmedi / yetki yok — etiket ve filtre gösterilmez ("kesilmedi" sanılmasın). */
+  const [faturalar, setFaturalar] = useState<SozlesmeFatura[] | null>(null);
+  const [faturaRow, setFaturaRow] = useState<ParentSignContractRow | null>(null);
+  const faturaMap = useMemo(() => {
+    const m = new Map<string, SozlesmeFatura[]>();
+    for (const f of faturalar || []) m.set(f.contract_id, [...(m.get(f.contract_id) || []), f]);
+    return m;
+  }, [faturalar]);
   /** Grup sınıfları — şube listesi bu kayıtlardan ve öğrenci şubelerinden gelir. */
   const [sinifKayitlari, setSinifKayitlari] = useState<SinifSubeKaydi[]>([]);
   const [sinifKayitlariHazir, setSinifKayitlariHazir] = useState(false);
@@ -618,6 +629,11 @@ export default function ParentSignFlowPage() {
       if (filtreSinif && sinifAnahtari(r.sinif) !== filtreSinif) return false;
       if (filtreSube && kayitSubesi(r, students, sinifKayitlari) !== filtreSube) return false;
       if (filtreDurum && String(r.status || '') !== filtreDurum) return false;
+      if (filtreFatura) {
+        if (!parentContractRowSigned(r)) return false;
+        const kesildi = faturaDurumu(r, faturaMap.get(r.id) || []) === 'kesildi';
+        if (kesildi !== (filtreFatura === 'kesildi')) return false;
+      }
       if (!ara) return true;
       const alanlar = [
         r.ogrenci_ad,
@@ -630,9 +646,9 @@ export default function ParentSignFlowPage() {
       ];
       return alanlar.some((x) => aramaNormal(x).includes(ara));
     });
-  }, [rows, filtreSinif, filtreSube, filtreDurum, filtreArama, students, sinifKayitlari]);
+  }, [rows, filtreSinif, filtreSube, filtreDurum, filtreArama, filtreFatura, faturaMap, students, sinifKayitlari]);
 
-  const filtreAktif = Boolean(filtreSinif || filtreSube || filtreDurum || filtreArama.trim());
+  const filtreAktif = Boolean(filtreSinif || filtreSube || filtreDurum || filtreFatura || filtreArama.trim());
   const [presets, setPresets] = useState<ParentSignClassPresetRow[]>([]);
   const [loading, setLoading] = useState(false);
   const [loadingPresets, setLoadingPresets] = useState(false);
@@ -833,7 +849,13 @@ export default function ParentSignFlowPage() {
     } finally {
       if (!opts?.silent) setLoading(false);
     }
-  }, []);
+    if (!isInstitutionAdmin) return;
+    try {
+      setFaturalar(await listSozlesmeFaturalari());
+    } catch (e) {
+      if (!opts?.silent) setMsg(`Fatura bilgileri yüklenemedi: ${e instanceof Error ? e.message : ''}`);
+    }
+  }, [isInstitutionAdmin]);
 
   const loadPresets = useCallback(async () => {
     if (!effectiveInstitutionId) {
@@ -2684,7 +2706,7 @@ export default function ParentSignFlowPage() {
               Yenile
             </button>
           </div>
-          <div className="mb-3 grid gap-2 sm:grid-cols-2 lg:grid-cols-[minmax(0,1fr)_auto_auto_auto_auto]" data-test="veli-filtreleri">
+          <div className="mb-3 grid gap-2 sm:grid-cols-2 lg:grid-cols-[minmax(0,1fr)_auto_auto_auto_auto_auto]" data-test="veli-filtreleri">
             <input
               value={filtreArama}
               onChange={(e) => setFiltreArama(e.target.value)}
@@ -2726,9 +2748,22 @@ export default function ParentSignFlowPage() {
               <option value="signed">İmzalandı</option>
               <option value="draft">İmza bekliyor</option>
             </select>
+            {faturalar ? (
+              <select
+                value={filtreFatura}
+                onChange={(e) => setFiltreFatura(e.target.value)}
+                className="rounded-lg border border-slate-300 px-2 py-2 text-sm dark:border-slate-600 dark:bg-slate-900"
+                data-test="veli-fatura-filtresi"
+                aria-label="Fatura"
+              >
+                <option value="">Tüm faturalar</option>
+                <option value="kesilmedi">Faturası kesilmeyenler</option>
+                <option value="kesildi">Faturası kesilenler</option>
+              </select>
+            ) : null}
             <button
               type="button"
-              onClick={() => { setFiltreArama(''); setFiltreSinif(''); setFiltreSube(''); setFiltreDurum(''); }}
+              onClick={() => { setFiltreArama(''); setFiltreSinif(''); setFiltreSube(''); setFiltreDurum(''); setFiltreFatura(''); }}
               disabled={!filtreAktif}
               className="rounded-lg border border-slate-300 px-3 py-2 text-sm text-slate-600 disabled:opacity-40 dark:border-slate-600"
             >
@@ -2758,9 +2793,10 @@ export default function ParentSignFlowPage() {
                 key={r.id}
                 className="rounded-xl border border-slate-100 bg-slate-50/80 text-sm dark:border-slate-700 dark:bg-slate-800/50 overflow-hidden"
               >
+                <div className="flex items-center">
                 <button
                   type="button"
-                  className="w-full flex items-center justify-between gap-3 p-4 text-left hover:bg-slate-100/80 dark:hover:bg-slate-800/80"
+                  className="min-w-0 flex-1 flex items-center justify-between gap-3 p-4 text-left hover:bg-slate-100/80 dark:hover:bg-slate-800/80"
                   onClick={() => setExpandedKayitId(expanded ? null : r.id)}
                 >
                   <div className="min-w-0 flex-1">
@@ -2787,6 +2823,12 @@ export default function ParentSignFlowPage() {
                     )}
                   </div>
                 </button>
+                {faturalar && parentContractRowSigned(r) ? (
+                  <div className="shrink-0 pr-3">
+                    <FaturaEtiketi durum={faturaDurumu(r, faturaMap.get(r.id) || [])} onClick={() => setFaturaRow(r)} />
+                  </div>
+                ) : null}
+                </div>
                 {expanded ? (
                 <div className="px-4 pb-4 border-t border-slate-200/80 dark:border-slate-700">
                 <div className="flex flex-wrap items-start justify-between gap-2 pt-3">
@@ -3263,6 +3305,16 @@ export default function ParentSignFlowPage() {
           </ul>
         </section>
       </div>
+
+      {faturaRow ? (
+        <SozlesmeFaturaModal
+          row={faturaRow}
+          faturalar={faturaMap.get(faturaRow.id) || []}
+          onEklendi={(f) => setFaturalar((p) => [f, ...(p || [])])}
+          onSilindi={(id) => setFaturalar((p) => (p || []).filter((x) => x.id !== id))}
+          onKapat={() => setFaturaRow(null)}
+        />
+      ) : null}
 
       {odemeModali ? (
         <div
