@@ -115,6 +115,7 @@ export const routeLoaders = {
   'parent-sign-class-presets': () => import('../handlers/parent-sign-class-presets.js'),
   'parent-sign-legal': () => import('../handlers/parent-sign-legal.js'),
   'parent-sign-invoices': () => import('../handlers/parent-sign-invoices.js'),
+  'monthly-invoices': () => import('../handlers/monthly-invoices.js'),
   'veli-imza-preview': () => import('../handlers/veli-imza-preview.js'),
   'institutions-list': () => import('../handlers/institutions-list.js'),
   institutions: () => import('../handlers/institutions.js'),

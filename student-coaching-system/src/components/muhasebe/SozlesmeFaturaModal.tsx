@@ -10,31 +10,38 @@ import {
 } from '../../lib/sozlesmeFaturaApi';
 import { todayYmdLocal } from '../../lib/taksitMuhasebe';
 
-const ETIKET: Record<FaturaDurumu, { ad: string; cls: string }> = {
+export const FATURA_ETIKET: Record<FaturaDurumu, { ad: string; cls: string }> = {
   kesilmedi: { ad: 'Fatura kesilmedi', cls: 'border-red-200 bg-red-50 text-red-800' },
   kismen: { ad: 'Kısmen kesildi', cls: 'border-amber-300 bg-amber-50 text-amber-900' },
   kesildi: { ad: 'Fatura kesildi', cls: 'border-emerald-300 bg-emerald-50 text-emerald-800' }
 };
 
-export function FaturaEtiketi({ durum, onClick }: { durum: FaturaDurumu; onClick: () => void }) {
+type EtiketProps = { durum: FaturaDurumu; row: ParentSignContractRow; faturalar: SozlesmeFatura[]; onClick: () => void };
+
+export function FaturaEtiketi({ durum, row, faturalar, onClick }: EtiketProps) {
   return (
     <button
       type="button"
       onClick={onClick}
       title="Fatura bilgilerini aç"
       data-test="fatura-etiketi"
-      className={`shrink-0 rounded-full border px-2.5 py-1 text-[11px] font-semibold hover:brightness-95 ${ETIKET[durum].cls}`}
+      className={`shrink-0 rounded-full border px-2.5 py-1 text-[11px] font-semibold hover:brightness-95 ${FATURA_ETIKET[durum].cls}`}
     >
-      {ETIKET[durum].ad}
+      {FATURA_ETIKET[durum].ad}
+      {faturalar.length ? (
+        <span className="block font-normal">
+          {tl(faturaToplami(faturalar))} / {formatUcretWithCurrency(row.ucret, row.para_birimi)}
+        </span>
+      ) : null}
     </button>
   );
 }
 
-const tl = (n: number) => `${n.toLocaleString('tr-TR', { maximumFractionDigits: 2 })} TL`;
-const tarihTr = (ymd: string) => ymd.slice(0, 10).split('-').reverse().join('.');
+export const tl = (n: number) => `${n.toLocaleString('tr-TR', { maximumFractionDigits: 2 })} TL`;
+export const tarihTr = (ymd: string) => ymd.slice(0, 10).split('-').reverse().join('.');
 
 /** "50.000", "50.000,50", "50000.5" → sayı */
-function tutarOku(raw: string): number {
+export function tutarOku(raw: string): number {
   const s = raw.replace(/\s|TL/gi, '');
   if (s.includes(',')) return Number(s.replace(/\./g, '').replace(',', '.'));
   return Number(/^\d{1,3}(\.\d{3})+$/.test(s) ? s.replace(/\./g, '') : s);
