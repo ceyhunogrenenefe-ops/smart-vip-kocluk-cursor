@@ -268,6 +268,14 @@ function SSSMaddesi({ q, a }: { q: string; a: string }) {
  * paketleri görüyor; girişe buradan "Giriş Yap" ile geçiyor. Giriş akışına
  * dokunulmadı — öğrenci yine e-posta ve şifresiyle /login üzerinden giriyor.
  */
+const ORNEK_DERS_VIDEOLARI = [
+  {
+    youtubeId: 'sJDOHjdSNlw',
+    ad: 'LGS derslerimizden görüntüler',
+    not: '8. sınıf matematik, fen bilimleri ve Türkçe canlı derslerinden kısa anlar'
+  }
+];
+
 export default function Landing() {
   const [menuOpen, setMenuOpen] = useState(false);
   const [seviyeId, setSeviyeId] = useState<string>('lgs');
@@ -587,6 +595,32 @@ export default function Landing() {
           <p className="mx-auto mt-2 max-w-2xl text-center text-sm text-slate-600 sm:text-base">
             Kurumumuzu, çalışma düzenimizi ve panelin kullanımını anlatan videolar.
           </p>
+
+          {/* Örnek ders videoları: sınıf sınıf "derslerimizden görüntüler" (dikey, 9:16) */}
+          <h3 className="mt-10 text-center text-lg font-bold text-slate-900 sm:text-xl">
+            Örnek ders videoları
+          </h3>
+          <div className="mt-5 flex flex-wrap justify-center gap-4">
+            {ORNEK_DERS_VIDEOLARI.map((v) => (
+              <div
+                key={v.youtubeId}
+                className="w-full max-w-[280px] overflow-hidden rounded-2xl border border-slate-200 bg-white"
+              >
+                <iframe
+                  className="block aspect-[9/16] w-full bg-slate-900"
+                  src={`https://www.youtube-nocookie.com/embed/${v.youtubeId}?rel=0&playsinline=1`}
+                  title={v.ad}
+                  loading="lazy"
+                  allow="encrypted-media; picture-in-picture; fullscreen"
+                  allowFullScreen
+                />
+                <div className="p-4">
+                  <p className="text-sm font-bold text-slate-900">{v.ad}</p>
+                  <p className="mt-0.5 text-xs text-slate-500">{v.not}</p>
+                </div>
+              </div>
+            ))}
+          </div>
 
           {/*
             Yer tutucu: video bağlantıları geldiğinde her kartın içine gömülecek.
