@@ -503,24 +503,47 @@ export function resolveBulkSegment(segmentId) {
   return CRM_OPS_SEGMENTS.find((s) => s.id === segmentId) || null;
 }
 
+const SEGMENT_PAGE = 1000;
+const SEGMENT_MAX = 20000;
+
+/**
+ * Supabase tek istekte en fazla 1000 satır döndürür; .limit(5000) bunu aşmaz.
+ * Eski adaylar toplu mesaj listesinden sessizce düşüyordu; hepsi sayfa sayfa okunur.
+ */
+async function loadSegmentLeadRows(makeQuery) {
+  const rows = [];
+  for (let from = 0; from < SEGMENT_MAX; from += SEGMENT_PAGE) {
+    const { data, error } = await makeQuery().range(from, from + SEGMENT_PAGE - 1);
+    if (error) throw error;
+    rows.push(...(data || []));
+    if ((data || []).length < SEGMENT_PAGE) break;
+  }
+  // Okuma sırasında yeni aday gelirse sayfa kayar; aynı kişi listede iki kez olmasın
+  return [...new Map(rows.map((l) => [l.id, l])).values()];
+}
+
 export async function handleListSegmentLeads(institutionId, filters = {}) {
   const segment = resolveBulkSegment(filters.segment || '') || null;
   const assignee = String(filters.assigned_user_id || '').trim();
-  let q = supabaseAdmin
-    .from('registration_leads')
-    .select(
-      'id, first_name, last_name, full_name, phone, normalized_phone, stage, grade_program, assigned_user_id, primary_status'
-    )
-    .eq('institution_id', institutionId)
-    .eq('is_internal', false)
-    .is('deleted_at', null)
-    .order('created_at', { ascending: false })
-    .limit(5000);
-  if (assignee) q = q.eq('assigned_user_id', assignee);
-  const [{ data, error }, optOut] = await Promise.all([q, loadOptOutIndex(supabaseAdmin, institutionId)]);
-  if (error) throw error;
+  const makeQuery = () => {
+    const q = supabaseAdmin
+      .from('registration_leads')
+      .select(
+        'id, first_name, last_name, full_name, phone, normalized_phone, stage, grade_program, assigned_user_id, primary_status'
+      )
+      .eq('institution_id', institutionId)
+      .eq('is_internal', false)
+      .is('deleted_at', null)
+      .order('created_at', { ascending: false })
+      .order('id');
+    return assignee ? q.eq('assigned_user_id', assignee) : q;
+  };
+  const [data, optOut] = await Promise.all([
+    loadSegmentLeadRows(makeQuery),
+    loadOptOutIndex(supabaseAdmin, institutionId)
+  ]);
   // "İPTAL" yazanlar listeye hiç girmez
-  const leads = (data || []).filter((l) => !isLeadOptedOut(l, optOut));
+  const leads = data.filter((l) => !isLeadOptedOut(l, optOut));
   const { items, facets } = filterBulkAudience(leads, {
     grades: filters.grades,
     columns: filters.columns,
@@ -532,6 +555,6 @@ export async function handleListSegmentLeads(institutionId, filters = {}) {
     segment,
     columns: CRM_BULK_PIPELINE_COLUMNS,
     grade_programs: GRADE_PROGRAMS,
-    opted_out: (data || []).length - leads.length
+    opted_out: data.length - leads.length
   };
 }
