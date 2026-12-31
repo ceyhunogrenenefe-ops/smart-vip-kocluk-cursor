@@ -2825,7 +2825,12 @@ export default function ParentSignFlowPage() {
                 </button>
                 {faturalar && parentContractRowSigned(r) ? (
                   <div className="shrink-0 pr-3">
-                    <FaturaEtiketi durum={faturaDurumu(r, faturaMap.get(r.id) || [])} onClick={() => setFaturaRow(r)} />
+                    <FaturaEtiketi
+                      durum={faturaDurumu(r, faturaMap.get(r.id) || [])}
+                      row={r}
+                      faturalar={faturaMap.get(r.id) || []}
+                      onClick={() => setFaturaRow(r)}
+                    />
                   </div>
                 ) : null}
                 </div>

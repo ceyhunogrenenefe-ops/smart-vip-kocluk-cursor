@@ -3,6 +3,7 @@ import { actorIsAdminLike, actorRoleSet, roleSetHasSuperAdmin } from '../api/_li
 import { supabaseAdmin } from '../api/_lib/supabase-admin.js';
 import { errorMessage } from '../api/_lib/error-msg.js';
 import { parseFaturaGirdisi } from '../api/_lib/sozlesme-fatura.js';
+import { sozlesmePaylari } from '../api/_lib/aylik-fatura.js';
 
 const COLS =
   'id,contract_id,contract_number,alici_ad,fatura_no,fatura_tarihi,tutar,tamami,aciklama,created_at';
@@ -44,7 +45,17 @@ export default async function handler(req, res) {
       }
       const { data, error } = await q;
       if (error) throw error;
-      return res.status(200).json({ data: data || [] });
+      // Birden çok sözleşmeyi kapsayan faturaların sözleşme başına payları
+      let pq = supabaseAdmin
+        .from('invoice_payment_links')
+        .select(`contract_id,tutar,fatura:parent_sign_invoices!inner(${COLS},institution_id)`)
+        .not('contract_id', 'is', null)
+        .is('fatura.contract_id', null)
+        .limit(1000);
+      if (!isSuper) pq = pq.eq('fatura.institution_id', String(actor.institution_id));
+      const { data: baglar, error: pe } = await pq;
+      if (pe) throw pe;
+      return res.status(200).json({ data: [...(data || []), ...sozlesmePaylari(baglar || [])] });
     }
 
     if (req.method === 'POST') {
