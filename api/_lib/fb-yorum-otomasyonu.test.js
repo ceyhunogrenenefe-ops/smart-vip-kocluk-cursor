@@ -1,8 +1,12 @@
 import { describe, it } from 'node:test';
 import assert from 'node:assert/strict';
 import {
+  fbDavetMesaji,
   fbMetni,
   fbOtomasyonuBul,
+  fbTakipButonunuIsle,
+  fbTakipYuku,
+  fbTakipYukunuCoz,
   gonderilecekSiniflar,
   gonderimDurmali,
   islenecekFbYorumu,
@@ -60,5 +64,26 @@ describe('fb-yorum-otomasyonu', () => {
     assert.equal(gonderimDurmali({ metaCode: 200 }), true);
     assert.equal(gonderimDurmali({ metaCode: 4 }), true);
     assert.equal(gonderimDurmali({ metaCode: 10900 }), false);
+  });
+  it('fizik senaryo: yalnız 9-11, sınıf yoksa üçü birden', () => {
+    const f = { ...A, dm_text: 'Merhaba!\n{{fizik_senaryo}}' };
+    assert.deepEqual(yorumdakiSiniflar('Pdf 6 ve 10', [9, 10, 11]), [10]);
+    const m = fbMetni(f, [10]);
+    assert.ok(m.includes('/10-sinif-fizik-5-senaryo-35-soru.pdf') && m.includes('/10-sinif-fizik') && !m.includes('{{'));
+    assert.equal(fbMetni(f, []).split('.pdf').length - 1, 3);
+    const y = islenecekFbYorumu(degisim({ message: '10' }));
+    assert.equal(fbOtomasyonuBul([f], y)?.id, 'a');
+  });
+  it('takip daveti: PDF bağlantısı içermez, buton sınıfı ve yorumu taşır', () => {
+    const p = fbDavetMesaji({ ...A, id: 'x-1' }, [9, 10], '2_9').attachment.payload;
+    assert.ok(!/https?:/.test(p.text) && p.text.length <= 640);
+    assert.ok(p.buttons[0].title.length <= 20);
+    assert.deepEqual(fbTakipYukunuCoz(p.buttons[0].payload), { automationId: 'x-1', siniflar: [9, 10], commentId: '2_9' });
+    assert.deepEqual(fbTakipYukunuCoz(fbTakipYuku('x-1', [], '2_9')).siniflar, []);
+    assert.equal(fbTakipYukunuCoz('ig_follow_gate:x:claim'), null);
+  });
+  it('takip butonu olmayan mesaj otomasyona girmez', async () => {
+    assert.deepEqual(await fbTakipButonunuIsle({ payload: null, text: 'Fiyat nedir?', senderId: 'u' }), { handled: false });
+    assert.deepEqual(await fbTakipButonunuIsle({ payload: 'baska', text: 'x', senderId: 'u' }), { handled: false });
   });
 });

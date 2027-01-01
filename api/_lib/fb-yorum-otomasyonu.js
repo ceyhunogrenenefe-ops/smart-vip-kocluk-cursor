@@ -5,12 +5,14 @@
  * yayınlanıyor; oraya yazan yüzlerce kişiye hiç PDF gitmiyordu.
  *
  * Instagram'dan farkları:
- *  - Takip kapısı YOK: Meta, Facebook'ta kişinin sayfayı takip edip etmediğini
- *    söylemez. PDF doğrudan gider.
+ *  - Meta, Facebook'ta kişinin sayfayı takip edip etmediğini söylemez.
+ *    follow_gate_enabled açıksa önce "takip et + Takip Ettim butonu" gider,
+ *    butona basana PDF KONTROLSÜZ gönderilir; kapalıysa PDF doğrudan gider.
  *  - Meta bir yoruma tek özel mesaja izin verir; sonrası için kişinin yazması
  *    gerekir. Bu yüzden kamp daveti PDF ile AYNI mesajdadır.
  *  - dm_text'teki {{kitaplar}} yorumda geçen sınıfların bağlantılarıyla dolar
  *    ("PDF 6 ve 9. sınıf" → iki kitap); sınıf yoksa 5–11'in tamamı.
+ *    {{fizik_senaryo}} aynı işi 9, 10, 11. sınıf fizik senaryo PDF'leriyle yapar.
  *
  * Kayıtlar crm_comment_automations'ta platform='facebook', media_id = gönderi
  * kimliği (sayfa_gönderi). Instagram akışı platform='instagram' süzdüğü için
@@ -19,14 +21,34 @@
 import { supabaseAdmin } from './supabase-admin.js';
 import { errorMessage } from './error-msg.js';
 import { loadOptOutIndex } from './crm-opt-out.js';
-import { mesajdakiBagi, pickAutomation } from './crm-comment-automation-core.js';
+import { mesajdakiBagi, pickAutomation, tekrarGonderilmesin } from './crm-comment-automation-core.js';
+import { isFollowGateMessage } from './crm-human-dm.js';
+import { ADIMLAR, gonderimHakkiAl, gonderimIncelemeyeAl, gonderimSonucu } from './ig-gonderim-kilidi.js';
 import { collectFacebookFeedCommentChanges, normalizeFacebookFeedCommentChange } from './facebook-comments-normalize.js';
 
 const TABLE = 'crm_comment_automations';
 const LOG_TABLE = 'crm_comment_automation_logs';
 const KITAP_KOKU = 'https://onlinevipdershane.com/assets/kitap/2026-2027';
 const SINIFLAR = [5, 6, 7, 8, 9, 10, 11];
-const KITAPLAR = /\{\{\s*kitaplar\s*\}\}/i;
+const KONU_KOKU = 'https://onlinevipdershane.com/yazili-sorulari/2026-2027-1-donem-2-yazili';
+/** Sınıfa göre dolan yer tutucular */
+const LISTELER = [
+  {
+    re: /\{\{\s*kitaplar\s*\}\}/i,
+    siniflar: SINIFLAR,
+    satir: (s) => `${s}. sınıf: ${KITAP_KOKU}/${s}-sinif-yaziliya-hazirlik-kitabi.pdf`
+  },
+  {
+    re: /\{\{\s*fizik_senaryo\s*\}\}/i,
+    siniflar: [9, 10, 11],
+    satir: (s) =>
+      `📥 ${s}. sınıf PDF: ${KITAP_KOKU}/${s}-sinif-fizik-5-senaryo-35-soru.pdf\n📘 Konu anlatımı: ${KONU_KOKU}/${s}-sinif-fizik`
+  }
+];
+const listeBul = (a) => LISTELER.find((l) => l.re.test(a?.dm_text || '')) || null;
+const TAKIP_YUKU = 'fb_takip:';
+const VARSAYILAN_DAVET =
+  'Merhaba! 👋 PDF\'iniz hazır.\n\n1️⃣ Sayfamızı takip edin\n2️⃣ Aşağıdaki "✅ Takip Ettim" butonuna dokunun\n\nPDF hemen gelsin. 📩';
 const PENCERE_MS = 6.5 * 24 * 60 * 60 * 1000;
 const TAZE_MS = 10 * 60 * 1000;
 const EN_UZUN = 2000;
@@ -35,11 +57,11 @@ const GECIKME_OZRU =
   'Yorumunuza geç dönebildiğimiz için özür dileriz. 🙏 Facebook yorumlarına PDF gönderimimiz çalışmıyordu, şimdi düzelttik.\n\n';
 
 /** Yorumda geçen sınıflar: "Pdf7 ve 9 .sınıf" → [7, 9] */
-export function yorumdakiSiniflar(text) {
+export function yorumdakiSiniflar(text, siniflar = SINIFLAR) {
   const bulunan = new Set();
   for (const m of String(text || '').matchAll(/\d+/g)) {
     const n = Number(m[0]);
-    if (SINIFLAR.includes(n)) bulunan.add(n);
+    if (siniflar.includes(n)) bulunan.add(n);
   }
   return [...bulunan].sort((a, b) => a - b);
 }
@@ -61,17 +83,17 @@ export function fbOtomasyonuBul(otomasyonlar, yorum) {
   const hit = pickAutomation(buGonderi, { mediaId: yorum.postId, text: yorum.rawText });
   if (hit) return hit.automation;
   if (/^[\s\d.,ve\-/]+$/i.test(yorum.rawText) && yorumdakiSiniflar(yorum.rawText).length) {
-    return buGonderi.find((a) => a.is_active !== false && KITAPLAR.test(a.dm_text || '')) || null;
+    return buGonderi.find((a) => a.is_active !== false && listeBul(a)) || null;
   }
   return null;
 }
 
 /** Gönderilecek metin; 2000 karakteri aşarsa boş (kesik bağlantı gitmesin). */
 export function fbMetni(automation, siniflar, { gecikti = false } = {}) {
-  const liste = (siniflar?.length ? siniflar : SINIFLAR)
-    .map((s) => `${s}. sınıf: ${KITAP_KOKU}/${s}-sinif-yaziliya-hazirlik-kitabi.pdf`)
-    .join('\n');
-  const govde = String(automation?.dm_text || '').replace(KITAPLAR, liste).trim();
+  const liste = listeBul(automation);
+  let govde = String(automation?.dm_text || '');
+  if (liste) govde = govde.replace(liste.re, (siniflar?.length ? siniflar : liste.siniflar).map(liste.satir).join('\n'));
+  govde = govde.trim();
   // Özür selamdan sonra gelir
   const selam = govde.match(/^Merhaba!?( 👋)?\s*/)?.[0] || '';
   const metin = gecikti && govde ? `Merhaba! 👋 ${GECIKME_OZRU}${govde.slice(selam.length)}` : govde;
@@ -89,6 +111,39 @@ export function gonderilecekSiniflar(istenen, oncekiler, kitapMi) {
   const alinan = new Set(oncekiler.flatMap((k) => String(k || '').split(',').map(Number)));
   const yeni = istenen.filter((s) => !alinan.has(s));
   return yeni.length ? yeni : null;
+}
+
+/** "Takip Ettim" butonunun yükü: otomasyon, sınıflar, yorum. */
+export function fbTakipYuku(automationId, siniflar, commentId) {
+  return `${TAKIP_YUKU}${automationId}:${siniflar?.length ? siniflar.join(',') : 'hepsi'}:${commentId || ''}`;
+}
+
+export function fbTakipYukunuCoz(payload) {
+  const p = String(payload || '');
+  if (!p.startsWith(TAKIP_YUKU)) return null;
+  const [automationId, siniflar, commentId] = p.slice(TAKIP_YUKU.length).split(':');
+  if (!automationId) return null;
+  return { automationId, siniflar: yorumdakiSiniflar(siniflar), commentId: commentId || null };
+}
+
+/** Takip daveti: metin + buton (şablon metni en çok 640, başlık 20 karakter). */
+export function fbDavetMesaji(automation, siniflar, commentId) {
+  return {
+    attachment: {
+      type: 'template',
+      payload: {
+        template_type: 'button',
+        text: (String(automation?.follow_invite_text || '').trim() || VARSAYILAN_DAVET).slice(0, 640),
+        buttons: [
+          {
+            type: 'postback',
+            title: (String(automation?.follow_button_text || '').trim() || '✅ Takip Ettim').slice(0, 20),
+            payload: fbTakipYuku(automation?.id, siniflar, commentId)
+          }
+        ]
+      }
+    }
+  };
 }
 
 /** İzin ya da istek sınırı hatası: kişiye özgü değil, tüm gönderim durmalı. */
@@ -120,23 +175,54 @@ async function aktifOtomasyonlar() {
   return data || [];
 }
 
+async function acikYanit(automation, commentId, creds) {
+  const yanit = String(automation.reply_comment_text || '').trim();
+  if (!yanit || !commentId) return {};
+  try {
+    await graphPost(`${encodeURIComponent(commentId)}/comments`, creds.token, { message: yanit });
+    return { reply_status: 'sent' };
+  } catch (e) {
+    return { reply_status: 'failed', reply_error: errorMessage(e).slice(0, 500) };
+  }
+}
+
+async function gelenKutusunaYaz(automation, { id, name, text }) {
+  try {
+    const { upsertCrmMessage } = await import('./crm-inbox.js');
+    await upsertCrmMessage({
+      channel: 'facebook',
+      contactIdentifier: id,
+      contactName: name || null,
+      body: text,
+      direction: 'outbound',
+      senderType: 'bot',
+      institutionId: automation.institution_id || null
+    });
+  } catch (e) {
+    console.warn('[fb-yorum] gelen kutusu:', errorMessage(e));
+  }
+}
+
 /**
  * Aynı kişinin aynı otomasyona yazdığı yorum(lar)a TEK mesaj.
  * @returns {Promise<'sent'|'skipped'|'failed'>} izin/sınır hatasında fırlatır
  */
 async function kisiyeGonder({ automation, yorumlar, creds, gecikti = false }) {
   const son = yorumlar[yorumlar.length - 1];
-  const kitapMi = KITAPLAR.test(automation.dm_text || '');
-  const istenen = kitapMi ? yorumdakiSiniflar(yorumlar.map((y) => y.rawText).join(' ')) : [];
+  const liste = listeBul(automation);
+  const kitapMi = Boolean(liste);
+  const istenen = kitapMi ? yorumdakiSiniflar(yorumlar.map((y) => y.rawText).join(' '), liste.siniflar) : [];
 
   const { data: onceki, error: oErr } = await supabaseAdmin
     .from(LOG_TABLE)
-    .select('matched_keyword')
+    .select('matched_keyword, follow_state, created_at')
     .eq('automation_id', automation.id)
     .eq('ig_user_id', son.fromId)
     .in('dm_status', ['sent', 'pending']);
   if (oErr) throw oErr;
-  const siniflar = gonderilecekSiniflar(istenen, (onceki || []).map((l) => String(l.matched_keyword || '')), kitapMi);
+  // Yalnız takip daveti almış kişi yeni yorum yazarsa (1 saat sonra) davet yinelenir
+  const gidenler = (onceki || []).filter((l) => tekrarGonderilmesin([l], { davetDeSayilir: gecikti }));
+  const siniflar = gonderilecekSiniflar(istenen, gidenler.map((l) => String(l.matched_keyword || '')), kitapMi);
   if (siniflar === null) return 'skipped';
   const metin = fbMetni(automation, siniflar, { gecikti });
   if (!metin) return 'skipped';
@@ -162,11 +248,31 @@ async function kisiyeGonder({ automation, yorumlar, creds, gecikti = false }) {
   }
 
   const yama = { dm_status: 'sent', dm_error: null };
-  try {
-    await graphPost(`${encodeURIComponent(creds.pageId)}/messages`, creds.token, {
+  const gonder = (message) =>
+    graphPost(`${encodeURIComponent(creds.pageId)}/messages`, creds.token, {
       recipient: { comment_id: son.commentId },
-      message: { text: metin }
+      message
     });
+  let giden = metin;
+  let davet = automation.follow_gate_enabled === true;
+  try {
+    if (davet) {
+      const mesaj = fbDavetMesaji(automation, siniflar, son.commentId);
+      try {
+        await gonder(mesaj);
+        giden = mesaj.attachment.payload.text;
+        yama.follow_state = 'invite_sent';
+      } catch (e) {
+        // Meta butonlu mesajı kabul etmedi (#100): kişi PDF'siz kalmasın
+        if (Number(e?.metaCode) !== 100) throw e;
+        davet = false;
+        yama.follow_state = 'pdf_sent';
+        yama.follow_check_error = `buton_reddedildi | ${errorMessage(e)}`.slice(0, 500);
+        await gonder({ text: metin });
+      }
+    } else {
+      await gonder({ text: metin });
+    }
   } catch (e) {
     if (gonderimDurmali(e)) {
       // Mesaj kesin gitmedi ve sorun kişiye özgü değil: hakkı yanmasın
@@ -182,16 +288,7 @@ async function kisiyeGonder({ automation, yorumlar, creds, gecikti = false }) {
   }
 
   // Açık yanıt yalnız PDF gerçekten gittikten sonra
-  const yanit = String(automation.reply_comment_text || '').trim();
-  if (yanit) {
-    try {
-      await graphPost(`${encodeURIComponent(son.commentId)}/comments`, creds.token, { message: yanit });
-      yama.reply_status = 'sent';
-    } catch (e) {
-      yama.reply_status = 'failed';
-      yama.reply_error = errorMessage(e).slice(0, 500);
-    }
-  }
+  if (!davet) Object.assign(yama, await acikYanit(automation, son.commentId, creds));
   await supabaseAdmin.from(LOG_TABLE).update(yama).eq('comment_id', son.commentId);
 
   const digerleri = yorumlar.slice(0, -1);
@@ -211,20 +308,7 @@ async function kisiyeGonder({ automation, yorumlar, creds, gecikti = false }) {
     .update({ sent_count: count || 0, last_sent_at: new Date().toISOString() })
     .eq('id', automation.id);
 
-  try {
-    const { upsertCrmMessage } = await import('./crm-inbox.js');
-    await upsertCrmMessage({
-      channel: 'facebook',
-      contactIdentifier: son.fromId,
-      contactName: son.fromName || null,
-      body: metin,
-      direction: 'outbound',
-      senderType: 'bot',
-      institutionId: automation.institution_id || null
-    });
-  } catch (e) {
-    console.warn('[fb-yorum] gelen kutusu:', errorMessage(e));
-  }
+  await gelenKutusunaYaz(automation, { id: son.fromId, name: son.fromName, text: giden });
   return 'sent';
 }
 
@@ -243,6 +327,75 @@ export async function fbYorumOtomasyonu(change) {
   } catch (e) {
     console.warn('[fb-yorum] otomasyon:', errorMessage(e));
     return { ran: false, reason: 'error' };
+  }
+}
+
+/**
+ * "Takip Ettim" butonu (ya da elle "takip ettim" yazılması) → PDF.
+ * Facebook takip bilgisini vermediği için kontrol YAPILMAZ; kişi başı,
+ * istenen sınıflar için bir kez gider.
+ */
+export async function fbTakipButonunuIsle({ payload, text, senderId }) {
+  const kisi = String(senderId || '').trim();
+  let coz = fbTakipYukunuCoz(payload);
+  if (!kisi || (!coz && (payload || !isFollowGateMessage(text)))) return { handled: false };
+  try {
+    let log = null;
+    if (coz?.commentId) {
+      ({ data: log } = await supabaseAdmin.from(LOG_TABLE).select('*').eq('comment_id', coz.commentId).maybeSingle());
+    } else if (!coz) {
+      const { data } = await supabaseAdmin
+        .from(LOG_TABLE)
+        .select('*')
+        .eq('ig_user_id', kisi)
+        .eq('follow_state', 'invite_sent')
+        .order('created_at', { ascending: false })
+        .limit(1);
+      log = data?.[0] || null;
+      if (!log) return { handled: false };
+      coz = { automationId: log.automation_id, siniflar: yorumdakiSiniflar(log.matched_keyword), commentId: log.comment_id };
+    }
+    const { data: automation } = await supabaseAdmin
+      .from(TABLE)
+      .select('*')
+      .eq('id', coz.automationId)
+      .eq('platform', 'facebook')
+      .maybeSingle();
+    if (!automation) return { handled: false };
+    const metin = fbMetni(automation, coz.siniflar);
+    if (!metin) return { handled: true, reason: 'dm_text_empty' };
+    const { resolveInstagramSendCreds } = await import('./crm-inbox.js');
+    const creds = await resolveInstagramSendCreds();
+    if (!creds.token || !creds.pageId) return { handled: true, reason: 'facebook_not_configured' };
+
+    const dedupKey = `fbpdf:${automation.id}:${kisi}:${coz.siniflar.join(',') || 'hepsi'}`;
+    const hak = await gonderimHakkiAl({ dedupKey, automationId: automation.id, igUserId: kisi, step: ADIMLAR.PDF });
+    if (!hak.alindi) return { handled: true, reason: 'pdf_zaten_gonderildi' };
+
+    const yama = { follow_state: 'pdf_sent', dm_status: 'sent', dm_error: null };
+    try {
+      await graphPost(`${encodeURIComponent(creds.pageId)}/messages`, creds.token, {
+        recipient: { id: kisi },
+        messaging_type: 'RESPONSE',
+        message: { text: metin }
+      });
+    } catch (e) {
+      // Meta açıkça reddettiyse mesaj gitmedi: butona yeniden basılabilsin
+      if (e?.metaCode != null) await supabaseAdmin.from('crm_ig_send_locks').delete().eq('dedup_key', dedupKey);
+      else await gonderimIncelemeyeAl({ dedupKey, error: errorMessage(e) });
+      if (log) await supabaseAdmin.from(LOG_TABLE).update({ dm_error: errorMessage(e).slice(0, 500) }).eq('id', log.id);
+      return { handled: true, reason: errorMessage(e) };
+    }
+    await gonderimSonucu({ dedupKey, status: 'sent' });
+    await gelenKutusunaYaz(automation, { id: kisi, name: log?.username, text: metin });
+    if (log) {
+      Object.assign(yama, await acikYanit(automation, log.comment_id, creds));
+      await supabaseAdmin.from(LOG_TABLE).update(yama).eq('id', log.id);
+    }
+    return { handled: true, state: 'pdf_sent' };
+  } catch (e) {
+    console.warn('[fb-yorum] takip butonu:', errorMessage(e));
+    return { handled: true, reason: 'error' };
   }
 }
 
