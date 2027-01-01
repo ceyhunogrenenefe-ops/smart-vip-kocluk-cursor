@@ -270,7 +270,7 @@ function SSSMaddesi({ q, a }: { q: string; a: string }) {
  */
 const ORNEK_DERS_VIDEOLARI = [
   {
-    youtubeId: 'sJDOHjdSNlw',
+    youtubeId: '5U_KAo5jaI4',
     ad: 'LGS derslerimizden görüntüler',
     not: '8. sınıf matematik, fen bilimleri ve Türkçe canlı derslerinden kısa anlar'
   }
