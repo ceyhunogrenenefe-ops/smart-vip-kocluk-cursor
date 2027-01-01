@@ -268,7 +268,7 @@ export default function DepoSekmesi({
         </label>
         <label className="flex items-center gap-2 text-sm text-slate-700">
           <input type="checkbox" checked={Boolean(s.video)} onChange={(e) => degis('video', e.target.checked ? '1' : '')} />
-          Yalnız çözüm videosu olan
+          Yalnız çözüm karekodu olan
         </label>
         <div>
           <label className="block text-sm text-slate-700">
@@ -474,7 +474,7 @@ export default function DepoSekmesi({
             </label>
             {personel ? (
               <label className="flex items-center gap-2 text-slate-700">
-                <input type="checkbox" checked={ayar.karekod} onChange={(e) => setAyar((a) => ({ ...a, karekod: e.target.checked }))} /> Videolu sorulara çözüm karekodu ekle
+                <input type="checkbox" checked={ayar.karekod} onChange={(e) => setAyar((a) => ({ ...a, karekod: e.target.checked }))} /> Sorulara çözüm karekodu ekle
               </label>
             ) : null}
           </div>
