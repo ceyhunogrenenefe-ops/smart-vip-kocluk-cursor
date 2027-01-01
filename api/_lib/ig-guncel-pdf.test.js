@@ -64,7 +64,7 @@ describe('ig-guncel-pdf — metin ve tekillik', () => {
 });
 
 describe('ig-guncel-pdf — yazılı kitap kampanyası', () => {
-  const kitap = GUNCEL_PDF_KAMPANYALARI.filter((k) => k.yalnizPdfAlanlar);
+  const kitap = GUNCEL_PDF_KAMPANYALARI.filter((k) => k.eskiBagParcasi.endsWith('/yazili-sorulari'));
   const YENI_KITAP = 'https://onlinevipdershane.com/assets/kitap/2026-2027/5-sinif-yaziliya-hazirlik-kitabi.pdf';
   it('yalnız site adresi gerçekten gitmiş kişi aday; takip davetinde bekleyen değil', () => {
     assert.equal(kitap.length, 2);
@@ -92,5 +92,35 @@ describe('ig-guncel-pdf — yazılı kitap kampanyası', () => {
     const m = guncellemeMetni(kitap[0], YENI_KITAP, log());
     assert.ok(m && Buffer.byteLength(m) <= 1000);
     assert.equal((m.match(/-sinif-yaziliya-hazirlik-kitabi\.pdf/g) || []).length, 7);
+  });
+});
+
+describe('ig-guncel-pdf — fizik 35 soruluk kitapçık', () => {
+  const fizik = GUNCEL_PDF_KAMPANYALARI.filter((k) => k.eskiBagParcasi === '1-donem-2-yazili');
+  const yeni = (s) => `https://onlinevipdershane.com/assets/kitap/2026-2027/${s}-sinif-fizik-5-senaryo-35-soru.pdf`;
+  const ESKI_PDF = 'https://onlinevipdershane.com/x/9-sinif-fizik-1-donem-2-yazili-sorulari.pdf';
+  const an = Date.parse('2027-01-01T15:00:00Z');
+  const l = (k, ek) =>
+    log({
+      automation_id: k.automationId,
+      sent_link: ESKI_PDF,
+      follow_state: 'pdf_sent',
+      created_at: '2027-01-01T13:30:00Z',
+      follow_checked_at: '2027-01-01T13:36:56Z',
+      ...ek
+    });
+  it('eski PDF gerçekten giden aday; bekleyen ve değişiklikten sonra basan değil', () => {
+    assert.equal(fizik.length, 4);
+    for (const k of fizik) {
+      assert.equal(adayMi(l(k), k, yeni(9), an), true);
+      assert.equal(adayMi(l(k, { follow_state: 'invite_sent' }), k, yeni(9), an), false);
+      assert.equal(adayMi(l(k, { follow_checked_at: '2027-01-01T13:37:18Z' }), k, yeni(9), an), false);
+      assert.equal(adayMi(l(k, { sent_link: yeni(9) }), k, yeni(9), an), false);
+    }
+  });
+  it('sınıf yazana kendi sınıfı, yalnız PDF yazana üç sınıf gider', () => {
+    assert.ok(guncellemeMetni(fizik[1], `Merhaba\n${yeni(10)}\nhttps://wa.me/1`, log()).endsWith(yeni(10)));
+    const uc = guncellemeMetni(fizik[3], yeni(9), log());
+    for (const s of [9, 10, 11]) assert.ok(uc.includes(yeni(s)));
   });
 });
