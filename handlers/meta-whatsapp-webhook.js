@@ -632,6 +632,18 @@ export default async function handler(req, res) {
           if (!byChannel.has(socialChannel)) byChannel.set(socialChannel, []);
           byChannel.get(socialChannel).push(evt);
         }
+        // Facebook "Takip Ettim" butonu → PDF (tekrarı veritabanı kilidi engeller)
+        for (const evt of byChannel.get('facebook') || []) {
+          const n = normalizeInstagramMessagingEvent(evt);
+          if (n.isEcho || !n.senderId) continue;
+          try {
+            const { fbTakipButonunuIsle } = await import('../api/_lib/fb-yorum-otomasyonu.js');
+            const sonuc = await fbTakipButonunuIsle({ payload: n.quickReplyPayload, text: n.text, senderId: n.senderId });
+            if (sonuc?.handled) console.info('[meta-webhook] FB_TAKIP', { state: sonuc.state || null, reason: sonuc.reason || null });
+          } catch (e) {
+            console.warn('[meta-webhook] fb takip:', e instanceof Error ? e.message : e);
+          }
+        }
         for (const [socialChannel, batch] of byChannel) {
           const batchInstitutionId =
             (await institutionForIncoming({ igUserId: batch?.[0]?.recipient?.id || null })) ||
