@@ -37,6 +37,14 @@ const YAZILI_KITAP_MESAJI = [
   'Yazılılarda başarılar!'
 ].join('\n');
 
+/** Fizik yazılısı (4 Ocak 2027): eski soru PDF'i gidenlere 5 senaryo, 35 soruluk kitapçık. */
+const FIZIK_GIRIS = 'Merhaba! 👋 Fizik yazılısı için 35 soruluk yeni kitapçığın hazır, hepsi çözümlü:';
+const FIZIK_SINIF_MESAJI = `${FIZIK_GIRIS}\n{{pdf}}`;
+const FIZIK_UC_SINIF_MESAJI = [
+  FIZIK_GIRIS,
+  ...[9, 10, 11].map((s) => `${s}. sınıf: ${KITAP_KOKU}/${s}-sinif-fizik-5-senaryo-35-soru.pdf`)
+].join('\n');
+
 /**
  * Ek kampanya alanları (isteğe bağlı; yoksa davranış eskisi gibi):
  *  - yalnizPdfAlanlar: takip kapısında bekleyenler (invite_sent) alıcı değildir.
@@ -82,6 +90,20 @@ export const GUNCEL_PDF_KAMPANYALARI = [
     kapaliOtomasyon: true,
     bitis: '2026-12-29T17:00:00Z',
     mesaj: YAZILI_KITAP_MESAJI
+  })),
+  ...[
+    ['a99cd258-a97f-4488-abdb-e3aa4c698704', FIZIK_SINIF_MESAJI], // 9. sınıf
+    ['f5e8c6c5-8ce4-44a5-a5e3-5f252467063b', FIZIK_SINIF_MESAJI], // 10. sınıf
+    ['9ad8631e-05f7-4b61-b35a-88ac6f276773', FIZIK_SINIF_MESAJI], // 11. sınıf
+    ['a13fede9-08ea-464b-8077-73b6efc16c13', FIZIK_UC_SINIF_MESAJI] // yalnız "PDF" yazanlar
+  ].map(([automationId, mesaj]) => ({
+    automationId,
+    degisiklikAni: '2027-01-01T13:37:10Z',
+    eskiBagParcasi: '1-donem-2-yazili',
+    yeniBagParcasi: '-sinif-fizik-5-senaryo-35-soru.pdf',
+    yalnizPdfAlanlar: true,
+    bitis: '2027-01-02T12:00:00Z',
+    mesaj
   }))
 ];
 
