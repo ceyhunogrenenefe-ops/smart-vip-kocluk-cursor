@@ -7,7 +7,7 @@ export type KagitAyari = {
   grup?: '' | 'A' | 'B';
   boslukMm?: number;
   optik?: boolean;
-  /** Sorunun yanına çözüm videosu karekodu */
+  /** Sorunun yanına çözümü (video ya da çözüm sayfası) açan karekod */
   karekod?: boolean;
 };
 
@@ -54,7 +54,7 @@ export function kagitYaz(
   const ek = [ayar.sube, ayar.grup ? `${ayar.grup} grubu` : '', ayar.ogretmen].filter(Boolean).join(' · ');
   const img = (u: string | null | undefined) => (u ? `<img src="${kacir(u)}" alt="">` : '<em>Görsel açılamadı</em>');
   const kk = (kod: string) =>
-    karekodlar[kod] ? `<div class="kk"><span>Çözüm videosu</span><img src="${kacir(karekodlar[kod] as string)}" alt=""></div>` : '';
+    karekodlar[kod] ? `<div class="kk"><span>Çözüm</span><img src="${kacir(karekodlar[kod] as string)}" alt=""></div>` : '';
   const bas = (t: string, ad = true) =>
     `<div class="bas"><img src="${kacir(window.location.origin)}/logo.png" alt=""><h2>${kacir(t)}</h2>${
       ad ? '<p>Adı Soyadı: .......................................</p>' : ''
