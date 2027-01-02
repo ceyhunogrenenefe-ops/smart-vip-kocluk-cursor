@@ -56,6 +56,37 @@ const EN_UZUN = 2000;
 const GECIKME_OZRU =
   'Yorumunuza geç dönebildiğimiz için özür dileriz. 🙏 Facebook yorumlarına PDF gönderimimiz çalışmıyordu, şimdi düzelttik.\n\n';
 
+const DAVET_OZRU = 'Yorumunuza geç dönebildiğimiz için özür dileriz. 🙏\n\n';
+/** n. denemeden sonra en az bu kadar beklenir; liste bitince vazgeçilir */
+const YENIDEN_BEKLE_MS = [10 * 60 * 1000, 60 * 60 * 1000, 6 * 60 * 60 * 1000];
+const GECICI_ON_EK = 'gecici';
+
+/** Meta'nın anlık hatası (1, 2): mesaj gitmedi, aynı istek sonra geçer. */
+export function geciciHataMi(e) {
+  return [1, 2].includes(Number(e?.metaCode));
+}
+
+export function geciciHataNotu(deneme, mesaj, simdi = Date.now()) {
+  return `${GECICI_ON_EK}:${deneme}:${simdi}|${mesaj || ''}`.slice(0, 500);
+}
+
+/**
+ * Başarısız kayıt şimdi yeniden denenmeli mi? Yorum başına Meta tek özel mesaj
+ * kabul ettiği için yeniden deneme çift mesaja yol açmaz.
+ * @returns {number} sıradaki deneme numarası; 0 = deneme
+ */
+export function yenidenDenemeNo(kayit, simdi = Date.now()) {
+  if (kayit?.dm_status !== 'failed') return 0;
+  const hata = String(kayit.dm_error || '');
+  const m = hata.match(/^gecici:(\d+):(\d+)\|/);
+  // Ön eksiz eski kayıtlar (2 Ocak 2027 öncesi) ilk deneme sayılır
+  if (!m && !/^Please reduce the amount of data/i.test(hata)) return 0;
+  const deneme = m ? Number(m[1]) : 1;
+  const son = m ? Number(m[2]) : Date.parse(kayit.created_at || '');
+  const bekle = YENIDEN_BEKLE_MS[deneme - 1];
+  return bekle && simdi - son >= bekle ? deneme + 1 : 0;
+}
+
 /** Yorumda geçen sınıflar: "Pdf7 ve 9 .sınıf" → [7, 9] */
 export function yorumdakiSiniflar(text, siniflar = SINIFLAR) {
   const bulunan = new Set();
@@ -127,13 +158,19 @@ export function fbTakipYukunuCoz(payload) {
 }
 
 /** Takip daveti: metin + buton (şablon metni en çok 640, başlık 20 karakter). */
-export function fbDavetMesaji(automation, siniflar, commentId) {
+export function fbDavetMesaji(automation, siniflar, commentId, { gecikti = false } = {}) {
+  let davet = String(automation?.follow_invite_text || '').trim() || VARSAYILAN_DAVET;
+  if (gecikti) {
+    const selam = davet.match(/^Merhaba!?( 👋)?\s*/)?.[0] || '';
+    const ozurlu = `Merhaba! 👋 ${DAVET_OZRU}${davet.slice(selam.length)}`;
+    if (ozurlu.length <= 640) davet = ozurlu;
+  }
   return {
     attachment: {
       type: 'template',
       payload: {
         template_type: 'button',
-        text: (String(automation?.follow_invite_text || '').trim() || VARSAYILAN_DAVET).slice(0, 640),
+        text: davet.slice(0, 640),
         buttons: [
           {
             type: 'postback',
@@ -235,16 +272,31 @@ async function kisiyeGonder({ automation, yorumlar, creds, gecikti = false }) {
     username: son.fromName || null
   };
   // Kayıt göndermeden ÖNCE: comment_id tekil, aynı yorum iki kez işlenmez
-  const { error: kErr } = await supabaseAdmin.from(LOG_TABLE).insert({
+  const kayit = {
     ...ortak,
     comment_id: son.commentId,
     matched_keyword: kitapMi ? siniflar.join(',') || 'hepsi' : String(automation.keywords?.[0] || ''),
     sent_link: mesajdakiBagi(metin),
     dm_status: 'pending'
-  });
-  if (kErr) {
-    if (/duplicate|unique/i.test(kErr.message || '')) return 'skipped';
-    throw kErr;
+  };
+  const deneme = son.deneme || 1;
+  if (son.onceki) {
+    // Koşullu güncelleme: aynı anda çalışan iki telafiden yalnız biri alır
+    const { data: alinan, error: gErr } = await supabaseAdmin
+      .from(LOG_TABLE)
+      .update({ ...kayit, dm_error: null })
+      .eq('comment_id', son.commentId)
+      .eq('dm_status', 'failed')
+      .eq('dm_error', son.onceki.dm_error)
+      .select('comment_id');
+    if (gErr) throw gErr;
+    if (!alinan?.length) return 'skipped';
+  } else {
+    const { error: kErr } = await supabaseAdmin.from(LOG_TABLE).insert(kayit);
+    if (kErr) {
+      if (/duplicate|unique/i.test(kErr.message || '')) return 'skipped';
+      throw kErr;
+    }
   }
 
   const yama = { dm_status: 'sent', dm_error: null };
@@ -257,7 +309,7 @@ async function kisiyeGonder({ automation, yorumlar, creds, gecikti = false }) {
   let davet = automation.follow_gate_enabled === true;
   try {
     if (davet) {
-      const mesaj = fbDavetMesaji(automation, siniflar, son.commentId);
+      const mesaj = fbDavetMesaji(automation, siniflar, son.commentId, { gecikti });
       try {
         await gonder(mesaj);
         giden = mesaj.attachment.payload.text;
@@ -282,7 +334,10 @@ async function kisiyeGonder({ automation, yorumlar, creds, gecikti = false }) {
     }
     await supabaseAdmin
       .from(LOG_TABLE)
-      .update({ dm_status: 'failed', dm_error: errorMessage(e).slice(0, 500) })
+      .update({
+        dm_status: 'failed',
+        dm_error: geciciHataMi(e) ? geciciHataNotu(deneme, errorMessage(e)) : errorMessage(e).slice(0, 500)
+      })
       .eq('comment_id', son.commentId);
     return 'failed';
   }
@@ -437,10 +492,16 @@ export async function yanitsizFbYorumlariIsle({ limit = 10, simdi = Date.now() }
   for (let i = 0; i < kimlikler.length; i += 100) {
     const { data, error } = await supabaseAdmin
       .from(LOG_TABLE)
-      .select('comment_id')
+      .select('comment_id, dm_status, dm_error, created_at')
       .in('comment_id', kimlikler.slice(i, i + 100));
     if (error) return { ...sonuc, error: error.message };
-    for (const l of data || []) yorumlar.delete(String(l.comment_id));
+    for (const l of data || []) {
+      const id = String(l.comment_id);
+      // Anlık Meta hatasına takılanlar yeniden denenir, diğer her kayıt kapanmıştır
+      const deneme = yenidenDenemeNo(l, simdi);
+      if (deneme) yorumlar.set(id, { ...yorumlar.get(id), onceki: l, deneme });
+      else yorumlar.delete(id);
+    }
   }
 
   const kisiler = new Map();
