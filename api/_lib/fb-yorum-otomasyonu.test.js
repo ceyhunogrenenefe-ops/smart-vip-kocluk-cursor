@@ -7,9 +7,12 @@ import {
   fbTakipButonunuIsle,
   fbTakipYuku,
   fbTakipYukunuCoz,
+  geciciHataMi,
+  geciciHataNotu,
   gonderilecekSiniflar,
   gonderimDurmali,
   islenecekFbYorumu,
+  yenidenDenemeNo,
   yorumdakiSiniflar
 } from './fb-yorum-otomasyonu.js';
 
@@ -81,6 +84,29 @@ describe('fb-yorum-otomasyonu', () => {
     assert.deepEqual(fbTakipYukunuCoz(p.buttons[0].payload), { automationId: 'x-1', siniflar: [9, 10], commentId: '2_9' });
     assert.deepEqual(fbTakipYukunuCoz(fbTakipYuku('x-1', [], '2_9')).siniflar, []);
     assert.equal(fbTakipYukunuCoz('ig_follow_gate:x:claim'), null);
+  });
+  it('anlık Meta hatası artan aralıklarla en çok 3 kez yeniden denenir', () => {
+    const t = Date.parse('2027-01-02T10:00:00Z');
+    const dk = 60 * 1000;
+    const k = (dm_error, ek) => ({ dm_status: 'failed', dm_error, created_at: new Date(t).toISOString(), ...ek });
+    assert.ok(geciciHataMi({ metaCode: 1 }) && geciciHataMi({ metaCode: 2 }));
+    assert.ok(!geciciHataMi({ metaCode: 100 }) && !geciciHataMi({}));
+    const eski = k("Please reduce the amount of data you're asking for, then retry your request");
+    assert.equal(yenidenDenemeNo(eski, t + 9 * dk), 0);
+    assert.equal(yenidenDenemeNo(eski, t + 10 * dk), 2);
+    assert.equal(yenidenDenemeNo({ ...eski, dm_status: 'sent' }, t + 10 * dk), 0);
+    assert.equal(yenidenDenemeNo(k(geciciHataNotu(2, 'x', t)), t + 59 * dk), 0);
+    assert.equal(yenidenDenemeNo(k(geciciHataNotu(2, 'x', t)), t + 60 * dk), 3);
+    assert.equal(yenidenDenemeNo(k(geciciHataNotu(3, 'x', t)), t + 360 * dk), 4);
+    assert.equal(yenidenDenemeNo(k(geciciHataNotu(4, 'x', t)), t + 9999 * dk), 0);
+    assert.equal(yenidenDenemeNo(k('This user cant reply to this activity'), t + 9999 * dk), 0);
+  });
+  it('geciken davette özür selamdan sonra bir kez yazılır', () => {
+    const o = { id: 'a', follow_invite_text: 'Merhaba! 👋 Kitabınız hazır.' };
+    const metin = (ek) => fbDavetMesaji(o, [6], '2_9', ek).attachment.payload.text;
+    assert.ok(metin({ gecikti: true }).startsWith('Merhaba! 👋 Yorumunuza geç'));
+    assert.equal(metin({ gecikti: true }).split('Merhaba').length, 2);
+    assert.equal(metin(), 'Merhaba! 👋 Kitabınız hazır.');
   });
   it('takip butonu olmayan mesaj otomasyona girmez', async () => {
     assert.deepEqual(await fbTakipButonunuIsle({ payload: null, text: 'Fiyat nedir?', senderId: 'u' }), { handled: false });
